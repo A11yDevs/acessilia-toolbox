@@ -19,9 +19,14 @@ from tests.unit.test_executor import MANIFEST, PAYLOAD, PDF, StubProvider
 
 from acessilia_toolbox.core.artifact import ArtifactRef
 from acessilia_toolbox.core.capability import CapabilityManifest, CapabilityRegistry
-from acessilia_toolbox.core.errors import ConfigurationError, ProviderUnavailableError
+from acessilia_toolbox.core.errors import (
+    ConfigurationError,
+    OperationCancelledError,
+    ProviderUnavailableError,
+)
 from acessilia_toolbox.core.executor import CapabilityExecutor
 from acessilia_toolbox.core.normalization.extraction import BinaryOutput, ExtractionResult
+from acessilia_toolbox.core.operations import Operation
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
 from acessilia_toolbox.providers.storage import FilesystemArtifactStore
 
@@ -371,3 +376,33 @@ def test_auto_orientation_runs_before_the_cache_lookup() -> None:
     )
 
     assert events[:2] == ["orientation", "cache.get"]
+
+
+def test_cancel_after_the_provider_prevents_storage_and_cache() -> None:
+    provider = StubProvider(
+        ProviderDescriptor(id="docling", capabilities=["document.structure.extract"])
+    )
+    cache = RecordingCache()
+    store = Mock()
+    operation = Operation(
+        operation_id="op-cancel",
+        task_id="task-cancel",
+        attempt_id=None,
+        capability_id="document.structure.extract",
+    )
+    original = provider.execute
+
+    def execute_and_cancel(*args: Any, **kwargs: Any) -> ExtractionResult:
+        result = original(*args, **kwargs)
+        operation.cancel_event.set()
+        return result
+
+    provider.execute = execute_and_cancel
+    executor = executor_for(manifest_for(), provider, cache=cache, store=store)
+
+    with pytest.raises(OperationCancelledError):
+        execute(executor, operation=operation)
+
+    assert provider.calls
+    store.put.assert_not_called()
+    assert cache.puts == []
