@@ -71,7 +71,7 @@ Issues = "https://github.com/A11yDevs/acessilia-toolbox/issues"
 where = ["src"]
 
 [tool.setuptools.package-data]
-acessilia_toolbox = ["py.typed"]
+acessilia_toolbox = ["py.typed", "core/normalization/*.json"]
 
 [tool.pytest.ini_options]
 minversion = "8.0"

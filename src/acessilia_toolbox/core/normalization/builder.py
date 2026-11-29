@@ -13,12 +13,15 @@ gettext (.po) files in the project locale directory.
 from __future__ import annotations
 
 import hashlib
+import json
 import mimetypes
 import re
 from collections import Counter
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
+from docstruct.regions.grouping import CalloutItem, find_callout_groups
 from docstruct.tables.ast import normalize_table_ast, rows_from_table_ast
 
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
@@ -82,46 +85,22 @@ PROCESSING_NEED_BY_TYPE = {
     ),
 }
 
-CALL_OUT_MIN_GROUP_SIZE = 3
-CALL_OUT_MIN_INDENT_PX = 8.0
-CALL_OUT_MIN_INDENT_RATIO = 0.015
-CALL_OUT_MAX_WIDTH_RATIO = 0.9
-CALL_OUT_MAX_VERTICAL_GAP = 28.0
-KNOWN_CALLOUT_TITLES = {
-    # English
-    "note", "warning", "tip", "important", "caution",
-    "info", "hint", "notice", "reminder", "attention",
-    # Portuguese
-    "dica", "importante", "atenção", "aviso", "nota",
-    "observação", "observacao", "informação", "informacao",
-    # Spanish
-    "consejo", "advertencia",
-    "información", "informacion", "observación", "observacion",
-    "atención", "atencion", "pista", "recordatorio",
-    # French
-    "avertissement", "conseil",
-    "information", "remarque", "astuce", "rappel",
-    # German
-    "hinweis", "wichtig", "achtung", "tipp", "notiz",
-    "erinnerung", "warnung",
-    # Italian
-    "attenzione", "consiglio",
-    "informazione", "osservazione", "promemoria", "avviso",
-}
-
 
 def build_processing_manifest(
     source_path: Path,
     extraction: ExtractionResult,
     *,
     language: str = "pt-BR",
+    known_titles: frozenset[str] | None = None,
 ) -> ProcessingManifest:
     """Build a validated structured document from a provider extraction."""
     source_path = source_path.resolve()
     digest = _sha256(source_path)
     extractor_name = str(extraction.configuration.get("extractor", "")).strip().lower()
     enable_callouts = extractor_name != "pymupdf"
-    elements = _build_elements(extraction.document, enable_callouts=enable_callouts)
+    elements = _build_elements(
+        extraction.document, enable_callouts=enable_callouts, known_titles=known_titles
+    )
     pages = _build_pages(extraction.document, elements)
     title = _infer_title(source_path, elements)
     observations = _derive_observations(elements)
@@ -166,7 +145,9 @@ def build_processing_manifest(
     )
 
 
-def _build_elements(document: Any, *, enable_callouts: bool = True) -> list[ManifestElement]:
+def _build_elements(
+    document: Any, *, enable_callouts: bool = True, known_titles: frozenset[str] | None = None
+) -> list[ManifestElement]:
     """Build the ManifestElement list from the provider document."""
     elements: list[ManifestElement] = []
     try:
@@ -209,112 +190,37 @@ def _build_elements(document: Any, *, enable_callouts: bool = True) -> list[Mani
         if element.parent_ref is not None:
             element.parent_id = by_source_ref.get(element.parent_ref)
     if enable_callouts:
-        _normalize_callout_groups(elements)
+        _normalize_callout_groups(elements, known_titles=known_titles)
     return elements
 
 
-def _normalize_callout_groups(elements: list[ManifestElement]) -> None:
-    """Groups visually indented elements as callouts."""
-    by_page: dict[int, list[ManifestElement]] = {}
-    for element in elements:
-        if element.page_number is not None:
-            by_page.setdefault(element.page_number, []).append(element)
-
-    for page_number in sorted(by_page):
-        _normalize_page_callouts(by_page[page_number])
-
-
-def _normalize_page_callouts(page_elements: list[ManifestElement]) -> None:
-    _tag_known_title_callouts(page_elements)
-
-    text_like = [
-        element
-        for element in page_elements
-        if element.type in {"heading", "paragraph", "list_item", "group", "unknown"}
-        and _element_bbox(element) is not None
-        and (element.text or "").strip()
-        and not element.metadata.get("callout_id")
+def _normalize_callout_groups(
+    elements: list[ManifestElement], *, known_titles: frozenset[str] | None = None
+) -> None:
+    """Adapt manifest elements to docstruct's non-merging grouping profile."""
+    if known_titles is None:
+        resource = files("acessilia_toolbox.core.normalization").joinpath("callout-titles.json")
+        known_titles = frozenset(json.loads(resource.read_text(encoding="utf-8")))
+    items = [
+        CalloutItem(
+            id=element.id,
+            type=element.type,
+            text=element.text or "",
+            reading_order=element.reading_order,
+            page_number=element.page_number,
+            bbox=_element_bbox(element),
+            enumerated=bool(element.metadata.get("enumerated")),
+            grouped=bool(element.metadata.get("callout_id")),
+        )
+        for element in elements
     ]
-    if len(text_like) < CALL_OUT_MIN_GROUP_SIZE:
-        return
-
-    main_left, main_right = _estimate_main_text_band(text_like)
-    if main_right <= main_left:
-        return
-
-    band_width = main_right - main_left
-    indent_threshold = max(CALL_OUT_MIN_INDENT_PX, band_width * CALL_OUT_MIN_INDENT_RATIO)
-
-    candidates: list[ManifestElement] = []
-    for element in sorted(text_like, key=lambda item: item.reading_order):
-        bbox = _element_bbox(element)
-        if bbox is None:
-            continue
-        left, _top, _right, _bottom = bbox
-        if left >= main_left + indent_threshold:
-            candidates.append(element)
-
-    if len(candidates) < CALL_OUT_MIN_GROUP_SIZE:
-        return
-
-    groups: list[list[ManifestElement]] = []
-    current_group: list[ManifestElement] = []
-    for candidate in candidates:
-        if (
-            current_group
-            and _is_same_callout_cluster(current_group[-1], candidate)
-            and (not _is_list_item(candidate) or _is_strong_callout_title(current_group[0]))
-        ):
-            current_group.append(candidate)
-            continue
-        if len(current_group) >= CALL_OUT_MIN_GROUP_SIZE:
-            groups.append(current_group)
-        # Lists are indented as a matter of course: an indented list is a list,
-        # so it neither starts a group nor joins one, unless a strong title
-        # already opened the box it sits in.
-        current_group = [] if _is_list_item(candidate) else [candidate]
-    if len(current_group) >= CALL_OUT_MIN_GROUP_SIZE:
-        groups.append(current_group)
-
-    for group in groups:
-        if any(element.metadata.get("callout_id") for element in group):
-            continue
-        if not _is_callout_title_candidate(group[0]):
-            continue
-        callout_id = f"callout-auto-{group[0].reading_order:06d}"
-        _apply_callout_group(group[0], group, callout_id=callout_id)
-
-
-def _tag_known_title_callouts(page_elements: list[ManifestElement]) -> None:
-    ordered = sorted(page_elements, key=lambda item: item.reading_order)
-
-    for index, title in enumerate(ordered):
-        if title.metadata.get("callout_id"):
-            continue
-        if not _is_known_callout_title(title.text or ""):
-            continue
-        title_bbox = _element_bbox(title)
-        if title_bbox is None:
-            continue
-
-        group: list[ManifestElement] = [title]
-        previous = title
-        for candidate in ordered[index + 1:]:
-            if candidate.metadata.get("callout_id"):
-                continue
-            if candidate.type in {"heading", "title"} and not _is_known_callout_title(
-                candidate.text or ""
-            ):
-                break
-            if not _is_same_callout_cluster(previous, candidate):
-                break
-            group.append(candidate)
-            previous = candidate
-
-        if len(group) >= 2:
-            _apply_callout_group(
-                title, group, callout_id=f"callout-known-{title.reading_order:06d}"
-            )
+    by_id = {element.id: element for element in elements}
+    for group in find_callout_groups(items, known_titles=known_titles):
+        members = [by_id[item_id] for item_id in group.element_ids]
+        title = members[0]
+        _apply_callout_group(
+            title, members, callout_id=f"callout-{group.kind}-{title.reading_order:06d}"
+        )
 
 
 def _apply_callout_group(
@@ -341,52 +247,6 @@ def _apply_callout_group(
         item.metadata.setdefault("callout_title", title.text or "")
 
 
-def _estimate_main_text_band(elements: list[ManifestElement]) -> tuple[float, float]:
-    wide = []
-    all_boxes = []
-    for element in elements:
-        bbox = _element_bbox(element)
-        if bbox is None:
-            continue
-        left, _, right, _ = bbox
-        width = right - left
-        all_boxes.append((left, right, width))
-
-    if not all_boxes:
-        return (0.0, 0.0)
-
-    max_width = max(width for _, _, width in all_boxes)
-    for left, right, width in all_boxes:
-        if width >= max_width * 0.75:
-            wide.append((left, right))
-
-    reference = wide or [(left, right) for left, right, _ in all_boxes]
-    main_left = min(left for left, _ in reference)
-    main_right = max(right for _, right in reference)
-    return (main_left, main_right)
-
-
-def _is_same_callout_cluster(previous: ManifestElement, current: ManifestElement) -> bool:
-    prev_bbox = _element_bbox(previous)
-    curr_bbox = _element_bbox(current)
-    if prev_bbox is None or curr_bbox is None:
-        return False
-
-    _, _prev_top, _, prev_bottom = prev_bbox
-    _, curr_top, _, _ = curr_bbox
-    vertical_gap = curr_top - prev_bottom
-    if vertical_gap > CALL_OUT_MAX_VERTICAL_GAP:
-        return False
-
-    prev_left, _, prev_right, _ = prev_bbox
-    curr_left, _, curr_right, _ = curr_bbox
-    overlap_left = max(prev_left, curr_left)
-    overlap_right = min(prev_right, curr_right)
-    overlap_width = max(0.0, overlap_right - overlap_left)
-    min_width = max(1.0, min(prev_right - prev_left, curr_right - curr_left))
-    return (overlap_width / min_width) >= 0.55
-
-
 def _element_bbox(element: ManifestElement) -> tuple[float, float, float, float] | None:
     if not element.provenance:
         return None
@@ -394,57 +254,6 @@ def _element_bbox(element: ManifestElement) -> tuple[float, float, float, float]
     if bbox is None:
         return None
     return (bbox.left, bbox.top, bbox.right, bbox.bottom)
-
-
-def _is_list_item(element: ManifestElement) -> bool:
-    return element.type == "list_item" or bool(element.metadata.get("enumerated"))
-
-
-def _is_callout_title_candidate(element: ManifestElement) -> bool:
-    if element.type == "heading":
-        return True
-    if element.type != "paragraph":
-        return False
-    text = (element.text or "").strip()
-    if not text:
-        return False
-    if _is_known_callout_title(text):
-        return True
-    if len(text) > 95:
-        return False
-    upper_ratio = _uppercase_ratio(text)
-    if upper_ratio >= 0.55:
-        return True
-    return text.endswith(("?", ":"))
-
-
-def _is_strong_callout_title(element: ManifestElement) -> bool:
-    """A title that opens a box on its own, unlike an intro line ending in ':'."""
-    if element.type == "heading":
-        return True
-    if element.type != "paragraph":
-        return False
-    text = (element.text or "").strip()
-    if _is_known_callout_title(text):
-        return True
-    return len(text) <= 95 and _uppercase_ratio(text) >= 0.55
-
-
-def _uppercase_ratio(text: str) -> float:
-    letters = [ch for ch in text if ch.isalpha()]
-    if not letters:
-        return 0.0
-    uppers = [ch for ch in letters if ch.isupper()]
-    return len(uppers) / len(letters)
-
-
-def _normalize_text_key(text: str) -> str:
-    normalized = re.sub(r"\s+", " ", text.strip().lower())
-    return normalized
-
-
-def _is_known_callout_title(text: str) -> bool:
-    return _normalize_text_key(text) in KNOWN_CALLOUT_TITLES
 
 
 def _build_pages(document: Any, elements: list[ManifestElement]) -> list[PageDescriptor]:

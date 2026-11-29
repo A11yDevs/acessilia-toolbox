@@ -29,22 +29,8 @@ EXEMPT_PATHS = {
 # (relative_file_path, substring) — add new entries here when adding
 # intentional detection patterns.
 EXEMPT_STRINGS: list[tuple[str, str]] = [
-    # Callout detection — multi-language set
-    ("src/acessilia_toolbox/core/normalization/builder.py", "dica"),
-    ("src/acessilia_toolbox/core/normalization/builder.py", "importante"),
-    ("src/acessilia_toolbox/core/normalization/builder.py", "atenção"),
-    ("src/acessilia_toolbox/core/normalization/builder.py", "aviso"),
-    ("src/acessilia_toolbox/core/normalization/builder.py", "nota"),
-    ("src/acessilia_toolbox/core/normalization/builder.py", "observação"),
-    ("src/acessilia_toolbox/core/normalization/builder.py", "observacao"),
-    ("src/acessilia_toolbox/core/normalization/builder.py", "informação"),
-    ("src/acessilia_toolbox/core/normalization/builder.py", "informacao"),
     # Chapter heading detection regex
     ("src/acessilia_toolbox/core/normalization/builder.py", "CAP[ÍI]TULO"),
-    # Multi-language callout titles with accents (Spanish)
-    ("src/acessilia_toolbox/core/normalization/builder.py", "observación"),
-    ("src/acessilia_toolbox/core/normalization/builder.py", "atención"),
-    ("src/acessilia_toolbox/core/normalization/builder.py", "información"),
     # Schema description — canonical name
     # The published processing-manifest 1.1.0 description is Portuguese, verbatim.
     ("src/acessilia_toolbox/core/normalization/models.py", "extrator estrutural do Acessília"),
