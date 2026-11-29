@@ -1,0 +1,462 @@
+{
+  "source": {
+    "repository": "A11yDevs/acessilia",
+    "commit": "533447b8ed6559e6072e613aba30b891ad55d951",
+    "handler": "libs/core/src/acessilia_core/pipeline/handlers/text.py:_handle_repetition_guard_method",
+    "docstruct": "0.5.8"
+  },
+  "cases": [
+    {
+      "name": "single-token-loop",
+      "input": [
+        {
+          "id": "b0",
+          "text": "5 5 5 5 5 5 5 end",
+          "metadata": {
+            "keep": 0
+          }
+        }
+      ],
+      "output": [
+        {
+          "id": "b0",
+          "text": "5 end",
+          "metadata": {
+            "keep": 0,
+            "repetition_guard": {
+              "tokens_cut": 6
+            }
+          }
+        }
+      ],
+      "success": true,
+      "validated": true
+    },
+    {
+      "name": "ngram-loop",
+      "input": [
+        {
+          "id": "b0",
+          "text": "the cat sat the cat sat the cat sat the cat sat the cat sat the cat sat down",
+          "metadata": {
+            "keep": 0
+          }
+        }
+      ],
+      "output": [
+        {
+          "id": "b0",
+          "text": "the cat sat down",
+          "metadata": {
+            "keep": 0,
+            "repetition_guard": {
+              "tokens_cut": 15
+            }
+          }
+        }
+      ],
+      "success": true,
+      "validated": true
+    },
+    {
+      "name": "below-reps",
+      "input": [
+        {
+          "id": "b0",
+          "text": "a a a a b",
+          "metadata": {
+            "keep": 0
+          }
+        }
+      ],
+      "output": [
+        {
+          "id": "b0",
+          "text": "a a a a b",
+          "metadata": {
+            "keep": 0
+          }
+        }
+      ],
+      "success": false,
+      "validated": false
+    },
+    {
+      "name": "exact-reps",
+      "input": [
+        {
+          "id": "b0",
+          "text": "a a a a a b",
+          "metadata": {
+            "keep": 0
+          }
+        }
+      ],
+      "output": [
+        {
+          "id": "b0",
+          "text": "a b",
+          "metadata": {
+            "keep": 0,
+            "repetition_guard": {
+              "tokens_cut": 4
+            }
+          }
+        }
+      ],
+      "success": true,
+      "validated": true
+    },
+    {
+      "name": "max-n-gram",
+      "input": [
+        {
+          "id": "b0",
+          "text": "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11",
+          "metadata": {
+            "keep": 0
+          }
+        }
+      ],
+      "output": [
+        {
+          "id": "b0",
+          "text": "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 ",
+          "metadata": {
+            "keep": 0,
+            "repetition_guard": {
+              "tokens_cut": 48
+            }
+          }
+        }
+      ],
+      "success": true,
+      "validated": true
+    },
+    {
+      "name": "beyond-max-n",
+      "input": [
+        {
+          "id": "b0",
+          "text": "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12",
+          "metadata": {
+            "keep": 0
+          }
+        }
+      ],
+      "output": [
+        {
+          "id": "b0",
+          "text": "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12",
+          "metadata": {
+            "keep": 0
+          }
+        }
+      ],
+      "success": false,
+      "validated": false
+    },
+    {
+      "name": "normalized-tokens",
+      "input": [
+        {
+          "id": "b0",
+          "text": "Ha, ha. HA ha! ha? ha end",
+          "metadata": {
+            "keep": 0
+          }
+        }
+      ],
+      "output": [
+        {
+          "id": "b0",
+          "text": "Ha, end",
+          "metadata": {
+            "keep": 0,
+            "repetition_guard": {
+              "tokens_cut": 5
+            }
+          }
+        }
+      ],
+      "success": true,
+      "validated": true
+    },
+    {
+      "name": "protected-blocks",
+      "input": [
+        {
+          "id": "b0",
+          "text": "<table><tr><td>x x x x x x</td></tr></table>",
+          "metadata": {
+            "keep": 0
+          }
+        },
+        {
+          "id": "b1",
+          "text": "$$ x x x x x x $$",
+          "metadata": {
+            "keep": 1
+          }
+        },
+        {
+          "id": "b2",
+          "text": "<b>y y y y y y</b>",
+          "metadata": {
+            "keep": 2
+          }
+        }
+      ],
+      "output": [
+        {
+          "id": "b0",
+          "text": "<table><tr><td>x x x x x x</td></tr></table>",
+          "metadata": {
+            "keep": 0
+          }
+        },
+        {
+          "id": "b1",
+          "text": "$$ x x x x x x $$",
+          "metadata": {
+            "keep": 1
+          }
+        },
+        {
+          "id": "b2",
+          "text": "<b>y y y y y y</b>",
+          "metadata": {
+            "keep": 2
+          }
+        }
+      ],
+      "success": false,
+      "validated": false
+    },
+    {
+      "name": "paragraph-spacing",
+      "input": [
+        {
+          "id": "b0",
+          "text": "intro\n\n  a a a a a a  tail\n\n\nb b b b b b\n",
+          "metadata": {
+            "keep": 0
+          }
+        }
+      ],
+      "output": [
+        {
+          "id": "b0",
+          "text": "intro\n\n  a tail\n\n\nb ",
+          "metadata": {
+            "keep": 0,
+            "repetition_guard": {
+              "tokens_cut": 10
+            }
+          }
+        }
+      ],
+      "success": true,
+      "validated": true
+    },
+    {
+      "name": "not-idempotent-one-pass",
+      "input": [
+        {
+          "id": "b0",
+          "text": "a a a a a a b a a a a a a b a a a a a a b a a a a a a b a a a a a a b",
+          "metadata": {
+            "keep": 0
+          }
+        }
+      ],
+      "output": [
+        {
+          "id": "b0",
+          "text": "a b a b a b a b a b",
+          "metadata": {
+            "keep": 0,
+            "repetition_guard": {
+              "tokens_cut": 25
+            }
+          }
+        }
+      ],
+      "success": true,
+      "validated": true
+    },
+    {
+      "name": "no-loop",
+      "input": [
+        {
+          "id": "b0",
+          "text": "already clean text",
+          "metadata": {
+            "keep": 0
+          }
+        },
+        {
+          "id": "b1",
+          "text": "",
+          "metadata": {
+            "keep": 1
+          }
+        }
+      ],
+      "output": [
+        {
+          "id": "b0",
+          "text": "already clean text",
+          "metadata": {
+            "keep": 0
+          }
+        },
+        {
+          "id": "b1",
+          "text": "",
+          "metadata": {
+            "keep": 1
+          }
+        }
+      ],
+      "success": false,
+      "validated": false
+    },
+    {
+      "name": "empty-and-null",
+      "input": [
+        {
+          "id": "b0",
+          "text": "",
+          "metadata": {
+            "keep": 0
+          }
+        },
+        {
+          "id": "b1",
+          "text": null,
+          "metadata": {
+            "keep": 1
+          }
+        }
+      ],
+      "output": [
+        {
+          "id": "b0",
+          "text": "",
+          "metadata": {
+            "keep": 0
+          }
+        },
+        {
+          "id": "b1",
+          "text": null,
+          "metadata": {
+            "keep": 1
+          }
+        }
+      ],
+      "success": false,
+      "validated": false
+    },
+    {
+      "name": "mixed",
+      "input": [
+        {
+          "id": "b0",
+          "text": "5 5 5 5 5 5",
+          "metadata": {
+            "keep": 0
+          }
+        },
+        {
+          "id": "b1",
+          "text": null,
+          "metadata": {
+            "keep": 1
+          }
+        },
+        {
+          "id": "b2",
+          "text": "clean",
+          "metadata": {
+            "keep": 2
+          }
+        },
+        {
+          "id": "b3",
+          "text": "",
+          "metadata": {
+            "keep": 3
+          }
+        },
+        {
+          "id": "b4",
+          "text": "$$ z z z z z z $$",
+          "metadata": {
+            "keep": 4
+          }
+        },
+        {
+          "id": "b5",
+          "text": "go go go go go go go",
+          "metadata": {
+            "keep": 5
+          }
+        }
+      ],
+      "output": [
+        {
+          "id": "b0",
+          "text": "5 ",
+          "metadata": {
+            "keep": 0,
+            "repetition_guard": {
+              "tokens_cut": 5
+            }
+          }
+        },
+        {
+          "id": "b1",
+          "text": null,
+          "metadata": {
+            "keep": 1
+          }
+        },
+        {
+          "id": "b2",
+          "text": "clean",
+          "metadata": {
+            "keep": 2
+          }
+        },
+        {
+          "id": "b3",
+          "text": "",
+          "metadata": {
+            "keep": 3
+          }
+        },
+        {
+          "id": "b4",
+          "text": "$$ z z z z z z $$",
+          "metadata": {
+            "keep": 4
+          }
+        },
+        {
+          "id": "b5",
+          "text": "go ",
+          "metadata": {
+            "keep": 5,
+            "repetition_guard": {
+              "tokens_cut": 6
+            }
+          }
+        }
+      ],
+      "success": true,
+      "validated": true
+    }
+  ]
+}

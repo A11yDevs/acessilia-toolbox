@@ -32,6 +32,8 @@ toolbox.
 | [text-spans.md](text-spans.md)                       | Text layer with fonts and geometry: `document.text.spans`           |
 | [text-normalization.md](text-normalization.md)       | Bounded one-pass text normalization: `document.text.normalize@1`    |
 | [text-normalization.pt-br.md](text-normalization.pt-br.md) | Text normalization contract (Brazilian Portuguese)             |
+| [text-repetition-guard.md](text-repetition-guard.md) | Bounded one-pass repetition guard: `document.text.guard_repetition@1` |
+| [text-repetition-guard.pt-br.md](text-repetition-guard.pt-br.md) | Repetition guard contract (Brazilian Portuguese) |
 | [contribution.md](contribution.md)                   | Contribution workflow                                               |
 | [uml/architecture.md](uml/architecture.md)           | Architecture diagrams                                               |
 | [uml/use_cases.md](uml/use_cases.md)                 | Use cases                                                           |

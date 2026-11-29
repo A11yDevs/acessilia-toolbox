@@ -1,4 +1,8 @@
-"""Publish version-1 normalization schemas from their strict operational DTOs."""
+"""Publish the version-1 text-batch schemas from their strict operational DTOs.
+
+The normalization (``document.text.normalize@1``) and repetition-guard
+(``document.text.guard_repetition@1``) contracts.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +14,10 @@ from acessilia_toolbox.operations.text_normalization import (
     NormalizationRequest,
     NormalizationResult,
 )
+from acessilia_toolbox.operations.text_repetition import (
+    RepetitionGuardRequest,
+    RepetitionGuardResult,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -19,6 +27,8 @@ def outputs() -> dict[Path, str]:
     for name, model in (
         ("text-normalization-request", NormalizationRequest),
         ("text-normalization-result", NormalizationResult),
+        ("repetition-guard-request", RepetitionGuardRequest),
+        ("repetition-guard-result", RepetitionGuardResult),
     ):
         schema = {
             "$schema": "https://json-schema.org/draft/2020-12/schema",

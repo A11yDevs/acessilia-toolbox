@@ -78,8 +78,9 @@ dependencies of its own. The normalization builder uses it for table ASTs.
 - **Bounded operational runtime.** Internal `acessilia_toolbox.operations`
   composes local algorithms under versioned capability contracts, following
   [ADR-0032](https://github.com/A11yDevs/acessilia/blob/develop/docs/adr/0032-toolbox-runtime-library-placement.md).
-  Its first slice is [text normalization](text-normalization.md); Core goals,
-  obligations and semantic decisions do not enter this package.
+  Its slices are [text normalization](text-normalization.md) and the
+  [repetition guard](text-repetition-guard.md); Core goals, obligations and
+  semantic decisions do not enter this package.
 - **No planning policy.** docstruct holds none, and neither does the Toolbox:
   structured documents carry observations, never obligations, methods or costs
   (`obligations` is always empty; the field stays, without a `deprecated` mark,

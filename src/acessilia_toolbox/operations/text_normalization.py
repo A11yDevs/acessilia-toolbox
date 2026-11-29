@@ -41,12 +41,14 @@ def _bounded_array(value: object) -> object:
     """Freeze a decoded JSON array without coercing its strictly validated items."""
     if isinstance(value, list):
         if len(value) > MAX_TARGETS:
-            raise ValueError("too many normalization targets/results")
+            raise ValueError("too many targets/results")
         return tuple(value)
     return value
 
 
-class NormalizationRequest(OperationalDTO):
+class TextBatchRequest(OperationalDTO):
+    """A bounded, ordered batch of uniquely identified text targets."""
+
     targets: tuple[TextTarget, ...] = Field(max_length=MAX_TARGETS)
 
     @field_validator("targets", mode="before")
@@ -60,6 +62,10 @@ class NormalizationRequest(OperationalDTO):
         if len({target.id for target in targets}) != len(targets):
             raise ValueError("target ids must be unique")
         return targets
+
+
+class NormalizationRequest(TextBatchRequest):
+    pass
 
 
 class NormalizationObservation(TextFields):
