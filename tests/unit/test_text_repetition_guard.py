@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import importlib.util
 import json
 from pathlib import Path
@@ -260,7 +261,9 @@ def test_provenance_and_cache_bind_input_and_versions():
     assert first.provenance.input_fingerprints == [fingerprint_bytes(payload())]
     assert first.provenance.provider_version == "1.0.0"
     versions = first.provenance.model_versions
-    assert versions["docstruct"] == versions["guard_page"] == "0.5.8"
+    assert versions["docstruct"] == versions["guard_page"] == importlib.metadata.version(
+        "acessilia-docstruct"
+    )
     assert versions["runtime"]
     assert "norm_fix" not in versions
 
