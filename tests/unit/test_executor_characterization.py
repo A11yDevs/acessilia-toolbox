@@ -307,12 +307,9 @@ def test_artifact_order_is_json_then_binary_outputs(tmp_path: Path) -> None:
 
 
 def test_auto_orientation_runs_before_the_cache_lookup() -> None:
-    from datetime import UTC, datetime
     from types import SimpleNamespace
 
     from tests.unit.test_page_auto_orientation import make_test_image
-
-    from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 
     events: list[str] = []
     extractor_descriptor = ProviderDescriptor(
