@@ -4,9 +4,9 @@ description: >-
   Apply one pass of the Docstruct repetition guard (guard_page, reps 5,
   max_n 12, no reference sources, no blank-page detection) to a bounded
   ordered batch of text targets, preserving ids, empty/null values and blocks
-  that start with markup (tables, display formulas). Return input-bound
-  observations with the tokens cut; the caller owns workflow decisions. Not
-  idempotent: a caller applies one result once.
+  whose stripped text starts with `<table`, `$$` or any other `<` markup.
+  Return input-bound observations with the tokens cut; the caller owns
+  workflow decisions. Not idempotent: a caller applies one result once.
 
 input:
   schema: artifact/repetition-guard-request@1

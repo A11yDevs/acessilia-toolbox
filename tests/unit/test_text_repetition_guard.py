@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from unittest.mock import Mock
 
+import jsonschema
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -77,9 +78,9 @@ def test_observations_preserve_the_recorded_core_handler_outcome(case):
         applied.append({"id": observation["id"], "text": text, "metadata": metadata})
     assert applied == case["output"]
     assert bool(result["tokens_cut"]) is case["success"] is case["validated"]
-    assert {
-        key: result[key] for key in ("processed_count", "changed_count", "tokens_cut")
-    } == case["counts"]
+    assert {key: result[key] for key in ("processed_count", "changed_count", "tokens_cut")} == case[
+        "counts"
+    ]
 
 
 def test_a_batch_keeps_order_and_empty_values_without_mutating_input():
@@ -108,6 +109,60 @@ def test_one_call_is_one_pass_because_the_guard_is_not_idempotent():
 
 
 @pytest.mark.parametrize(
+    ("source", "expected", "cut"),
+    [
+        (LOOP, "5 end", 6),
+        ("no loop here", "no loop here", 0),
+        ("$$ x x x x x x $$", "$$ x x x x x x $$", 0),
+        (" ", " ", 0),
+        ("", "", 0),
+        (None, None, 0),
+    ],
+)
+def test_a_real_result_matches_its_published_schema_and_input_fingerprint(source, expected, cut):
+    result = execute(payload(source)).document
+    assert result == {
+        "results": [
+            {
+                "id": "b1",
+                "text": expected,
+                "input_fingerprint": fingerprint_parameters({"id": "b1", "text": source}),
+                "processed": bool(source),
+                "tokens_cut": cut,
+            }
+        ],
+        "processed_count": int(bool(source)),
+        "changed_count": int(bool(cut)),
+        "tokens_cut": cut,
+    }
+    jsonschema.validate(
+        result, json.loads((ROOT / "schemas/repetition-guard-result@1.json").read_text())
+    )
+
+
+def test_null_and_empty_text_keep_distinct_input_fingerprints():
+    result = guard_repetition(
+        RepetitionGuardRequest.model_validate(
+            {"targets": [{"id": "a", "text": None}, {"id": "b", "text": ""}]}
+        )
+    )
+    assert [item.input_fingerprint for item in result.results] == [
+        fingerprint_parameters({"id": "a", "text": None}),
+        fingerprint_parameters({"id": "b", "text": ""}),
+    ]
+    assert not hasattr(result.results[0], "fingerprint")
+
+
+def test_an_empty_batch_returns_observations_without_deciding_workflow_success():
+    assert execute(b'{"targets":[]}').document == {
+        "results": [],
+        "processed_count": 0,
+        "changed_count": 0,
+        "tokens_cut": 0,
+    }
+
+
+@pytest.mark.parametrize(
     "data",
     [
         b"{}",
@@ -115,7 +170,12 @@ def test_one_call_is_one_pass_because_the_guard_is_not_idempotent():
         b'{"targets":',
         b"\xff",
         b'{"targets":[],"targets":[]}',
+        b"[]",
         b'{"targets":[{"id":"a","text":NaN}]}',
+        b'{"targets":[{"id":"a","text":Infinity}]}',
+        b'{"targets":[{"id":"a","text":1e999}]}',
+        b'{"targets":[{"id":1,"text":"x"}]}',
+        b'{"targets":[{"id":"\\ud800","text":"x"}]}',
         b'{"targets":[{"id":"a","text":true}]}',
         b'{"targets":[{"id":"","text":"x"}]}',
         b'{"targets":[{"id":"a"}]}',
@@ -145,6 +205,12 @@ def test_item_and_byte_limits_are_enforced():
         execute(json.dumps({"targets": targets}).encode())
     with pytest.raises(UploadTooLargeError, match="repetition guard input exceeds"):
         execute(payload("é" * MAX_PAYLOAD_BYTES))
+
+
+def test_exact_byte_limit_is_accepted():
+    data = payload("x")
+    data += b" " * (MAX_PAYLOAD_BYTES - len(data))
+    assert execute(data).document["processed_count"] == 1
 
 
 def test_parameters_and_unsupported_capability_versions_are_explicit_errors():
@@ -205,7 +271,10 @@ def test_schemas_are_generated_from_the_operational_dtos():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     outputs = module.outputs()
-    assert ROOT / "schemas/repetition-guard-result@1.json" in outputs
+    assert {
+        ROOT / "schemas/repetition-guard-request@1.json",
+        ROOT / "schemas/repetition-guard-result@1.json",
+    } <= set(outputs)
     for path, content in outputs.items():
         assert path.read_text(encoding="utf-8") == content
     invalid = {
@@ -224,6 +293,63 @@ def test_schemas_are_generated_from_the_operational_dtos():
     }
     with pytest.raises(ValidationError, match="unprocessed target"):
         RepetitionGuardResult.model_validate(invalid)
+
+
+def _observation(id_: str = "a", tokens_cut: int = 2) -> dict:
+    return {
+        "id": id_,
+        "text": "x",
+        "input_fingerprint": "sha256:" + "0" * 64,
+        "processed": True,
+        "tokens_cut": tokens_cut,
+    }
+
+
+@pytest.mark.parametrize(
+    ("result", "message"),
+    [
+        (
+            {
+                "results": [_observation(), _observation()],
+                "processed_count": 2,
+                "changed_count": 2,
+                "tokens_cut": 4,
+            },
+            "result ids must be unique",
+        ),
+        (
+            {
+                "results": [_observation()],
+                "processed_count": 0,
+                "changed_count": 1,
+                "tokens_cut": 2,
+            },
+            "processed_count",
+        ),
+        (
+            {
+                "results": [_observation()],
+                "processed_count": 1,
+                "changed_count": 0,
+                "tokens_cut": 2,
+            },
+            "changed_count",
+        ),
+        (
+            {
+                "results": [_observation()],
+                "processed_count": 1,
+                "changed_count": 1,
+                "tokens_cut": 3,
+            },
+            "tokens_cut does not match",
+        ),
+    ],
+    ids=["duplicate-ids", "processed-count", "changed-count", "tokens-cut"],
+)
+def test_result_validators_reject_each_inconsistency(result, message):
+    with pytest.raises(ValidationError, match=message):
+        RepetitionGuardResult.model_validate(result)
 
 
 def test_authenticated_rest_uses_real_dispatch(monkeypatch):

@@ -32,6 +32,12 @@ providers compartilham um adaptador em processo (`providers/docstruct_text.py`)
 e os DTOs operacionais de lote de texto, então o formato da requisição, os
 limites, a validação e os códigos de erro são os mesmos.
 
+A fixação exata é verificada pelo consumidor (o SDK do Acessilia valida a
+versão do provider na proveniência). A Toolbox ainda não aplica a restrição
+`1.0.0+` do manifesto ao resolver um provider, e o adaptador informa sua
+própria versão constante
+([#190](https://github.com/A11yDevs/acessilia-toolbox/issues/190)).
+
 ## Requisição e resposta
 
 Envie um arquivo JSON UTF-8 para

@@ -30,6 +30,12 @@ one in-process adapter (`providers/docstruct_text.py`) and the operational
 text-batch DTOs, so the request shape, limits, validation and error codes are
 the same.
 
+The exact pin is the consumer's check (the Acessilia SDK validates the
+provider version in the provenance). The Toolbox does not yet enforce the
+manifest's `1.0.0+` constraint when it resolves a provider, and the adapter
+reports its own constant version
+([#190](https://github.com/A11yDevs/acessilia-toolbox/issues/190)).
+
 ## Request and response
 
 Send a UTF-8 JSON file to
