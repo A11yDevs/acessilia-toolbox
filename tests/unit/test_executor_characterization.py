@@ -10,6 +10,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
@@ -44,7 +45,6 @@ def executor_for(
     cache: Any | None = None,
     store: Any | None = None,
     descriptor: ProviderDescriptor | None = None,
-    factory: Any | None = None,
 ) -> CapabilityExecutor:
     descriptor = descriptor or ProviderDescriptor(
         id="docling", capabilities=["document.structure.extract"]
@@ -52,7 +52,7 @@ def executor_for(
     return CapabilityExecutor(
         CapabilityRegistry([manifest]),
         ProviderRegistry([descriptor]),
-        factory or (lambda _: provider),
+        lambda _: provider,
         cache=cache,
         store=store,
     )
@@ -87,17 +87,37 @@ def test_by_reference_without_store_fails_before_resolution_and_cache() -> None:
     manifest = manifest_for(output={"schema": "artifact/binary@1", "by_reference": True})
     cache = RecordingCache()
     calls: list[str] = []
+    descriptor = ProviderDescriptor(
+        id="docling", capabilities=["document.structure.extract"]
+    )
+
+    class RecordingRegistry(ProviderRegistry):
+        def __init__(self, descriptors: list[ProviderDescriptor]) -> None:
+            super().__init__(descriptors)
+            self.resolve_calls: list[tuple[str, str | None]] = []
+
+        def resolve(self, capability_id: str, provider_id: str | None = None) -> ProviderDescriptor:
+            self.resolve_calls.append((capability_id, provider_id))
+            return super().resolve(capability_id, provider_id)
+
+    registry = RecordingRegistry([descriptor])
 
     def factory(_: ProviderDescriptor) -> Any:
         calls.append("factory")
         raise AssertionError("the adapter must not be built")
 
     provider = Mock()
-    executor = executor_for(manifest, provider, cache=cache, factory=factory)
+    executor = CapabilityExecutor(
+        CapabilityRegistry([manifest]),
+        registry,
+        factory,
+        cache=cache,
+    )
 
     with pytest.raises(ConfigurationError, match="artifact storage"):
         execute(executor)
 
+    assert registry.resolve_calls == []
     assert calls == []
     assert cache.gets == []
     assert provider.execute.call_count == 0
@@ -154,6 +174,55 @@ def test_no_cache_skips_the_read_but_still_writes_the_result() -> None:
     assert len(provider.calls) == 1
 
 
+def test_preparation_precedes_bounded_materialization_and_cache_lookup(monkeypatch) -> None:
+    monkeypatch.setenv("TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES", "8")
+    events: list[tuple[str, Any]] = []
+
+    class RecordingStream(BytesIO):
+        def read(self, size: int = -1) -> bytes:
+            events.append(("read", size))
+            return super().read(size)
+
+    class Provider:
+        def execute(self, capability_id: str, payload: bytes, **kwargs: Any) -> ExtractionResult:
+            now = datetime.now(UTC)
+            return ExtractionResult(
+                document={"ok": True},
+                backend="docling",
+                started_at=now,
+                completed_at=now,
+                duration_ms=1,
+                version="1.0",
+            )
+
+        def versions(self) -> dict[str, str]:
+            events.append(("versions", None))
+            return {"provider": "1.0"}
+
+    class Cache(RecordingCache):
+        def get(self, key: str) -> Any | None:
+            events.append(("cache.get", None))
+            return super().get(key)
+
+    executor = executor_for(manifest_for(), Provider(), cache=Cache())
+
+    execute(executor, payload=RecordingStream(b"%PDF-1"))
+
+    assert [kind for kind, _ in events] == [
+        "read",
+        "read",
+        "read",
+        "versions",
+        "read",
+        "cache.get",
+    ]
+    # Validation peeks one byte, fingerprinting reads the stream, then the
+    # bounded materialization (limit + 1) follows the version probe and
+    # precedes the cache lookup.
+    assert events[0] == ("read", 1)
+    assert events[4] == ("read", 9)
+
+
 class VersionRecordingProvider:
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
@@ -185,7 +254,48 @@ def test_capability_version_is_forwarded_only_above_one(version: int, expected: 
 
     execute(executor)
 
-    assert provider.kwargs[0].get("capability_version") == expected
+    kwargs = provider.kwargs[0]
+    if expected is None:
+        assert "capability_version" not in kwargs
+    else:
+        assert kwargs["capability_version"] == expected
+
+
+def test_cache_uses_the_probed_version_while_provenance_uses_the_result_version() -> None:
+    class VersionedProvider:
+        def __init__(self, probe_version: str, result_version: str) -> None:
+            self.probe_version = probe_version
+            self.result_version = result_version
+            self.calls = 0
+
+        def execute(self, capability_id: str, payload: bytes, **kwargs: Any) -> ExtractionResult:
+            self.calls += 1
+            now = datetime.now(UTC)
+            return ExtractionResult(
+                document={"ok": True},
+                backend="docling",
+                started_at=now,
+                completed_at=now,
+                duration_ms=1,
+                version=self.result_version,
+            )
+
+        def versions(self) -> dict[str, str]:
+            return {"provider": self.probe_version, "model": "m1"}
+
+    cache = RecordingCache()
+    first_provider = VersionedProvider("probe-1", "result-1")
+    second_provider = VersionedProvider("probe-2", "result-1")
+    first = execute(executor_for(manifest_for(), first_provider, cache=cache))
+    second = execute(executor_for(manifest_for(), second_provider, cache=cache))
+
+    assert len(cache.gets) == 2
+    assert first.provenance.cache_key == cache.gets[0]
+    assert second.provenance.cache_key == cache.gets[1]
+    assert first.provenance.cache_key != second.provenance.cache_key
+    assert first.provenance.provider_version == second.provenance.provider_version == "result-1"
+    assert first.provenance.model_versions == second.provenance.model_versions == {"model": "m1"}
+    assert first_provider.calls == second_provider.calls == 1
 
 
 @pytest.mark.parametrize(
@@ -403,3 +513,10 @@ def test_cancel_after_the_provider_prevents_storage_and_cache() -> None:
     assert provider.calls
     store.put.assert_not_called()
     assert cache.puts == []
+
+
+def test_public_executor_imports_remain_available() -> None:
+    from acessilia_toolbox.core import dispatch, executor, result_builder
+
+    assert executor.CapabilityResult is result_builder.CapabilityResult
+    assert executor.AdapterFactory is dispatch.AdapterFactory
