@@ -23,7 +23,7 @@ from acessilia_toolbox.core.errors import (
 )
 from acessilia_toolbox.core.fingerprint import fingerprint_bytes, fingerprint_parameters
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
-from acessilia_toolbox.operations.text_normalization import MAX_PAYLOAD_BYTES, MAX_TARGETS
+from acessilia_toolbox.operations.text_batch import MAX_PAYLOAD_BYTES, MAX_TARGETS
 from acessilia_toolbox.operations.text_repetition import (
     RepetitionGuardRequest,
     RepetitionGuardResult,

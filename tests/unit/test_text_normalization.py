@@ -26,12 +26,14 @@ from acessilia_toolbox.core.errors import (
 from acessilia_toolbox.core.fingerprint import fingerprint_bytes, fingerprint_parameters
 from acessilia_toolbox.core.operations import Operation
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
-from acessilia_toolbox.operations.text_normalization import (
+from acessilia_toolbox.operations.text_batch import (
     MAX_PAYLOAD_BYTES,
     MAX_TARGETS,
+    TextTarget,
+)
+from acessilia_toolbox.operations.text_normalization import (
     NormalizationRequest,
     NormalizationResult,
-    TextTarget,
     normalize_text,
 )
 from acessilia_toolbox.providers import create_adapter, docstruct_text

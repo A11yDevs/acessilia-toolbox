@@ -14,12 +14,12 @@ from typing import Self
 from docstruct.fusion.repetition import guard_page
 from pydantic import Field, field_validator, model_validator
 
-from acessilia_toolbox.operations.text_normalization import (
+from acessilia_toolbox.operations.text_batch import (
     MAX_TARGETS,
     OperationalDTO,
     TextBatchRequest,
     TextFields,
-    _bounded_array,
+    bounded_array,
 )
 
 #: Fixed in version 1: the core's ``rep-guard`` call (A11yDevs/acessilia#981).
@@ -46,7 +46,7 @@ class RepetitionGuardResult(OperationalDTO):
     @field_validator("results", mode="before")
     @classmethod
     def freeze_results(cls, value: object) -> object:
-        return _bounded_array(value)
+        return bounded_array(value)
 
     @model_validator(mode="after")
     def consistent_counts(self) -> Self:
