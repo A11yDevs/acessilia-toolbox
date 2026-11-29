@@ -294,7 +294,11 @@ def test_cache_uses_the_probed_version_while_provenance_uses_the_result_version(
     assert second.provenance.cache_key == cache.gets[1]
     assert first.provenance.cache_key != second.provenance.cache_key
     assert first.provenance.provider_version == second.provenance.provider_version == "result-1"
-    assert first.provenance.model_versions == second.provenance.model_versions == {"model": "m1"}
+    from acessilia_toolbox.core.normalization.builder import normalization_versions
+
+    assert first.provenance.model_versions == second.provenance.model_versions == {
+        "model": "m1", **normalization_versions(),
+    }
     assert first_provider.calls == second_provider.calls == 1
 
 

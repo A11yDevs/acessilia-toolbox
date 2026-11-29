@@ -18,31 +18,76 @@ Default known titles are data in the packaged
 They preserve the previous multilingual vocabulary. A Python caller can pass
 `known_titles=frozenset({...})` to `build_processing_manifest` to replace it,
 or `known_titles=frozenset()` to disable title vocabulary matching. `None`
-loads the packaged defaults once per process as an immutable set. The library normalizes whitespace and case.
+loads the packaged defaults once per process as an immutable set. The library
+normalizes whitespace and case.
 This is a builder configuration, with no new REST/MCP parameter or contract.
 
-The migration is characterized by 72 inputs recorded from the previous builder
-and replay hashes for eleven existing dataset/snapshot fixtures. Five snapshots
-are mandatory in the unit suite: missing files fail, and an inventory assertion
-checks that snapshot 001 actually groups elements. The six dataset manifests
-are optional, run in `tests/snapshot/test_callout_dataset_parity.py`, and report
-explicit skips if the dataset is not initialized. Once initialized, missing
-dataset files fail too. Keeping optional cases outside the mandatory unit suite
-preserves the CI gate that rejects skipped unit tests. Replay removes
-old callout annotations before running grouping, so the fixture test exercises
-the algorithm without requiring a live extraction provider. The original
-fixtures and their provider output remain unchanged.
+The neutral migration is characterized by 72 inputs recorded from the previous
+builder and the eleven hashes in `callout-fixture-hashes.json`, preserved as
+historical evidence. The coordinate correction is a separate behavioral change
+tracked by [#191](https://github.com/A11yDevs/acessilia-toolbox/issues/191).
+Ten document outputs remain identical; dataset manifest 003 intentionally changes
+45 elements on pages 4, 5, 6, 9, 15, 17, 20, 23, 35 and 38. Only its corrected
+hash and affected element IDs are added in `callout-coordinate-corrections.json`;
+the original hash and every provider fixture remain untouched.
+
+Five snapshots are mandatory in the unit suite: missing files fail, and an
+inventory assertion verifies that snapshot 001 actually groups elements.
+Mandatory geometry tests exercise known-title and automatic groups in both
+origins, including a self-contained excerpt of dataset 003 page 35. That page's
+former 13-member `callout-auto-000474` is replaced by the four-member advertisement
+`callout-auto-000476`; the unrelated exercises are no longer in that group.
+These regressions need no dataset checkout or live provider.
+
+The six full dataset manifests are optional, run in
+`tests/snapshot/test_callout_dataset_parity.py`, and report explicit skips if the
+dataset is not initialized. Once initialized, missing files fail. Keeping these
+optional cases outside the mandatory unit suite preserves the CI gate that
+rejects skipped unit tests. Replay removes old callout annotations before
+inference and checks complete element-output hashes.
+
+## Coordinates and incomplete geometry
+
+The adapter selects the first bounding box on the element's own page and calls
+`docstruct.geometry.OrientedBox.top_left`. Page dimensions and coordinates must
+share the provider's units; the distance threshold is not rescaled. For a page
+of height `H`, BOTTOMLEFT becomes `(left, H - top, right, H - bottom)`. All
+comparisons on a page therefore use one frame, including mixed origins. The
+manifest's original coordinates and origin are preserved.
+
+- Valid TOPLEFT boxes need no page height.
+- BOTTOMLEFT requires the matching finite positive page height. Missing or
+  unusable height disables geometric inference for that element.
+- UNKNOWN origins, missing page/provenance and invalid/non-finite/zero-area
+  boxes provide no grouping geometry. The origin is never inferred silently.
+- Content and provider provenance remain available even when no group is inferred.
+
+Pure conversion and numerical validation live in docstruct. Finite-value
+hardening is tracked by [acessilia#985](https://github.com/A11yDevs/acessilia/issues/985).
+
+## Cache and provenance
+
+A geometry correction can change a result while provider versions stay the same.
+For capabilities declaring `artifact/structured-document@1`, the existing
+`model_versions` map now also records `toolbox.normalization`,
+`toolbox.normalization.config` and `toolbox.docstruct`. The map enters the cache
+key before lookup: the policy revision, explicit thresholds, packaged title
+vocabulary and library version all bind the result. Old structural entries are
+bypassed; unchanged new results remain reusable. Unrelated output schemas keep
+their previous cache keys, and no global cache flush is required.
 
 Callout IDs retain the first member's globally unique builder `reading_order`.
 Reordering elements can therefore change group IDs. Existing-group protection
 applies to metadata already present on manifest elements; provider metadata
-ingress is not generalized by this migration.
+ingress is not generalized by this migration and is tracked separately in
+[#192](https://github.com/A11yDevs/acessilia-toolbox/issues/192).
 
 ## Dependency before merge
 
 This change needs the non-merging grouping API added in the companion
-docstruct PR for issue #72. Before merging this Toolbox PR, publish that
-docstruct release and update `pyproject.toml` and `uv.lock` with its wheel URL
+[docstruct PR #983](https://github.com/A11yDevs/acessilia/pull/983) for issue #72,
+including the reviewed geometry and finite-value additions. Before merging this
+Toolbox PR, publish that docstruct release and update `pyproject.toml` and `uv.lock` with its wheel URL
 and SHA-256, following [the dependency workflow](dev-workflow.md#6-updating-docstruct).
 Until then, review and test with the companion docstruct source on `PYTHONPATH`;
 the currently pinned 0.5.8 release does not provide the new API.

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.fixtures.callouts import OPTIONAL, ROOT, replay
+from tests.fixtures.callouts import OPTIONAL, ROOT, expected_hash, replay
 
 DATASET_AVAILABLE = (ROOT / "tests/fixtures/dataset/intermediate/processing-manifest").is_dir()
 pytestmark = [
@@ -16,4 +16,4 @@ pytestmark = [
 @pytest.mark.parametrize("path,expected", OPTIONAL.items())
 def test_dataset_callout_output(path: str, expected: str) -> None:
     # Once initialized, a renamed/missing dataset fixture must fail too.
-    assert replay(ROOT / path) == expected
+    assert replay(ROOT / path) == expected_hash(path, expected)

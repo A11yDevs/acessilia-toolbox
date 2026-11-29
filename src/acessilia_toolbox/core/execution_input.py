@@ -28,6 +28,7 @@ from acessilia_toolbox.core.fingerprint import (
 )
 from acessilia_toolbox.core.input_memory import check_in_memory_size, read_in_memory
 from acessilia_toolbox.core.loggers import EXECUTOR_LOGGER
+from acessilia_toolbox.core.normalization.builder import normalization_versions
 from acessilia_toolbox.core.preprocessing import (
     OrientationResult,
     detect_and_orient_image,
@@ -82,6 +83,10 @@ def prepare_execution_input(
         payload.seek(0)
     versions = provider_versions(adapter)
     provider_version = versions.pop("provider", descriptor.version)
+    if manifest.output.schema_ref == "artifact/structured-document@1":
+        # Local postprocessing can change even when the provider stays put.
+        # Bind structural outputs only; unrelated capability keys are unchanged.
+        versions.update(normalization_versions())
     if needs_bytes:
         if isinstance(payload, bytes):
             check_in_memory_size(len(payload))

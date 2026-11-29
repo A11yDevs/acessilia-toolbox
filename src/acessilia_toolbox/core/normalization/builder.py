@@ -17,14 +17,18 @@ import json
 import mimetypes
 import re
 from collections import Counter
+from dataclasses import asdict
 from functools import cache
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
+from docstruct import __version__ as docstruct_version
+from docstruct.geometry import OrientedBox
 from docstruct.regions.grouping import CalloutGroupingOptions, CalloutItem, find_callout_groups
 from docstruct.tables.ast import normalize_table_ast, rows_from_table_ast
 
+from acessilia_toolbox.core.fingerprint import fingerprint_parameters
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.normalization.models import (
     BoundingBox,
@@ -97,12 +101,24 @@ CALLOUT_OPTIONS = CalloutGroupingOptions(
     max_title_length=95,
     min_uppercase_ratio=0.55,
 )
+NORMALIZATION_VERSION = "callouts-top-left-v1"
 
 
 @cache
 def _default_callout_titles() -> frozenset[str]:
     resource = files("acessilia_toolbox.core.normalization").joinpath("callout-titles.json")
     return frozenset(json.loads(resource.read_text(encoding="utf-8")))
+
+
+def normalization_versions() -> dict[str, str]:
+    """Identity of the local normalizer for structural-result cache/provenance."""
+    return {
+        "toolbox.normalization": NORMALIZATION_VERSION,
+        "toolbox.normalization.config": fingerprint_parameters({
+            "callouts": asdict(CALLOUT_OPTIONS), "known_titles": sorted(_default_callout_titles()),
+        }),
+        "toolbox.docstruct": docstruct_version,
+    }
 
 
 def build_processing_manifest(
@@ -209,12 +225,18 @@ def _build_elements(
         if element.parent_ref is not None:
             element.parent_id = by_source_ref.get(element.parent_ref)
     if enable_callouts:
-        _normalize_callout_groups(elements, known_titles=known_titles)
+        _normalize_callout_groups(
+            elements, known_titles=known_titles,
+            page_heights={
+                page.page_number: page.height for page in _build_pages(document, elements)
+            },
+        )
     return elements
 
 
 def _normalize_callout_groups(
-    elements: list[ManifestElement], *, known_titles: frozenset[str] | None = None
+    elements: list[ManifestElement], *, known_titles: frozenset[str] | None = None,
+    page_heights: dict[int, float | None] | None = None,
 ) -> None:
     """Adapt manifest elements to docstruct's non-merging grouping profile."""
     if known_titles is None:
@@ -226,7 +248,7 @@ def _normalize_callout_groups(
             text=element.text or "",
             reading_order=element.reading_order,
             page_number=element.page_number,
-            bbox=_element_bbox(element),
+            bbox=_element_bbox(element, page_heights or {}),
             enumerated=bool(element.metadata.get("enumerated")),
             grouped=bool(element.metadata.get("callout_id")),
         )
@@ -265,13 +287,18 @@ def _apply_callout_group(
         item.metadata.setdefault("callout_title", title.text or "")
 
 
-def _element_bbox(element: ManifestElement) -> tuple[float, float, float, float] | None:
-    if not element.provenance:
-        return None
-    bbox = element.provenance[0].bbox
-    if bbox is None:
-        return None
-    return (bbox.left, bbox.top, bbox.right, bbox.bottom)
+def _element_bbox(
+    element: ManifestElement, page_heights: dict[int, float | None],
+) -> tuple[float, float, float, float] | None:
+    # Provenance may span pages: only compare the box on this element's page.
+    for provenance in element.provenance:
+        if provenance.page_number != element.page_number or provenance.bbox is None:
+            continue
+        bbox = provenance.bbox
+        return OrientedBox(
+            bbox.left, bbox.top, bbox.right, bbox.bottom, bbox.coord_origin,
+        ).top_left(page_heights.get(provenance.page_number))
+    return None
 
 
 def _build_pages(document: Any, elements: list[ManifestElement]) -> list[PageDescriptor]:
