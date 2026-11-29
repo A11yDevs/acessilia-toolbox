@@ -71,7 +71,7 @@ def test_the_contract_rest_and_mcp_publish_the_same_binding_data(
     )
 
     published = _by_key(contract["capabilities"])
-    assert len(published) == len(capabilities.manifests()) == 38
+    assert len(published) == len(capabilities.manifests()) == len(EXPECTED_EXECUTION_FLAGS)
     assert _by_key(rest.json()) == published
     assert _by_key(mcp) == published
 
@@ -106,6 +106,7 @@ def test_the_flat_catalogue_fields_keep_their_meaning(capabilities: CapabilityRe
     assert entry["cacheable"] == entry["execution"]["cacheable"]
 
 
+# (deterministic, idempotent, cacheable), in (id, version) order.
 EXPECTED_EXECUTION_FLAGS: dict[tuple[str, int], tuple[bool, bool, bool]] = {
     ("accessibility.mark", 1): (True, True, True),
     ("artifact.retrieve", 1): (True, True, False),
@@ -151,7 +152,13 @@ EXPECTED_EXECUTION_FLAGS: dict[tuple[str, int], tuple[bool, bool, bool]] = {
 def test_execution_flags_are_pinned_for_every_published_capability(
     contract: dict[str, Any],
 ) -> None:
-    """A manifest flag change must be a deliberate test change, not a silent one."""
+    """A manifest flag change must be deliberate, not silent.
+
+    The explicit rows keep idempotency separate from determinism and caching
+    (for example ``dataset.sample``/``dataset.sync`` and the two text-batch
+    capabilities). ``execution.timeout_hint_seconds`` is a tuning hint and is
+    intentionally not pinned here.
+    """
     published = _by_key(contract["capabilities"])
     assert set(published) == set(EXPECTED_EXECUTION_FLAGS)
     actual = {
