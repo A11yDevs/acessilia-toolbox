@@ -24,7 +24,7 @@ from acessilia_toolbox.core.errors import (
 )
 from acessilia_toolbox.core.fingerprint import fingerprint_bytes, fingerprint_parameters
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
-from acessilia_toolbox.operations.text_normalization import MAX_PAYLOAD_BYTES, MAX_TARGETS
+from acessilia_toolbox.operations.text_batch import MAX_PAYLOAD_BYTES, MAX_TARGETS
 from acessilia_toolbox.operations.text_repetition import (
     RepetitionGuardRequest,
     RepetitionGuardResult,
@@ -269,7 +269,7 @@ def test_provenance_and_cache_bind_input_and_versions():
 
 
 def test_schemas_are_generated_from_the_operational_dtos():
-    script = ROOT / "scripts/export_text_normalization_schemas.py"
+    script = ROOT / "scripts/export_text_batch_schemas.py"
     spec = importlib.util.spec_from_file_location("export_text_batches", script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

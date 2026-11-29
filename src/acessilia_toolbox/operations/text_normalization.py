@@ -5,63 +5,37 @@ from __future__ import annotations
 from typing import Self
 
 from docstruct.text.norm_fix import norm_fix
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 
-from acessilia_toolbox.core.fingerprint import fingerprint_parameters
+from acessilia_toolbox.operations.text_batch import (
+    MAX_EXECUTION_SECONDS,
+    MAX_ID_LENGTH,
+    MAX_PAYLOAD_BYTES,
+    MAX_TARGETS,
+    OperationalDTO,
+    TextBatchRequest,
+    TextFields,
+    TextTarget,
+    bounded_array,
+)
 
-MAX_TARGETS = 256
-MAX_PAYLOAD_BYTES = 1024 * 1024
-MAX_ID_LENGTH = 256
-MAX_EXECUTION_SECONDS = 5.0
-
-
-class OperationalDTO(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-
-
-class TextFields(OperationalDTO):
-    id: str = Field(min_length=1, max_length=MAX_ID_LENGTH)
-    text: str | None = Field(max_length=MAX_PAYLOAD_BYTES)
-
-    @field_validator("id", "text")
-    @classmethod
-    def valid_unicode(cls, value: str | None) -> str | None:
-        if value is not None:
-            # JSON can escape unpaired surrogates, which have no UTF-8 identity.
-            value.encode("utf-8")
-        return value
-
-
-class TextTarget(TextFields):
-    def fingerprint(self) -> str:
-        return fingerprint_parameters({"id": self.id, "text": self.text})
-
-
-def _bounded_array(value: object) -> object:
-    """Freeze a decoded JSON array without coercing its strictly validated items."""
-    if isinstance(value, list):
-        if len(value) > MAX_TARGETS:
-            raise ValueError("too many targets/results")
-        return tuple(value)
-    return value
-
-
-class TextBatchRequest(OperationalDTO):
-    """A bounded, ordered batch of uniquely identified text targets."""
-
-    targets: tuple[TextTarget, ...] = Field(max_length=MAX_TARGETS)
-
-    @field_validator("targets", mode="before")
-    @classmethod
-    def freeze_targets(cls, value: object) -> object:
-        return _bounded_array(value)
-
-    @field_validator("targets")
-    @classmethod
-    def unique_ids(cls, targets: tuple[TextTarget, ...]) -> tuple[TextTarget, ...]:
-        if len({target.id for target in targets}) != len(targets):
-            raise ValueError("target ids must be unique")
-        return targets
+# Re-exported for compatibility with existing imports. New code should import
+# the shared DTOs and limits from operations.text_batch.
+__all__ = [
+    "MAX_EXECUTION_SECONDS",
+    "MAX_ID_LENGTH",
+    "MAX_PAYLOAD_BYTES",
+    "MAX_TARGETS",
+    "NormalizationObservation",
+    "NormalizationRequest",
+    "NormalizationResult",
+    "OperationalDTO",
+    "TextBatchRequest",
+    "TextFields",
+    "TextTarget",
+    "bounded_array",
+    "normalize_text",
+]
 
 
 class NormalizationRequest(TextBatchRequest):
@@ -82,7 +56,7 @@ class NormalizationResult(OperationalDTO):
     @field_validator("results", mode="before")
     @classmethod
     def freeze_results(cls, value: object) -> object:
-        return _bounded_array(value)
+        return bounded_array(value)
 
     @model_validator(mode="after")
     def consistent_counts(self) -> Self:

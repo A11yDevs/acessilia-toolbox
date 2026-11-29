@@ -27,12 +27,14 @@ from acessilia_toolbox.core.errors import (
 from acessilia_toolbox.core.fingerprint import fingerprint_bytes, fingerprint_parameters
 from acessilia_toolbox.core.operations import Operation
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
-from acessilia_toolbox.operations.text_normalization import (
+from acessilia_toolbox.operations.text_batch import (
     MAX_PAYLOAD_BYTES,
     MAX_TARGETS,
+    TextTarget,
+)
+from acessilia_toolbox.operations.text_normalization import (
     NormalizationRequest,
     NormalizationResult,
-    TextTarget,
     normalize_text,
 )
 from acessilia_toolbox.providers import create_adapter, docstruct_text
@@ -382,8 +384,8 @@ def test_cancellation_after_computation_prevents_storage_and_cache(monkeypatch):
 
 
 def test_schemas_are_generated_from_the_operational_dtos():
-    script = ROOT / "scripts/export_text_normalization_schemas.py"
-    spec = importlib.util.spec_from_file_location("export_normalization", script)
+    script = ROOT / "scripts/export_text_batch_schemas.py"
+    spec = importlib.util.spec_from_file_location("export_text_batches", script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     for path, content in module.outputs().items():
