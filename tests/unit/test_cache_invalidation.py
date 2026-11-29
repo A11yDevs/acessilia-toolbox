@@ -5,10 +5,12 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
 from tests.fixtures.documents import FakeDocument
 
 from acessilia_toolbox.core.capability import CapabilityManifest, CapabilityRegistry
 from acessilia_toolbox.core.executor import CapabilityExecutor
+from acessilia_toolbox.core.normalization.builder import normalization_versions
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
 
@@ -92,4 +94,101 @@ def test_component_versions_are_recorded_in_provenance() -> None:
         media_type="application/pdf",
     )
 
-    assert result.provenance.model_versions == BASELINE
+    assert result.provenance.model_versions == {**BASELINE, **normalization_versions()}
+
+
+def test_old_normalizer_cache_is_bypassed_and_new_results_remain_reusable(monkeypatch) -> None:
+    from tests.unit.test_executor import DictCache
+
+    from acessilia_toolbox.core import execution_input
+
+    descriptor = ProviderDescriptor.model_validate(
+        {"id": "docling", "capabilities": ["document.structure.extract"]}
+    )
+    provider = VersionedProvider(descriptor, dict(BASELINE))
+    executor = CapabilityExecutor(
+        CapabilityRegistry([CapabilityManifest.model_validate(MANIFEST)]),
+        ProviderRegistry([descriptor]), lambda _: provider,
+    )
+    executor._cache = cache = DictCache()
+
+    def run():
+        return executor.execute(
+            "document.structure.extract", b"%PDF-test",
+            filename="sample.pdf", media_type="application/pdf",
+        )
+
+    # Seed the exact pre-policy key, including a recognizably obsolete result.
+    with monkeypatch.context() as legacy:
+        legacy.setattr(execution_input, "normalization_versions", lambda: {})
+        old = run()
+        cache.data[old.provenance.cache_key]["document"]["elements"][0]["metadata"] = {
+            "callout_id": "legacy-wrong-group",
+        }
+        assert run().document["elements"][0]["metadata"]["callout_id"] == "legacy-wrong-group"
+
+    fresh = run()
+    assert not fresh.provenance.cache_hit
+    assert fresh.provenance.cache_key != old.provenance.cache_key
+    assert fresh.document["elements"][0]["metadata"].get("callout_id") is None
+    assert fresh.provenance.model_versions["toolbox.normalization"] == "callouts-top-left-v1"
+    assert run().provenance.cache_hit
+    assert old.provenance.cache_key in cache.data  # no global cache flush
+
+
+@pytest.mark.parametrize("change", ["revision", "titles", "thresholds", "library"])
+def test_normalization_identity_covers_output_affecting_policy(monkeypatch, change: str) -> None:
+    from dataclasses import replace
+
+    from acessilia_toolbox.core.normalization import builder
+
+    before = cache_key_for(dict(BASELINE))
+    if change == "revision":
+        monkeypatch.setattr(builder, "NORMALIZATION_VERSION", "future-geometry-policy")
+    elif change == "titles":
+        monkeypatch.setattr(builder, "_default_callout_titles", lambda: frozenset({"custom title"}))
+    elif change == "thresholds":
+        monkeypatch.setattr(
+            builder, "CALLOUT_OPTIONS", replace(builder.CALLOUT_OPTIONS, min_group_size=4),
+        )
+    else:
+        monkeypatch.setattr(builder, "docstruct_version", "future-version")
+    assert cache_key_for(dict(BASELINE)) != before
+
+
+def test_unrelated_output_keeps_its_old_cache_key(monkeypatch) -> None:
+    from dataclasses import replace
+
+    from tests.unit.test_executor import DictCache
+
+    from acessilia_toolbox.core.normalization import builder
+
+    manifest = CapabilityManifest.model_validate({
+        **MANIFEST, "id": "math.recognize", "output": {"schema": "artifact/latex@1"},
+    })
+    descriptor = ProviderDescriptor.model_validate(
+        {"id": "math", "capabilities": ["math.recognize"]}
+    )
+
+    class PlainProvider(VersionedProvider):
+        def execute(self, *args, **kwargs):
+            return replace(super().execute(*args, **kwargs), document={"latex": "x"})
+
+    executor = CapabilityExecutor(
+        CapabilityRegistry([manifest]), ProviderRegistry([descriptor]),
+        lambda d: PlainProvider(d, dict(BASELINE)),
+    )
+    executor._cache = DictCache()
+
+    def run():
+        return executor.execute(
+            "math.recognize", b"test", filename="x.pdf", media_type="application/pdf",
+        )
+
+    before = run()
+    monkeypatch.setattr(builder, "NORMALIZATION_VERSION", "new-policy")
+    monkeypatch.setattr(builder, "docstruct_version", "new-library")
+    after = run()
+    assert after.provenance.cache_hit
+    assert before.provenance.cache_key == after.provenance.cache_key
+    assert after.provenance.model_versions == BASELINE

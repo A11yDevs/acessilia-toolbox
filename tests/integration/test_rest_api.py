@@ -20,6 +20,7 @@ from tests.fixtures.documents import FakeDocument
 from acessilia_toolbox.api.app import create_app
 from acessilia_toolbox.core.capability import CapabilityManifest, CapabilityRegistry
 from acessilia_toolbox.core.executor import CapabilityExecutor
+from acessilia_toolbox.core.normalization.builder import normalization_versions
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import (
     ProviderDescriptor,
@@ -187,7 +188,9 @@ def test_execution_returns_document_and_provenance(client: TestClient) -> None:
     assert body["provider"] == "docling"
     assert body["document"]["$schema"] == "urn:a11y-devs:schema:processing-manifest:1.1.0"
     assert body["provenance"]["provider_version"] == "1.32.0"
-    assert body["provenance"]["model_versions"] == {"docling": "2.124.0"}
+    assert body["provenance"]["model_versions"] == {
+        "docling": "2.124.0", **normalization_versions(),
+    }
 
 
 def test_execution_reports_an_artifact_reference(client: TestClient) -> None:
