@@ -89,7 +89,7 @@ de providers. Os caminhos atuais têm contratos diferentes:
 
 | Caminho de entrada | Comportamento dos metadados de grupo |
 |---|---|
-| Fachadas de itens [Docling](../src/acessilia_toolbox/providers/docling_document.py) e [MinerU](../src/acessilia_toolbox/providers/mineru_document.py) | Expõem conteúdo, proveniência e hierarquia ao builder; não definem mapeamento de membros de callouts autoritativos. |
+| Fachadas de itens [Docling](../src/acessilia_toolbox/providers/docling_document.py), [MinerU](../src/acessilia_toolbox/providers/mineru_document.py) e [Nougat](../src/acessilia_toolbox/providers/nougat_document.py) | Expõem conteúdo, proveniência e hierarquia ao builder; não definem mapeamento de membros de callouts autoritativos. |
 | [Itens TeleOCR](../src/acessilia_toolbox/providers/teleocr_document.py) | Fornecem rotação e disponibilidade de confiança em `normalization_metadata`; são observações, não IDs de grupo ou membros. |
 | [Layout Docling](../src/acessilia_toolbox/providers/docling_layout.py) | `callout_box` classifica uma região; não identifica membros com papel de título/conteúdo de um callout estrutural. |
 | Resultados JSON dict/list | A [construção do resultado](../src/acessilia_toolbox/core/result_builder.py) os encaminha diretamente, sem normalização do manifesto e sua lista de metadados permitidos. Esse encaminhamento não valida grupos. |

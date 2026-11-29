@@ -87,7 +87,7 @@ metadata. The current paths have different contracts:
 
 | Input path | Group metadata behavior |
 |---|---|
-| [Docling](../src/acessilia_toolbox/providers/docling_document.py) and [MinerU](../src/acessilia_toolbox/providers/mineru_document.py) item facades | Expose content, provenance and hierarchy to the builder; no authoritative callout membership mapping is defined. |
+| [Docling](../src/acessilia_toolbox/providers/docling_document.py), [MinerU](../src/acessilia_toolbox/providers/mineru_document.py) and [Nougat](../src/acessilia_toolbox/providers/nougat_document.py) item facades | Expose content, provenance and hierarchy to the builder; no authoritative callout membership mapping is defined. |
 | [TeleOCR items](../src/acessilia_toolbox/providers/teleocr_document.py) | Supply rotation and confidence availability in `normalization_metadata`; these are observations, not group IDs or membership. |
 | [Docling layout](../src/acessilia_toolbox/providers/docling_layout.py) | `callout_box` classifies a region; it does not identify title/content members of a structural callout. |
 | Plain JSON dict/list results | [Result building](../src/acessilia_toolbox/core/result_builder.py) forwards these directly, bypassing manifest normalization and its metadata allowlist. This forwarding is not group validation. |
