@@ -79,7 +79,10 @@ Repetir a mesma entrada continua determinístico e cacheável.
 
 Os limites, o orçamento de 5 segundos do adaptador, a identidade das
 operações, o cancelamento, a proveniência, o cache e os códigos de erro são os
-do [`document.text.normalize@1`](text-normalization.pt-br.md). A proveniência
+do [`document.text.normalize@1`](text-normalization.pt-br.md). A taxonomia e os
+códigos de erro são compartilhados; as mensagens legíveis nomeiam o guarda de
+repetição (por exemplo, `invalid repetition-guard request`), então clientes
+devem comparar códigos, não mensagens. A proveniência
 registra `docstruct` e `guard_page` na versão fixada da Docstruct, que também
 entram na chave de cache. Os schemas são gerados por
 `scripts/export_text_normalization_schemas.py`, que publica os dois contratos
