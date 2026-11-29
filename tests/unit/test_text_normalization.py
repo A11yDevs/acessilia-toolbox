@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import importlib.util
 import json
 from pathlib import Path
@@ -341,7 +342,9 @@ def test_provenance_and_cache_bind_input_versions_and_repeat_the_same_observatio
     assert repeated.document == first.document
     assert repeated.provenance.cache_hit
     assert first.provenance.input_fingerprints == [fingerprint_bytes(payload())]
-    assert first.provenance.model_versions["docstruct"] == "0.5.8"
+    assert first.provenance.model_versions["docstruct"] == importlib.metadata.version(
+        "acessilia-docstruct"
+    )
     assert first.provenance.model_versions["runtime"]
     assert first.provenance.provider_version == "1.0.0"
     changed = runtime.execute(
