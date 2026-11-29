@@ -16,7 +16,8 @@ from acessilia_toolbox.core.artifact import ArtifactStore, ExecutionCache
 from acessilia_toolbox.core.errors import ProviderUnavailableError, ToolboxError
 from acessilia_toolbox.core.result_builder import CapabilityResult
 
-LOG = logging.getLogger(__name__)
+# Keep the pre-split logger name: deployments may filter or alert on it.
+LOG = logging.getLogger("acessilia_toolbox.core.executor")
 
 
 def read_cached(

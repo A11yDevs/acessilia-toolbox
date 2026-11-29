@@ -36,7 +36,8 @@ from acessilia_toolbox.core.preprocessing import (
 )
 from acessilia_toolbox.core.provider import ProviderRegistry
 
-LOG = logging.getLogger(__name__)
+# Keep the pre-split logger name: deployments may filter or alert on it.
+LOG = logging.getLogger("acessilia_toolbox.core.executor")
 
 
 @dataclass(frozen=True)
