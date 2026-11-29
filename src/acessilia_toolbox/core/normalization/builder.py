@@ -17,11 +17,12 @@ import json
 import mimetypes
 import re
 from collections import Counter
+from functools import cache
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
-from docstruct.regions.grouping import CalloutItem, find_callout_groups
+from docstruct.regions.grouping import CalloutGroupingOptions, CalloutItem, find_callout_groups
 from docstruct.tables.ast import normalize_table_ast, rows_from_table_ast
 
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
@@ -84,6 +85,24 @@ PROCESSING_NEED_BY_TYPE = {
         "The unclassified element requires structural inspection.",
     ),
 }
+
+
+# The normalization profile is deliberate; dependency defaults may evolve.
+CALLOUT_OPTIONS = CalloutGroupingOptions(
+    min_group_size=3,
+    min_indent_px=8.0,
+    min_indent_ratio=0.015,
+    max_vertical_gap=28.0,
+    min_overlap_ratio=0.55,
+    max_title_length=95,
+    min_uppercase_ratio=0.55,
+)
+
+
+@cache
+def _default_callout_titles() -> frozenset[str]:
+    resource = files("acessilia_toolbox.core.normalization").joinpath("callout-titles.json")
+    return frozenset(json.loads(resource.read_text(encoding="utf-8")))
 
 
 def build_processing_manifest(
@@ -199,8 +218,7 @@ def _normalize_callout_groups(
 ) -> None:
     """Adapt manifest elements to docstruct's non-merging grouping profile."""
     if known_titles is None:
-        resource = files("acessilia_toolbox.core.normalization").joinpath("callout-titles.json")
-        known_titles = frozenset(json.loads(resource.read_text(encoding="utf-8")))
+        known_titles = _default_callout_titles()
     items = [
         CalloutItem(
             id=element.id,
@@ -215,7 +233,7 @@ def _normalize_callout_groups(
         for element in elements
     ]
     by_id = {element.id: element for element in elements}
-    for group in find_callout_groups(items, known_titles=known_titles):
+    for group in find_callout_groups(items, known_titles=known_titles, options=CALLOUT_OPTIONS):
         members = [by_id[item_id] for item_id in group.element_ids]
         title = members[0]
         _apply_callout_group(

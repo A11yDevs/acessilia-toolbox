@@ -1,7 +1,7 @@
 """Regression test: no Portuguese (pt-BR) text in code or documentation.
 
 Strings in fixture datasets, versioned snapshots, and functional detection
-patterns (callout titles, chapter-heading regex) are exempt — the former
+patterns (chapter-heading regex) are exempt — the former
 are real document content, the latter are language-agnostic classifiers.
 
 Add new exemptions here when adding intentional Portuguese detection patterns.
