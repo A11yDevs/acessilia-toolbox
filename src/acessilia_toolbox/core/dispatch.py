@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from typing import Any, BinaryIO, cast
 
 from acessilia_toolbox.core.capability import CapabilityManifest
-from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import (
     ProviderAdapter,
     ProviderDescriptor,
@@ -57,23 +56,21 @@ def invoke_provider(
     filename: str,
     media_type: str,
     parameters: Mapping[str, Any] | None,
-) -> ExtractionResult:
+) -> Any:
     """Run the adapter, forwarding the contract version only when it is above 1.
 
     Version 1 keeps the original call signature; adapters for newer contracts
-    receive ``capability_version`` explicitly.
+    receive ``capability_version`` explicitly. The adapter contract returns an
+    untyped document; output-schema validation belongs to #117.
     """
     version_kwargs = (
         {"capability_version": manifest.version} if manifest.version > 1 else {}
     )
-    return cast(
-        ExtractionResult,
-        cast(Any, dispatch.adapter).execute(
-            manifest.id,
-            payload,
-            filename=filename,
-            media_type=media_type,
-            parameters=parameters,
-            **version_kwargs,
-        ),
+    return cast(Any, dispatch.adapter).execute(
+        manifest.id,
+        payload,
+        filename=filename,
+        media_type=media_type,
+        parameters=parameters,
+        **version_kwargs,
     )
