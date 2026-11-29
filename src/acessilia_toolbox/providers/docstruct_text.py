@@ -9,11 +9,12 @@ version: a consumer pins a provider version exactly.
 from __future__ import annotations
 
 import json
+from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from importlib.metadata import version
 from time import perf_counter
-from typing import Any, ClassVar, TypeVar
+from typing import Any, ClassVar, Generic, TypeVar
 
 from pydantic import BaseModel
 
@@ -27,14 +28,15 @@ from acessilia_toolbox.core.errors import (
 )
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
+from acessilia_toolbox.operations.text_batch import MAX_EXECUTION_SECONDS, MAX_PAYLOAD_BYTES
 from acessilia_toolbox.operations.text_normalization import (
-    MAX_EXECUTION_SECONDS,
-    MAX_PAYLOAD_BYTES,
     NormalizationRequest,
+    NormalizationResult,
     normalize_text,
 )
 from acessilia_toolbox.operations.text_repetition import (
     RepetitionGuardRequest,
+    RepetitionGuardResult,
     guard_repetition,
 )
 
@@ -44,6 +46,8 @@ REPETITION_CAPABILITY = "document.text.guard_repetition"
 REPETITION_VERSION = "1.0.0"
 
 Batch = TypeVar("Batch", bound=BaseModel)
+RequestT = TypeVar("RequestT", bound=BaseModel)
+ResultT = TypeVar("ResultT", bound=BaseModel)
 DOCSTRUCT_VERSION = version("acessilia-docstruct")
 
 
@@ -81,7 +85,7 @@ def parse_request(payload: bytes) -> NormalizationRequest:
     return _parse_batch(payload, NormalizationRequest, "normalization", "text-normalization")
 
 
-class _TextBatchProvider:
+class _TextBatchProvider(ABC, Generic[RequestT, ResultT]):
     """One bounded text-batch capability, executed in process."""
 
     capability: ClassVar[str]
@@ -92,14 +96,17 @@ class _TextBatchProvider:
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
 
-    def _parse(self, payload: bytes) -> Any:
-        raise NotImplementedError
+    @abstractmethod
+    def _parse(self, payload: bytes) -> RequestT:
+        """Parse the JSON payload into the capability's request DTO."""
 
-    def _run(self, request: Any) -> BaseModel:
-        raise NotImplementedError
+    @abstractmethod
+    def _run(self, request: RequestT) -> ResultT:
+        """Run the in-process algorithm over the parsed request."""
 
+    @abstractmethod
     def _algorithms(self) -> dict[str, str]:
-        raise NotImplementedError
+        """Algorithm versions that should enter the cache key and provenance."""
 
     def execute(
         self,
@@ -155,7 +162,7 @@ class _TextBatchProvider:
         )
 
 
-class DocstructTextProvider(_TextBatchProvider):
+class DocstructTextProvider(_TextBatchProvider[NormalizationRequest, NormalizationResult]):
     capability = CAPABILITY
     version = VERSION
     label = "text normalization"
@@ -164,14 +171,16 @@ class DocstructTextProvider(_TextBatchProvider):
     def _parse(self, payload: bytes) -> NormalizationRequest:
         return parse_request(payload)
 
-    def _run(self, request: NormalizationRequest) -> BaseModel:
+    def _run(self, request: NormalizationRequest) -> NormalizationResult:
         return normalize_text(request)
 
     def _algorithms(self) -> dict[str, str]:
         return {"norm_fix": DOCSTRUCT_VERSION}
 
 
-class DocstructRepetitionProvider(_TextBatchProvider):
+class DocstructRepetitionProvider(
+    _TextBatchProvider[RepetitionGuardRequest, RepetitionGuardResult]
+):
     capability = REPETITION_CAPABILITY
     version = REPETITION_VERSION
     label = "repetition guard"
@@ -180,7 +189,7 @@ class DocstructRepetitionProvider(_TextBatchProvider):
     def _parse(self, payload: bytes) -> RepetitionGuardRequest:
         return _parse_batch(payload, RepetitionGuardRequest, self.label, self.slug)
 
-    def _run(self, request: RepetitionGuardRequest) -> BaseModel:
+    def _run(self, request: RepetitionGuardRequest) -> RepetitionGuardResult:
         return guard_repetition(request)
 
     def _algorithms(self) -> dict[str, str]:
