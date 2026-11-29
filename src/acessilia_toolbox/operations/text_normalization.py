@@ -19,6 +19,8 @@ from acessilia_toolbox.operations.text_batch import (
     bounded_array,
 )
 
+# Re-exported for compatibility with existing imports. New code should import
+# the shared DTOs and limits from operations.text_batch.
 __all__ = [
     "MAX_EXECUTION_SECONDS",
     "MAX_ID_LENGTH",

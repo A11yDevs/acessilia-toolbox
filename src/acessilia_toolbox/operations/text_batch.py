@@ -11,6 +11,21 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from acessilia_toolbox.core.fingerprint import fingerprint_parameters
 
+# The canonical home for shared text-batch DTOs. Capability modules should
+# import from here; text_normalization re-exports these names only for
+# compatibility with existing imports.
+__all__ = [
+    "MAX_EXECUTION_SECONDS",
+    "MAX_ID_LENGTH",
+    "MAX_PAYLOAD_BYTES",
+    "MAX_TARGETS",
+    "OperationalDTO",
+    "TextBatchRequest",
+    "TextFields",
+    "TextTarget",
+    "bounded_array",
+]
+
 MAX_TARGETS = 256
 MAX_PAYLOAD_BYTES = 1024 * 1024
 MAX_ID_LENGTH = 256

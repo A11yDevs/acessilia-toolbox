@@ -382,7 +382,7 @@ def test_cancellation_after_computation_prevents_storage_and_cache(monkeypatch):
 
 def test_schemas_are_generated_from_the_operational_dtos():
     script = ROOT / "scripts/export_text_batch_schemas.py"
-    spec = importlib.util.spec_from_file_location("export_normalization", script)
+    spec = importlib.util.spec_from_file_location("export_text_batches", script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     for path, content in module.outputs().items():

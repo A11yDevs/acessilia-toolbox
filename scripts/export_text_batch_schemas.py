@@ -1,7 +1,8 @@
-"""Publish the version-1 text-batch schemas from their strict operational DTOs.
+"""Publish the version-1 text-batch schemas for both text capabilities.
 
 The normalization (``document.text.normalize@1``) and repetition-guard
-(``document.text.guard_repetition@1``) contracts.
+(``document.text.guard_repetition@1``) contracts share the same request shape
+and publish their schemas here.
 """
 
 from __future__ import annotations
