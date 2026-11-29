@@ -7,17 +7,16 @@ own that tolerance.
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from pydantic import ValidationError
 
 from acessilia_toolbox.core.artifact import ArtifactStore, ExecutionCache
 from acessilia_toolbox.core.errors import ProviderUnavailableError, ToolboxError
+from acessilia_toolbox.core.loggers import EXECUTOR_LOGGER
 from acessilia_toolbox.core.result_builder import CapabilityResult
 
-# Keep the pre-split logger name: deployments may filter or alert on it.
-LOG = logging.getLogger("acessilia_toolbox.core.executor")
+LOG = EXECUTOR_LOGGER
 
 
 def read_cached(

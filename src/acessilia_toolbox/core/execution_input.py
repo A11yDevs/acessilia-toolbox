@@ -8,7 +8,6 @@ recovered orientation provider can replace a degraded cached result.
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, BinaryIO, cast
@@ -28,6 +27,7 @@ from acessilia_toolbox.core.fingerprint import (
     fingerprint_stream,
 )
 from acessilia_toolbox.core.input_memory import check_in_memory_size, read_in_memory
+from acessilia_toolbox.core.loggers import EXECUTOR_LOGGER
 from acessilia_toolbox.core.preprocessing import (
     OrientationResult,
     detect_and_orient_image,
@@ -36,8 +36,7 @@ from acessilia_toolbox.core.preprocessing import (
 )
 from acessilia_toolbox.core.provider import ProviderRegistry
 
-# Keep the pre-split logger name: deployments may filter or alert on it.
-LOG = logging.getLogger("acessilia_toolbox.core.executor")
+LOG = EXECUTOR_LOGGER
 
 
 @dataclass(frozen=True)

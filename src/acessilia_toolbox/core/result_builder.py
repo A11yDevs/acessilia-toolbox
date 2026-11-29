@@ -10,7 +10,6 @@ the inline-JSON fallback for a storage outage.
 from __future__ import annotations
 
 import json
-import logging
 import shutil
 import tempfile
 from collections.abc import Mapping
@@ -23,6 +22,7 @@ from acessilia_toolbox.core.artifact import ArtifactRef, ArtifactStore, require_
 from acessilia_toolbox.core.capability import CapabilityManifest
 from acessilia_toolbox.core.errors import ProviderUnavailableError
 from acessilia_toolbox.core.fingerprint import fingerprint_parameters
+from acessilia_toolbox.core.loggers import EXECUTOR_LOGGER
 from acessilia_toolbox.core.normalization import build_processing_manifest
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.operations import Operation, ensure_not_cancelled
@@ -30,8 +30,7 @@ from acessilia_toolbox.core.preprocessing import OrientationResult, orientation_
 from acessilia_toolbox.core.provenance import ExecutionProvenance
 from acessilia_toolbox.core.provider import ProviderDescriptor
 
-# Keep the pre-split logger name: deployments may filter or alert on it.
-LOG = logging.getLogger("acessilia_toolbox.core.executor")
+LOG = EXECUTOR_LOGGER
 
 
 class CapabilityResult(BaseModel):
