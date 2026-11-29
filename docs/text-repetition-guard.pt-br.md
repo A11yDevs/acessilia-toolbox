@@ -91,7 +91,7 @@ repetição (por exemplo, `invalid repetition-guard request`), então clientes
 devem comparar códigos, não mensagens. A proveniência
 registra `docstruct` e `guard_page` na versão fixada da Docstruct, que também
 entram na chave de cache. Os schemas são gerados por
-`scripts/export_text_normalization_schemas.py`, que publica os dois contratos
+`scripts/export_text_batch_schemas.py`, que publica os dois contratos
 de lote de texto.
 
 ## Ordem de migração

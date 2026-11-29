@@ -62,8 +62,8 @@ Schemas are generated from the strict Pydantic operational DTOs, not from a
 copy of the Core planning envelope:
 
 ```bash
-python scripts/export_text_normalization_schemas.py
-python scripts/export_text_normalization_schemas.py --check
+python scripts/export_text_batch_schemas.py
+python scripts/export_text_batch_schemas.py --check
 python scripts/export_contract.py
 python scripts/derive_providers_config.py --check
 ```
