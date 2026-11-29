@@ -111,6 +111,14 @@ def test_the_flat_catalogue_fields_keep_their_meaning(capabilities: CapabilityRe
     [
         (("dataset.sample", 1), {"deterministic": False, "idempotent": False, "cacheable": False}),
         (("dataset.sync", 1), {"deterministic": False, "idempotent": True, "cacheable": False}),
+        (
+            ("document.text.normalize", 1),
+            {"deterministic": True, "idempotent": True, "cacheable": True},
+        ),
+        (
+            ("document.text.guard_repetition", 1),
+            {"deterministic": True, "idempotent": False, "cacheable": True},
+        ),
     ],
 )
 def test_idempotency_is_published_apart_from_determinism_and_caching(

@@ -30,7 +30,12 @@
         }
       ],
       "success": true,
-      "validated": true
+      "validated": true,
+      "counts": {
+        "processed_count": 1,
+        "changed_count": 1,
+        "tokens_cut": 6
+      }
     },
     {
       "name": "ngram-loop",
@@ -56,7 +61,12 @@
         }
       ],
       "success": true,
-      "validated": true
+      "validated": true,
+      "counts": {
+        "processed_count": 1,
+        "changed_count": 1,
+        "tokens_cut": 15
+      }
     },
     {
       "name": "below-reps",
@@ -79,7 +89,12 @@
         }
       ],
       "success": false,
-      "validated": false
+      "validated": false,
+      "counts": {
+        "processed_count": 1,
+        "changed_count": 0,
+        "tokens_cut": 0
+      }
     },
     {
       "name": "exact-reps",
@@ -105,7 +120,12 @@
         }
       ],
       "success": true,
-      "validated": true
+      "validated": true,
+      "counts": {
+        "processed_count": 1,
+        "changed_count": 1,
+        "tokens_cut": 4
+      }
     },
     {
       "name": "max-n-gram",
@@ -131,7 +151,12 @@
         }
       ],
       "success": true,
-      "validated": true
+      "validated": true,
+      "counts": {
+        "processed_count": 1,
+        "changed_count": 1,
+        "tokens_cut": 48
+      }
     },
     {
       "name": "beyond-max-n",
@@ -154,7 +179,12 @@
         }
       ],
       "success": false,
-      "validated": false
+      "validated": false,
+      "counts": {
+        "processed_count": 1,
+        "changed_count": 0,
+        "tokens_cut": 0
+      }
     },
     {
       "name": "normalized-tokens",
@@ -180,7 +210,12 @@
         }
       ],
       "success": true,
-      "validated": true
+      "validated": true,
+      "counts": {
+        "processed_count": 1,
+        "changed_count": 1,
+        "tokens_cut": 5
+      }
     },
     {
       "name": "protected-blocks",
@@ -231,7 +266,12 @@
         }
       ],
       "success": false,
-      "validated": false
+      "validated": false,
+      "counts": {
+        "processed_count": 3,
+        "changed_count": 0,
+        "tokens_cut": 0
+      }
     },
     {
       "name": "paragraph-spacing",
@@ -257,7 +297,12 @@
         }
       ],
       "success": true,
-      "validated": true
+      "validated": true,
+      "counts": {
+        "processed_count": 1,
+        "changed_count": 1,
+        "tokens_cut": 10
+      }
     },
     {
       "name": "not-idempotent-one-pass",
@@ -283,7 +328,12 @@
         }
       ],
       "success": true,
-      "validated": true
+      "validated": true,
+      "counts": {
+        "processed_count": 1,
+        "changed_count": 1,
+        "tokens_cut": 25
+      }
     },
     {
       "name": "no-loop",
@@ -320,7 +370,12 @@
         }
       ],
       "success": false,
-      "validated": false
+      "validated": false,
+      "counts": {
+        "processed_count": 1,
+        "changed_count": 0,
+        "tokens_cut": 0
+      }
     },
     {
       "name": "empty-and-null",
@@ -357,7 +412,12 @@
         }
       ],
       "success": false,
-      "validated": false
+      "validated": false,
+      "counts": {
+        "processed_count": 0,
+        "changed_count": 0,
+        "tokens_cut": 0
+      }
     },
     {
       "name": "mixed",
@@ -456,7 +516,12 @@
         }
       ],
       "success": true,
-      "validated": true
+      "validated": true,
+      "counts": {
+        "processed_count": 4,
+        "changed_count": 2,
+        "tokens_cut": 11
+      }
     }
   ]
 }

@@ -77,6 +77,9 @@ def test_observations_preserve_the_recorded_core_handler_outcome(case):
         applied.append({"id": observation["id"], "text": text, "metadata": metadata})
     assert applied == case["output"]
     assert bool(result["tokens_cut"]) is case["success"] is case["validated"]
+    assert {
+        key: result[key] for key in ("processed_count", "changed_count", "tokens_cut")
+    } == case["counts"]
 
 
 def test_a_batch_keeps_order_and_empty_values_without_mutating_input():
