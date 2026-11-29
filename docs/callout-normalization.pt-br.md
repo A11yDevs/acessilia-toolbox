@@ -84,13 +84,12 @@ existentes vale para metadados já presentes no manifesto; esta migração não
 amplia a entrada de metadados dos providers, acompanhada separadamente pela
 [#192](https://github.com/A11yDevs/acessilia-toolbox/issues/192).
 
-## Dependência antes do merge
+## Dependência publicada
 
-Esta mudança precisa da API de agrupamento sem união adicionada no PR
-[complementar do docstruct #983](https://github.com/A11yDevs/acessilia/pull/983)
-para a issue #72, incluindo as adições revisadas de geometria e valores finitos. Antes do merge do PR do Toolbox,
-publique essa versão do docstruct e atualize `pyproject.toml` e `uv.lock` com
-a URL do wheel e seu SHA-256, seguindo o
-[fluxo de dependências](dev-workflow.md#6-updating-docstruct).
-Até lá, revise e teste com o código do docstruct complementar no `PYTHONPATH`;
-a versão 0.5.8 atualmente fixada não fornece a nova API.
+A API completa do [PR docstruct #983](https://github.com/A11yDevs/acessilia/pull/983)
+está publicada no [docstruct 0.6.0](https://github.com/A11yDevs/acessilia/releases/tag/docstruct-v0.6.0).
+`pyproject.toml` fixa a URL oficial do wheel e seu SHA-256, e `uv.lock` registra
+o mesmo artefato. O wheel baixado foi conferido com o `SHA256SUMS` da release
+antes da atualização. Instalação e CI usam diretamente o artefato publicado,
+sem checkout complementar ou alteração do `PYTHONPATH`.
+Atualizações futuras seguem o [fluxo de dependências](dev-workflow.md#6-updating-docstruct).

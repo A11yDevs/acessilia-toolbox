@@ -82,12 +82,12 @@ applies to metadata already present on manifest elements; provider metadata
 ingress is not generalized by this migration and is tracked separately in
 [#192](https://github.com/A11yDevs/acessilia-toolbox/issues/192).
 
-## Dependency before merge
+## Published dependency
 
-This change needs the non-merging grouping API added in the companion
-[docstruct PR #983](https://github.com/A11yDevs/acessilia/pull/983) for issue #72,
-including the reviewed geometry and finite-value additions. Before merging this
-Toolbox PR, publish that docstruct release and update `pyproject.toml` and `uv.lock` with its wheel URL
-and SHA-256, following [the dependency workflow](dev-workflow.md#6-updating-docstruct).
-Until then, review and test with the companion docstruct source on `PYTHONPATH`;
-the currently pinned 0.5.8 release does not provide the new API.
+The complete API from [docstruct PR #983](https://github.com/A11yDevs/acessilia/pull/983)
+is published in [docstruct 0.6.0](https://github.com/A11yDevs/acessilia/releases/tag/docstruct-v0.6.0).
+`pyproject.toml` pins its official wheel URL and SHA-256, and `uv.lock` records
+the same artifact. The downloaded wheel was checked against the release's
+`SHA256SUMS` before updating the pin. Installation and CI use the published
+artifact directly; no companion source checkout or `PYTHONPATH` override is needed.
+Future updates follow [the dependency workflow](dev-workflow.md#6-updating-docstruct).
