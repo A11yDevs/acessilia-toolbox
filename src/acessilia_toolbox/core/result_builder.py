@@ -1,0 +1,144 @@
+"""Normalization, storage and result/provenance construction for execution.
+
+The builder keeps the current branch on the provider return type: plain
+``dict``/``list`` documents are returned as-is, while any other document is
+staged from the bytes the provider actually saw and normalized through the
+processing-manifest builder. It also keeps the JSON-first artifact order and
+the inline-JSON fallback for a storage outage.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import shutil
+import tempfile
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, BinaryIO
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from acessilia_toolbox.core.artifact import ArtifactRef, ArtifactStore, require_store
+from acessilia_toolbox.core.capability import CapabilityManifest
+from acessilia_toolbox.core.errors import ProviderUnavailableError
+from acessilia_toolbox.core.fingerprint import fingerprint_parameters
+from acessilia_toolbox.core.normalization import build_processing_manifest
+from acessilia_toolbox.core.normalization.extraction import ExtractionResult
+from acessilia_toolbox.core.operations import Operation, ensure_not_cancelled
+from acessilia_toolbox.core.preprocessing import OrientationResult, orientation_payload
+from acessilia_toolbox.core.provenance import ExecutionProvenance
+from acessilia_toolbox.core.provider import ProviderDescriptor
+
+LOG = logging.getLogger(__name__)
+
+
+class CapabilityResult(BaseModel):
+    """Normalized execution result returned to consumers."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: str = "succeeded"
+    capability: str
+    provider: str
+    document: Any
+    provenance: ExecutionProvenance
+    artifacts: list[ArtifactRef] = Field(default_factory=list)
+
+
+def build_result(
+    *,
+    store: ArtifactStore | None,
+    manifest: CapabilityManifest,
+    descriptor: ProviderDescriptor,
+    extraction: ExtractionResult,
+    execution_payload: bytes | BinaryIO,
+    filename: str,
+    language: str,
+    input_fingerprint: str,
+    parameters: Mapping[str, Any] | None,
+    versions: Mapping[str, str],
+    orientation: OrientationResult | None,
+    cache_key: str,
+    operation: Operation | None,
+) -> CapabilityResult:
+    """Normalize the provider output, persist its artifacts and build provenance."""
+    # Capabilities that return a plain dict or list (e.g. pdf.split,
+    # dataset.list) skip the processing-manifest builder and use the
+    # document directly.
+    if isinstance(extraction.document, (dict, list)):
+        document_payload = extraction.document
+        artifact_suffix = f"{Path(filename).stem}.json"
+    else:
+        # The builder reads the source from disk to derive size and digest, so
+        # the in-memory payload is staged under its original name.
+        with tempfile.TemporaryDirectory() as staging:
+            source = Path(staging) / filename
+            # Stage the bytes the provider actually saw, so `source.sha256`
+            # matches the rotated input when auto-rotate applied.
+            if isinstance(execution_payload, bytes):
+                source.write_bytes(execution_payload)
+            else:
+                execution_payload.seek(0)
+                with source.open("wb") as staged:
+                    shutil.copyfileobj(execution_payload, staged, length=1024 * 1024)
+            document = build_processing_manifest(source, extraction, language=language)
+        document_payload = document.model_dump(mode="json", by_alias=True)
+        artifact_suffix = f"{Path(filename).stem}.structured-document.json"
+
+    ensure_not_cancelled(operation)
+    serialized = json.dumps(document_payload, ensure_ascii=False).encode("utf-8")
+
+    artifacts: list[ArtifactRef] = []
+    if store is not None:
+        try:
+            document_ref = store.put(
+                serialized,
+                media_type="application/json",
+                filename=artifact_suffix,
+            )
+        except ProviderUnavailableError:
+            if manifest.output.by_reference or extraction.outputs:
+                raise
+            # Inline results remain usable during a storage outage. The
+            # reference never claims a persisted download, but the result is
+            # still cached: while storage stays down the cache hit is served
+            # inline, and once it recovers the missing object invalidates the
+            # entry, so the next execution publishes and replaces it.
+            LOG.warning("JSON artifact storage unavailable; returning inline result")
+            document_ref = ArtifactRef.of(serialized, media_type="application/json")
+        artifacts.append(document_ref)
+    else:
+        artifacts.append(ArtifactRef.of(serialized, media_type="application/json"))
+    if extraction.outputs:
+        # Binary outputs only travel by reference: the cache and the
+        # response keep the artifact id, never the bytes.
+        artifact_store = require_store(store)
+        artifacts.extend(
+            artifact_store.put(
+                output.payload, media_type=output.media_type, filename=output.filename
+            )
+            for output in extraction.outputs
+        )
+
+    return CapabilityResult(
+        capability=manifest.key,
+        provider=descriptor.id,
+        document=document_payload,
+        artifacts=artifacts,
+        provenance=ExecutionProvenance(
+            capability=manifest.id,
+            capability_version=manifest.version,
+            provider=descriptor.id,
+            provider_version=extraction.version,
+            input_fingerprints=[input_fingerprint],
+            output_fingerprints=[artifact.artifact_id for artifact in artifacts],
+            parameters_hash=fingerprint_parameters(parameters),
+            model_versions=versions,
+            orientation=orientation_payload(orientation),
+            started_at=extraction.started_at,
+            completed_at=extraction.completed_at,
+            duration_ms=extraction.duration_ms,
+            cache_key=cache_key,
+        ),
+    )
