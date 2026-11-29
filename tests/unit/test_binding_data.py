@@ -71,7 +71,7 @@ def test_the_contract_rest_and_mcp_publish_the_same_binding_data(
     )
 
     published = _by_key(contract["capabilities"])
-    assert len(published) == len(capabilities.manifests()) == 37
+    assert len(published) == len(capabilities.manifests()) == 38
     assert _by_key(rest.json()) == published
     assert _by_key(mcp) == published
 
@@ -111,6 +111,14 @@ def test_the_flat_catalogue_fields_keep_their_meaning(capabilities: CapabilityRe
     [
         (("dataset.sample", 1), {"deterministic": False, "idempotent": False, "cacheable": False}),
         (("dataset.sync", 1), {"deterministic": False, "idempotent": True, "cacheable": False}),
+        (
+            ("document.text.normalize", 1),
+            {"deterministic": True, "idempotent": True, "cacheable": True},
+        ),
+        (
+            ("document.text.guard_repetition", 1),
+            {"deterministic": True, "idempotent": False, "cacheable": True},
+        ),
     ],
 )
 def test_idempotency_is_published_apart_from_determinism_and_caching(

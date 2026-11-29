@@ -25,6 +25,7 @@ roadmap candidates.
 | Code          | `code.normalize`                                        | pure-python (in-process)                   | [implemented] |
 | Text          | `text.postprocess`                                      | pure-python (in-process)                   | [implemented] |
 | Normalization | [`document.text.normalize@1`](text-normalization.md)    | docstruct-text (bounded batch, in-process) | [implemented] |
+| Repetition    | [`document.text.guard_repetition@1`](text-repetition-guard.md) | docstruct-repetition (bounded batch, in-process) | [implemented] |
 | Datasets      | `dataset.list`, `dataset.get_item`, `dataset.sync`, ... | GitHub, HuggingFace (in-process, optional) | [implemented] |
 | Artifacts     | `artifact.store`, `artifact.retrieve`                   | MinIO, S3                                  | [implemented] |
 | Cache         | `cache.get`, `cache.put`                                | Valkey, Redis                              | [implemented] |

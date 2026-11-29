@@ -1,4 +1,10 @@
-"""Thin adapter for the bounded document.text.normalize@1 contract."""
+"""Thin adapters for the bounded Docstruct text-batch contracts.
+
+``docstruct-text`` serves ``document.text.normalize@1`` (``norm_fix``) and
+``docstruct-repetition`` serves ``document.text.guard_repetition@1``
+(``guard_page``). They are separate providers so that each keeps its own
+version: a consumer pins a provider version exactly.
+"""
 
 from __future__ import annotations
 
@@ -7,7 +13,9 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from importlib.metadata import version
 from time import perf_counter
-from typing import Any
+from typing import Any, ClassVar, TypeVar
+
+from pydantic import BaseModel
 
 from acessilia_toolbox import __version__ as toolbox_version
 from acessilia_toolbox.core.errors import (
@@ -25,9 +33,17 @@ from acessilia_toolbox.operations.text_normalization import (
     NormalizationRequest,
     normalize_text,
 )
+from acessilia_toolbox.operations.text_repetition import (
+    RepetitionGuardRequest,
+    guard_repetition,
+)
 
 CAPABILITY = "document.text.normalize"
 VERSION = "1.0.0"
+REPETITION_CAPABILITY = "document.text.guard_repetition"
+REPETITION_VERSION = "1.0.0"
+
+Batch = TypeVar("Batch", bound=BaseModel)
 DOCSTRUCT_VERSION = version("acessilia-docstruct")
 
 
@@ -44,10 +60,10 @@ def _reject_constant(value: str) -> None:
     raise ValueError("non-finite JSON constant")
 
 
-def parse_request(payload: bytes) -> NormalizationRequest:
+def _parse_batch(payload: bytes, model: type[Batch], noun: str, slug: str) -> Batch:
     if len(payload) > MAX_PAYLOAD_BYTES:
         raise UploadTooLargeError(
-            f"normalization input exceeds {MAX_PAYLOAD_BYTES} bytes",
+            f"{noun} input exceeds {MAX_PAYLOAD_BYTES} bytes",
             max_bytes=MAX_PAYLOAD_BYTES,
         )
     try:
@@ -56,14 +72,34 @@ def parse_request(payload: bytes) -> NormalizationRequest:
             object_pairs_hook=_unique_object,
             parse_constant=_reject_constant,
         )
-        return NormalizationRequest.model_validate(raw)
+        return model.model_validate(raw)
     except (ValueError, RecursionError) as exc:
-        raise InvalidInputError("invalid text-normalization request") from exc
+        raise InvalidInputError(f"invalid {slug} request") from exc
 
 
-class DocstructTextProvider:
+def parse_request(payload: bytes) -> NormalizationRequest:
+    return _parse_batch(payload, NormalizationRequest, "normalization", "text-normalization")
+
+
+class _TextBatchProvider:
+    """One bounded text-batch capability, executed in process."""
+
+    capability: ClassVar[str]
+    version: ClassVar[str]
+    label: ClassVar[str]
+    slug: ClassVar[str]
+
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
+
+    def _parse(self, payload: bytes) -> Any:
+        raise NotImplementedError
+
+    def _run(self, request: Any) -> BaseModel:
+        raise NotImplementedError
+
+    def _algorithms(self) -> dict[str, str]:
+        raise NotImplementedError
 
     def execute(
         self,
@@ -75,45 +111,77 @@ class DocstructTextProvider:
         parameters: Mapping[str, Any] | None = None,
         capability_version: int = 1,
     ) -> ExtractionResult:
-        if capability_id != CAPABILITY or capability_version != 1:
-            raise ProviderExecutionError("unsupported text-normalization capability/version")
+        if capability_id != self.capability or capability_version != 1:
+            raise ProviderExecutionError(f"unsupported {self.slug} capability/version")
         if media_type != "application/json":
-            raise UnsupportedMediaTypeError("text normalization requires application/json")
+            raise UnsupportedMediaTypeError(f"{self.label} requires application/json")
         if parameters:
-            raise InvalidInputError("text normalization accepts no execution parameters")
+            raise InvalidInputError(f"{self.label} accepts no execution parameters")
         started_at, started = datetime.now(UTC), perf_counter()
-        request = parse_request(payload)
+        request = self._parse(payload)
         try:
-            result = normalize_text(request)
+            result = self._run(request)
         except Exception as exc:
             raise ProviderExecutionError(
-                "text normalization failed", provider=self.descriptor.id
+                f"{self.label} failed", provider=self.descriptor.id
             ) from exc
         duration = perf_counter() - started
         if duration > min(MAX_EXECUTION_SECONDS, self.descriptor.timeout_seconds):
-            raise ProviderTimeoutError("text normalization exceeded its execution budget")
+            raise ProviderTimeoutError(f"{self.label} exceeded its execution budget")
         return ExtractionResult(
             document=result.model_dump(mode="json"),
             backend=self.descriptor.id,
             started_at=started_at,
             completed_at=datetime.now(UTC),
             duration_ms=round(duration * 1000),
-            version=VERSION,
-            configuration={"capability": CAPABILITY},
+            version=self.version,
+            configuration={"capability": self.capability},
         )
 
     def versions(self) -> dict[str, str]:
         return {
-            "provider": VERSION,
+            "provider": self.version,
             "runtime": toolbox_version,
             "docstruct": DOCSTRUCT_VERSION,
-            "norm_fix": DOCSTRUCT_VERSION,
+            **self._algorithms(),
         }
 
     def health(self) -> ProviderHealth:
         return ProviderHealth(
             provider=self.descriptor.id,
             healthy=True,
-            version=VERSION,
+            version=self.version,
             checked_at=datetime.now(UTC),
         )
+
+
+class DocstructTextProvider(_TextBatchProvider):
+    capability = CAPABILITY
+    version = VERSION
+    label = "text normalization"
+    slug = "text-normalization"
+
+    def _parse(self, payload: bytes) -> NormalizationRequest:
+        return parse_request(payload)
+
+    def _run(self, request: NormalizationRequest) -> BaseModel:
+        return normalize_text(request)
+
+    def _algorithms(self) -> dict[str, str]:
+        return {"norm_fix": DOCSTRUCT_VERSION}
+
+
+class DocstructRepetitionProvider(_TextBatchProvider):
+    capability = REPETITION_CAPABILITY
+    version = REPETITION_VERSION
+    label = "repetition guard"
+    slug = "repetition-guard"
+
+    def _parse(self, payload: bytes) -> RepetitionGuardRequest:
+        return _parse_batch(payload, RepetitionGuardRequest, self.label, self.slug)
+
+    def _run(self, request: RepetitionGuardRequest) -> BaseModel:
+        return guard_repetition(request)
+
+    def _algorithms(self) -> dict[str, str]:
+        return {"guard_page": DOCSTRUCT_VERSION}

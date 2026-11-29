@@ -634,6 +634,33 @@
       }
     },
     {
+      "id": "document.text.guard_repetition",
+      "version": 1,
+      "providers": [
+        "docstruct-repetition"
+      ],
+      "input": {
+        "schema": "artifact/repetition-guard-request@1",
+        "media_types": [
+          "application/json"
+        ],
+        "by_reference": false
+      },
+      "output": {
+        "schema": "artifact/repetition-guard-result@1",
+        "media_types": [
+          "application/json"
+        ],
+        "by_reference": false
+      },
+      "execution": {
+        "deterministic": true,
+        "idempotent": false,
+        "cacheable": true,
+        "timeout_hint_seconds": 5
+      }
+    },
+    {
       "id": "document.text.normalize",
       "version": 1,
       "providers": [
@@ -1098,6 +1125,12 @@
       ]
     },
     {
+      "id": "docstruct-repetition",
+      "capabilities": [
+        "document.text.guard_repetition"
+      ]
+    },
+    {
       "id": "docstruct-text",
       "capabilities": [
         "document.text.normalize"
@@ -1524,6 +1557,18 @@
       "ref": "artifact/region-transcription@1",
       "status": "published",
       "file": "schemas/region-transcription@1.json",
+      "note": null
+    },
+    {
+      "ref": "artifact/repetition-guard-request@1",
+      "status": "published",
+      "file": "schemas/repetition-guard-request@1.json",
+      "note": null
+    },
+    {
+      "ref": "artifact/repetition-guard-result@1",
+      "status": "published",
+      "file": "schemas/repetition-guard-result@1.json",
       "note": null
     },
     {
