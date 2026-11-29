@@ -88,6 +88,9 @@ A capability can be published in more than one version (for example
   optional `version` form field. **Without it, the latest version runs**, so
   publishing a new version changes what unversioned clients receive: pin
   `version` when a client depends on a contract.
+- **Cache:** `no_cache=true` skips the execution-cache read; a cacheable
+  capability still writes its result, so the next normal request can hit it.
+  A non-cacheable capability neither reads nor writes the execution cache.
 - **Planning:** `GET /v1/planning/domain` and
   `GET /v1/planning/capabilities/{capability_id}` (which also accepts
   `?version=`) describe the latest version unless asked otherwise.
