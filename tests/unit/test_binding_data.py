@@ -71,7 +71,7 @@ def test_the_contract_rest_and_mcp_publish_the_same_binding_data(
     )
 
     published = _by_key(contract["capabilities"])
-    assert len(published) == len(capabilities.manifests()) == 38
+    assert len(published) == len(capabilities.manifests()) == len(EXPECTED_EXECUTION_FLAGS)
     assert _by_key(rest.json()) == published
     assert _by_key(mcp) == published
 
@@ -106,26 +106,70 @@ def test_the_flat_catalogue_fields_keep_their_meaning(capabilities: CapabilityRe
     assert entry["cacheable"] == entry["execution"]["cacheable"]
 
 
-@pytest.mark.parametrize(
-    ("key", "expected"),
-    [
-        (("dataset.sample", 1), {"deterministic": False, "idempotent": False, "cacheable": False}),
-        (("dataset.sync", 1), {"deterministic": False, "idempotent": True, "cacheable": False}),
-        (
-            ("document.text.normalize", 1),
-            {"deterministic": True, "idempotent": True, "cacheable": True},
-        ),
-        (
-            ("document.text.guard_repetition", 1),
-            {"deterministic": True, "idempotent": False, "cacheable": True},
-        ),
-    ],
-)
-def test_idempotency_is_published_apart_from_determinism_and_caching(
-    contract: dict[str, Any], key: tuple[str, int], expected: dict[str, bool]
+# (deterministic, idempotent, cacheable), in (id, version) order.
+EXPECTED_EXECUTION_FLAGS: dict[tuple[str, int], tuple[bool, bool, bool]] = {
+    ("accessibility.mark", 1): (True, True, True),
+    ("artifact.retrieve", 1): (True, True, False),
+    ("artifact.store", 1): (True, True, False),
+    ("audio.synthesize", 1): (True, True, True),
+    ("chem.convert", 1): (True, True, True),
+    ("chem.recognize", 1): (False, True, True),
+    ("code.normalize", 1): (True, True, True),
+    ("dataset.describe", 1): (True, True, False),
+    ("dataset.get_artifact", 1): (True, True, False),
+    ("dataset.get_item", 1): (True, True, True),
+    ("dataset.list", 1): (True, True, False),
+    ("dataset.list_items", 1): (True, True, False),
+    ("dataset.list_splits", 1): (True, True, False),
+    ("dataset.sample", 1): (False, False, False),
+    ("dataset.sync", 1): (False, True, False),
+    ("document.adjudicate.page", 1): (False, True, True),
+    ("document.adjudicate.region", 1): (False, True, True),
+    ("document.export.docx", 1): (True, True, True),
+    ("document.export.pdf_ua", 1): (True, True, True),
+    ("document.layout.analyze", 1): (True, True, True),
+    ("document.ocr", 1): (False, True, True),
+    ("document.ocr.page", 1): (False, True, True),
+    ("document.structure.extract", 1): (True, True, True),
+    ("document.text.guard_repetition", 1): (True, False, True),
+    ("document.text.normalize", 1): (True, True, True),
+    ("document.text.spans", 1): (True, True, True),
+    ("image.page.orient", 1): (False, True, True),
+    ("math.convert", 1): (True, True, True),
+    ("math.recognize", 1): (False, True, True),
+    ("math.verbalize", 1): (True, True, True),
+    ("media.inspect", 1): (True, True, True),
+    ("music.omr", 1): (False, True, True),
+    ("pdf.render", 1): (True, True, True),
+    ("pdf.render", 2): (True, True, True),
+    ("pdf.split", 1): (True, True, True),
+    ("pdf.validate.pdf_ua", 1): (True, True, True),
+    ("table.recognize", 1): (False, True, True),
+    ("text.postprocess", 1): (True, True, True),
+}
+
+
+def test_execution_flags_are_pinned_for_every_published_capability(
+    contract: dict[str, Any],
 ) -> None:
-    execution = _by_key(contract["capabilities"])[key]["execution"]
-    assert {flag: execution[flag] for flag in expected} == expected
+    """A manifest flag change must be deliberate, not silent.
+
+    The explicit rows keep idempotency separate from determinism and caching
+    (for example ``dataset.sample``/``dataset.sync`` and the two text-batch
+    capabilities). ``execution.timeout_hint_seconds`` is a tuning hint and is
+    intentionally not pinned here.
+    """
+    published = _by_key(contract["capabilities"])
+    assert set(published) == set(EXPECTED_EXECUTION_FLAGS)
+    actual = {
+        key: (
+            entry["execution"]["deterministic"],
+            entry["execution"]["idempotent"],
+            entry["execution"]["cacheable"],
+        )
+        for key, entry in published.items()
+    }
+    assert actual == EXPECTED_EXECUTION_FLAGS
 
 
 def _write(directory: Path, name: str, text: str) -> None:
