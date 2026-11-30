@@ -41,6 +41,7 @@ def test_teleocr_raster_request_retains_provenance(monkeypatch) -> None:
         [
             ProviderDescriptor(
                 id="teleocr",
+                version="1.2b",
                 endpoint="http://teleocr:5005",
                 capabilities=["document.structure.extract"],
             )

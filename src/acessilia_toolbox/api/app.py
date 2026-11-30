@@ -15,6 +15,7 @@ from acessilia_toolbox.api import auth
 from acessilia_toolbox.api.rest import MAX_UPLOAD_BYTES, dataset_router, public_router, router
 from acessilia_toolbox.api.upload_limit import UploadLimitMiddleware
 from acessilia_toolbox.api.vlm_gateway import vlm_router
+from acessilia_toolbox.catalogue import check_catalogue
 from acessilia_toolbox.core.artifact import ArtifactStore, ExecutionCache
 from acessilia_toolbox.core.capability import CapabilityRegistry
 from acessilia_toolbox.core.errors import ConfigurationError, ToolboxError
@@ -65,6 +66,8 @@ def create_app(
     app.state.providers = providers or ProviderRegistry.from_file(
         Path(os.getenv("TOOLBOX_PROVIDERS_CONFIG", DEFAULT_PROVIDERS_CONFIG))
     )
+    # An inconsistent provider configuration never starts (#190).
+    check_catalogue(app.state.capabilities, app.state.providers)
     app.state.store = store if store is not None else _store_from(app.state.providers)
     app.state.cache = cache if cache is not None else _cache_from(app.state.providers)
 

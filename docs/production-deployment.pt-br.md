@@ -22,6 +22,11 @@ configuração na VM1. A versão inglesa deste documento é a referência normat
   aceitação e as evidências dos testes. A referência `34802e4` e a futura imagem
   do merge/tag `v0.2.0` são artefatos distintos; não declare equivalência sem
   evidências registradas. Deixe o digest da tag vazio até consultá-lo.
+- Todo provider registrado declara sua `version`, que precisa satisfazer os
+  manifestos de capacidade (`docs/capability-model.md`, Provider versions,
+  #190). Um arquivo de providers personalizado que a omite, ou que fixa uma
+  versão abaixo do mínimo de um manifesto, agora falha na inicialização com
+  `configuration_error`.
 - O registro de produção omite Nougat e Audiveris, que não eram usados. Os
   serviços mantidos têm nomes `*-production`. Nenhuma porta é publicada no host,
   incluindo Toolbox, sidecars, MinIO e Valkey.

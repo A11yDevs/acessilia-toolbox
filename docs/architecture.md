@@ -104,6 +104,11 @@ dependencies of its own. The normalization builder uses it for table ASTs.
   reject it for docstruct's reason: a field finding at the same location, the
   unknown field the case added at its location, or docstruct's invariant
   message.
+- **Truthful provider versions.** A manifest's provider constraint
+  (`"1.0.0+"`) must hold for the configured descriptor, and an adapter that
+  reports a fixed implementation version only accepts that version
+  (`acessilia_toolbox/catalogue.py`, #190). `create_app` and the contract
+  export refuse an inconsistent catalogue.
 - **Pinned by hash.** docstruct is installed from the wheel of a
   `docstruct-vX.Y.Z` GitHub Release of the core, pinned by URL and `#sha256=`.
   See [Updating docstruct](dev-workflow.md#6-updating-docstruct).

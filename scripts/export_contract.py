@@ -27,9 +27,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from acessilia_toolbox.core.capability import CapabilityRegistry
+from acessilia_toolbox.catalogue import load_catalogue
 from acessilia_toolbox.core.dataset_bindings import DATASET_REST_BINDINGS
-from acessilia_toolbox.core.provider import ProviderRegistry
 from acessilia_toolbox.core.schema_refs import classify
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -57,8 +56,8 @@ def build(
     providers_config: Path = PROVIDERS_CONFIG,
     schemas_dir: Path = SCHEMAS_DIR,
 ) -> dict[str, Any]:
-    capabilities = CapabilityRegistry.from_directory(capabilities_dir)
-    providers = ProviderRegistry.from_file(providers_config)
+    # The contract never publishes versions that disagree (#190).
+    capabilities, providers = load_catalogue(capabilities_dir, providers_config)
     manifests = sorted(capabilities.manifests(), key=lambda m: (m.id, m.version))
     selected = {(manifest.id, manifest.version) for manifest in manifests}
     routes = [

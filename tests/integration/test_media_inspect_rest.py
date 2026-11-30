@@ -37,6 +37,7 @@ def client() -> TestClient:
         [
             ProviderDescriptor(
                 id="pure-media-inspect",
+                version="1.1",
                 transport="in_process",
                 capabilities=[CAPABILITY],
             )

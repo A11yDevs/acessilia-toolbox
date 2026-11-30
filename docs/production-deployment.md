@@ -21,6 +21,10 @@ named volumes when adopting this configuration on VM1.
   in the deployment inventory. The `34802e4` baseline and the future `v0.2.0`
   merge/tag build are distinct artifacts; do not label them equivalent without
   recorded evidence. Keep the tagged digest unset until it has been resolved.
+- Every registered provider states its `version`, and it must satisfy the
+  capability manifests (`docs/capability-model.md`, Provider versions, #190).
+  A custom provider file that omits it, or pins a version below a manifest's
+  minimum, now fails at startup with `configuration_error`.
 - The production registry omits unused Nougat and Audiveris providers and their
   services. All retained services have `*-production` names. No host ports are
   published, including the Toolbox API, sidecars, MinIO and Valkey.
