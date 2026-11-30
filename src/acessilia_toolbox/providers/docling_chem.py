@@ -29,8 +29,6 @@ from acessilia_toolbox.providers.pure_chem import normalize_mhchem
 CONVERT_PATH = "/v1/convert/file"
 VERSION_KEYS = ("docling-serve", "docling_serve_version", "version")
 
-VERSION = "0.1.0"
-
 # Prompt shipped alongside the picture so the VLM focuses on chemistry.
 CHEM_PROMPT = (
     "Describe any chemical reaction or chemical equation in this image. "

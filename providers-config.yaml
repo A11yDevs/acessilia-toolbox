@@ -273,7 +273,7 @@ providers:
       - application/pdf
 
   - id: pure-code
-    version: "1.0"
+    version: "1.0.0"
     transport: in_process
     capabilities:
       - code.normalize
@@ -299,7 +299,7 @@ providers:
       - application/json
 
   - id: pure-text
-    version: "1.0"
+    version: "1.0.0"
     transport: in_process
     capabilities:
       - text.postprocess
@@ -307,7 +307,7 @@ providers:
       - application/json
 
   - id: pure-media-inspect
-    version: "1.1"
+    version: "1.1.0"
     transport: in_process
     capabilities:
       - media.inspect
@@ -321,7 +321,7 @@ providers:
       - text/html
 
   - id: pure-accessibility
-    version: "1.0"
+    version: "1.0.0"
     transport: in_process
     capabilities:
       - accessibility.mark
@@ -377,7 +377,7 @@ providers:
       default_language: pt-BR
 
   - id: pure-chem
-    version: "1.0"
+    version: "1.0.0"
     transport: in_process
     capabilities:
       - chem.convert
@@ -399,7 +399,7 @@ providers:
       - image/tiff
 
   - id: homr
-    version: "0.1"
+    version: "0.1.0"
     transport: in_process
     capabilities:
       - music.omr

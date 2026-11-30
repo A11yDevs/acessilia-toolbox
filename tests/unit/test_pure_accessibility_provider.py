@@ -15,7 +15,7 @@ from acessilia_toolbox.providers.pure_accessibility import (
 def descriptor(**overrides: object) -> ProviderDescriptor:
     base = {
         "id": "pure-accessibility",
-        "version": "1.0",
+        "version": "1.0.0",
         "transport": "in_process",
         "capabilities": ["accessibility.mark"],
     }
@@ -53,6 +53,7 @@ class TestPureAccessibilityProvider:
         result = extract(adapter, SAMPLE_DOCUMENT)
 
         assert result.backend == "pure-python"
+        assert result.version == "1.0.0"
         assert result.document["obligation_count"] > 0
 
     def test_analyze_detects_images_without_alt(self) -> None:

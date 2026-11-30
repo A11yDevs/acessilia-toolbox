@@ -266,6 +266,24 @@ class ProviderRegistry:
         return provider_id in self._by_id
 
 
+def implemented_version_violation(descriptor: ProviderDescriptor, version: str) -> str | None:
+    """Describe a fixed identity disagreement for both catalogue and constructors."""
+    if descriptor.version != version:
+        return (
+            f"{descriptor.id} implements version {version}, "
+            f"configured {descriptor.version} (the published identity must be "
+            f"exactly {version})"
+        )
+    return None
+
+
+def require_implemented_version(descriptor: ProviderDescriptor, version: str) -> None:
+    """Refuse a descriptor that differs from a fixed adapter's published identity."""
+    violation = implemented_version_violation(descriptor, version)
+    if violation is not None:
+        raise ConfigurationError(violation)
+
+
 def _is_secret(key: str) -> bool:
     lowered = key.lower()
     return any(hint in lowered for hint in SECRET_KEY_HINTS)
