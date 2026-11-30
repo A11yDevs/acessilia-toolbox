@@ -226,11 +226,52 @@ What each field promises:
 | Field | Promise |
 |---|---|
 | `execution.idempotent` | Repeating the same operation has no effect beyond the first execution. It is neither determinism nor cacheability: `dataset.sync` is idempotent, not deterministic and not cacheable. Publishing it implements no deduplication and no exactly-once execution. |
-| `execution.deterministic` | The same input gives the same output. |
-| `execution.cacheable` | The Toolbox may serve the result from its cache. |
+| `execution.deterministic` | The same logical input, parameters, provider implementation and effective configuration give the same logical output. Request ids, timestamps and durations are operational provenance, outside this promise. |
+| `execution.cacheable` | The Toolbox may reuse a previous successful result with the same execution identity. This permission does not imply determinism. |
 | `execution.timeout_hint_seconds` | The expected duration. A hint for clients, not a timeout they must use. |
 | `output.by_reference` | The result is a binary in the artifact store, returned by id. |
 | `output.media_types` | For a by-reference output, the media types of the referenced binary (`pdf.render@2`: `image/png`). |
+
+Execution flags describe the public capability across its supported providers,
+not the behavior of a preferred deployment. Authors must use the weakest
+guarantee that all supported implementations and accepted inputs can keep.
+Idempotency concerns repeated effects, not identical returned bytes: producing
+another immutable result is distinct from repeating a user-facing workflow or
+another semantic side effect. The flags neither authorize retries nor implement
+deduplication; Core and SDK own recovery decisions.
+
+Decisions for artifact, dataset and audio capabilities (#197):
+
+- `artifact.store@1` keeps `(deterministic=true, idempotent=true, cacheable=false)`.
+  Since #145, the identifier is the content digest; repeated bytes do not mint
+  unrelated ids. Storage availability, first-writer metadata and operational
+  provenance remain outside content identity. A cache hit cannot substitute for
+  ensuring that the content is stored now.
+- `artifact.retrieve@1` keeps `(true, true, false)`. The content digest identifies
+  immutable bytes, but each read must check the store's present availability.
+  The dedicated artifact routes execute storage operations directly; the
+  manifest does not add a byte cache to those routes.
+- `dataset.get_item@1` changes to `(false, true, false)`. Its accepted revision
+  may be a moving branch or the dataset default, so the same query can return
+  newer metadata and references. An executor cache entry must not freeze that
+  lookup. Even an explicit immutable revision uses this capability-wide policy;
+  #141/PR #155 separately implements immutable Dataset reference resolution.
+  This setting does not remove provider-owned manifest or metadata caches.
+- `audio.synthesize@1` changes to `(false, true, true)`. The capability accepts
+  neural synthesis implementations without a byte-reproducibility guarantee.
+  Reusing one successful synthesis is permitted, and `no_cache` bypasses reads
+  when a caller needs a fresh attempt. Outputs still travel as artifact
+  references, and cache reuse still checks referenced artifact availability.
+- `timeout_hint_seconds` remains an unpinned tuning hint in the execution-flag
+  table. The binding-data tests still check that its actual value is published
+  consistently in the static contract, REST and MCP. Changing it does not change
+  determinism, idempotency, cache permission or a client's deadline.
+
+These corrections change execution metadata, not input or output shapes. The
+manifest, generated contract and pinned flag table change together; consumers
+must refresh their contract snapshot. In particular, previously cached
+`dataset.get_item` successes are bypassed by the executor's `cacheable=false`
+check, including entries written before this correction.
 
 The contract's `schema_refs` lists every schema reference the manifests and
 dedicated dataset route bindings use, input and output, with what it points at:

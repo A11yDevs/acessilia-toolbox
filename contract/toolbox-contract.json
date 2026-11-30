@@ -102,7 +102,7 @@
         "by_reference": true
       },
       "execution": {
-        "deterministic": true,
+        "deterministic": false,
         "idempotent": true,
         "cacheable": true,
         "timeout_hint_seconds": 300
@@ -262,9 +262,9 @@
         "by_reference": false
       },
       "execution": {
-        "deterministic": true,
+        "deterministic": false,
         "idempotent": true,
-        "cacheable": true,
+        "cacheable": false,
         "timeout_hint_seconds": 30
       }
     },
