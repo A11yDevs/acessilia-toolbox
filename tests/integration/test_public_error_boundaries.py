@@ -1,21 +1,23 @@
 """Invalid inputs and storage outages produce controlled public HTTP errors."""
 
+import json
 from threading import BoundedSemaphore
 
 import pytest
 from fastapi.testclient import TestClient
-from tests.fixtures.storage import s3_store
-from tests.integration.test_artifacts_api import client as artifact_client_fixture
-from tests.integration.test_artifacts_api import store as artifact_store_fixture
-from tests.unit.test_operation_request_identity import (
+from tests.fixtures.operation_requests import (
     ENDPOINT,
     HEADERS,
     PAYLOAD,
     PDF,
 )
-from tests.unit.test_operation_request_identity import (
+from tests.fixtures.operation_requests import (
     client as operation_client_fixture,
 )
+from tests.fixtures.storage import s3_store
+from tests.integration.test_artifacts_api import StubProvider
+from tests.integration.test_artifacts_api import client as artifact_client_fixture
+from tests.integration.test_artifacts_api import store as artifact_store_fixture
 
 from acessilia_toolbox.providers.storage import FailoverArtifactStore
 
@@ -104,3 +106,94 @@ def test_sanitized_s3_failure_preserves_write_policy_and_backup_reads(
     if mode != "disabled":
         assert response.json()["store"] == "filesystem"
     assert artifact_client.get(f"/v1/artifacts/{shared.artifact_id}").content == b"shared"
+
+
+@pytest.mark.parametrize("named", [False, True])
+def test_bad_parameters_do_not_resolve_or_hash_inputs(operation_client, monkeypatch, named):
+    app = operation_client.app
+    calls = []
+
+    def forbidden(*args, **kwargs):
+        calls.append(True)
+        raise RuntimeError("input must not be prepared")
+
+    monkeypatch.setattr("acessilia_toolbox.api.rest._operation_input", forbidden)
+    monkeypatch.setattr("acessilia_toolbox.api.rest._execution_input", forbidden)
+    headers = HEADERS if named else {"Authorization": HEADERS["Authorization"]}
+    response = TestClient(app, raise_server_exceptions=False).post(
+        ENDPOINT, headers=headers,
+        data={"provider": "stub", "artifact_id": "sha256:" + "a" * 64, "parameters": "{"},
+    )
+    assert response.status_code == 400
+    assert calls == [] and app.state.test_calls == []
+    assert app.state.operations.get(HEADERS["X-Acessilia-Operation-Id"]) is None
+
+
+@pytest.mark.parametrize("stage", ["head_bucket", "put_object"])
+@pytest.mark.parametrize("mode", ["primary", "disabled", "local", "shared"])
+def test_s3_readiness_logs_and_http_are_private(
+    artifact_client, store, monkeypatch, caplog, stage, mode,
+):
+    from acessilia_toolbox.providers import storage
+
+    s3 = s3_store()
+    error = ConnectionError(PRIVATE)
+    error.response = {
+        "Error": {"Code": "AccessDenied", "Message": PRIVATE},
+        "ResponseMetadata": {"HTTPStatusCode": 403},
+    }
+    calls = []
+
+    def failed(**kwargs):
+        calls.append(True)
+        raise error
+
+    monkeypatch.setattr(storage, "_STORAGE_READY_CACHE", {})
+    monkeypatch.setattr("acessilia_toolbox.api.rest.create_adapter", StubProvider)
+    monkeypatch.setattr(s3._client, stage, failed)
+    effective = s3 if mode == "primary" else FailoverArtifactStore(s3, store, fallback_mode=mode)
+    artifact_client.app.state.store = artifact_client.app.state.executor._store = effective
+    response = artifact_client.get("/v1/ready")
+    ready = mode in {"local", "shared"}
+    assert response.status_code == (200 if ready else 503)
+    assert response.json()["checks"]["storage"] is ready
+    assert PRIVATE not in response.text and PRIVATE not in caplog.text
+    assert "storage readiness probe failed" in caplog.text
+    assert "AccessDenied" in caplog.text and "403" in caplog.text
+    assert not any(record.exc_info for record in caplog.records)
+    assert artifact_client.get("/v1/ready").json() == response.json()
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("named", [False, True])
+def test_multipart_decoding_precedes_unicode_validation(operation_client, monkeypatch, named):
+    seen = []
+    execute = operation_client.app.state.executor.execute
+
+    def observe(*args, **kwargs):
+        seen.append(kwargs["parameters"])
+        return execute(*args, **kwargs)
+
+    monkeypatch.setattr(operation_client.app.state.executor, "execute", observe)
+    raw = b'{"x":"\xc3\xa7\xff"}'
+    headers = HEADERS if named else {"Authorization": HEADERS["Authorization"]}
+    response = operation_client.post(ENDPOINT, headers=headers, files={
+        "file": ("doc.pdf", PAYLOAD, PDF), "provider": (None, "stub"),
+        "version": (None, "1"), "parameters": (None, raw),
+    })
+    assert response.status_code == 200
+    # Starlette's whole-field latin-1 recovery happens before the str parser.
+    assert seen == [json.loads(raw.decode("latin-1"))]
+
+
+@pytest.mark.parametrize("depth", [64, 65])
+def test_http_mixed_container_depth_boundary(operation_client, depth):
+    value = 0
+    for index in range(depth - 1):
+        value = [value] if index % 2 else {"nested": value}
+    raw = json.dumps({"x": value})
+    response = operation_client.post(
+        ENDPOINT, headers=HEADERS, data={"provider": "stub", "parameters": raw},
+        files={"file": ("doc.pdf", PAYLOAD, PDF)},
+    )
+    assert response.status_code == (200 if depth == 64 else 400)

@@ -310,21 +310,37 @@ environment's Toolbox points its VLM provider at it; see
 ### REST parameter JSON policy
 
 The multipart `parameters` field on capability execution is an optional JSON
-object; omission or an empty field means `{}`. All requests use the same policy,
-including those carrying operation identifiers:
+object; omission or an empty field means `{}`. Named and unnamed REST requests
+use the same rules:
 
 - Object keys must be unique within each object, including nested objects and
   keys that become equal after JSON escape decoding.
 - Numbers must be finite: `NaN`, `Infinity`, `-Infinity` and float overflow such
   as `1e999` are refused.
-- Keys and strings must encode as UTF-8. Valid escaped surrogate pairs are
-  accepted; unpaired surrogates, a leading BOM and invalid JSON/control
-  characters are refused. Unicode is preserved without normalization.
-- Nesting is limited to 64 object/array containers on any path, counting the
-  root object. Decoder recursion failures also produce a controlled refusal.
+- Decoded keys and strings must be representable in UTF-8. Valid escaped
+  surrogate pairs and escaped controls (such as `\u0000`) are accepted; unpaired
+  surrogates, a leading BOM and literal invalid JSON/control characters are
+  refused. Unicode is preserved without normalization.
+- Nesting is limited to 64 decoded object/array containers on any path, counting
+  the root object. Decoder recursion failures also produce a controlled refusal.
+  This is a post-decoding bound, not a pre-decoding work or general memory limit.
 
-Refused parameters return `400 invalid_input`, before provider execution. A
-preparation refusal releases the owner's operation entry and execution slot,
+MCP/CLI parameter-policy harmonization is tracked separately in
+[#217](https://github.com/A11yDevs/acessilia-toolbox/issues/217).
+
+The multipart layer decodes field bytes before this policy receives a Python
+string. Its charset handling can recover an undecodable field as latin-1,
+changing other non-ASCII text in that field. Representability of the decoded
+strings does not prove validity of the original wire bytes. Strict wire decoding
+is tracked in [#216](https://github.com/A11yDevs/acessilia-toolbox/issues/216).
+
+After authentication, operation scope and admission checks, parameters are
+validated once before input hashing or artifact retrieval. Refused parameters
+return `400 invalid_input` before provider execution. The existing `details`
+object gives a safe `reason`: `object`, `duplicate_keys`, `non_finite`, `unicode`,
+`depth`, `syntax` or a decoder `number` limit. Syntax errors also give numeric
+`line`/`column`; no raw values or field names are reflected. A preparation
+refusal releases the owner's operation entry and execution slot,
 allowing a corrected retry with the same identifiers. An invalid joining attempt
 does not remove another request's active or retained entry. Object key order and
 irrelevant whitespace still do not change request identity; array order and JSON
@@ -459,12 +475,18 @@ Expected filesystem write failures (permissions, read-only storage, exhausted
 space/quota or file descriptors, backend per-file limits, unavailable devices/paths,
 I/O timeouts, or unsupported/exhausted publication and locking primitives) return
 `503 provider_unavailable`. S3 availability failures use the same error code.
-Both adapters use stable public messages. The filesystem keeps exception details and paths in server logs. S3
-operation-failure events identify the operation, exception type, allowlisted
-service code and valid numeric HTTP status without copying driver text or tracebacks, which can contain credentials or signed URLs; the original
-exception remains chained for diagnosis. Input-validation and unexpected
-programming errors retain their existing handling. Uploads attempt their actual
-write; cached readiness is not a prerequisite or a guarantee of success.
+Both adapters use stable public messages. The filesystem keeps exception details
+and paths in server logs. S3 operation-failure events identify the operation,
+exception type, allowlisted
+service code and valid numeric HTTP status without copying driver text or
+tracebacks, which can contain credentials or signed URLs. S3 readiness also uses
+sanitized events for bucket checks and publication failures. Embedded callers
+and tests can inspect the original chained cause; routine operator logs remain
+limited to safe fields. Existing error classification is tracked separately in
+[#215](https://github.com/A11yDevs/acessilia-toolbox/issues/215). Input-validation
+and unexpected programming errors retain their existing handling. Uploads
+attempt their actual write; cached readiness is not a prerequisite or a
+guarantee of success.
 
 Objects and metadata publish independently. A failure after the content is
 written may leave that content available; no shared content-addressed object is

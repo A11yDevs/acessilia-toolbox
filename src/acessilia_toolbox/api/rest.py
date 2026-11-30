@@ -361,7 +361,8 @@ async def execute_capability(
     artifact_id: Annotated[str | None, Form(description="Stored input")] = None,
     provider: Annotated[str | None, Form()] = None,
     parameters: Annotated[str | None, Form(description=(
-        "JSON object with unique keys, finite numbers, valid Unicode and at most "
+        "JSON object with unique keys, finite numbers, UTF-8 encodable decoded strings "
+        "and at most "
         f"{MAX_PARAMETER_DEPTH} container levels"
     ))] = None,
     language: Annotated[str, Form()] = "pt-BR",
@@ -385,10 +386,9 @@ async def execute_capability(
         raise error
     execution_started = False
     try:
-        parsed = None
+        parsed = _parse_parameters(parameters)
         if operation is not None:
             source = await _operation_input(file, artifact_id)
-            parsed = _parse_parameters(parameters)
             fingerprint, provider, version = execution_binding(
                 capabilities(request),
                 providers(request),
@@ -415,7 +415,6 @@ async def execute_capability(
                 capability_id=capability_id,
                 upload_checked=operation is not None,
             )
-            parsed = parsed if parsed is not None else _parse_parameters(parameters)
             ensure_not_cancelled(operation)
             execution_started = True
             response = await _execute_prepared(

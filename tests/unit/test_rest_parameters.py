@@ -44,3 +44,20 @@ def test_depth_limit_includes_the_root_object():
         assert isinstance(value, list) and len(value) == 1
         value = value[0]
     assert value == 0
+
+
+@pytest.mark.parametrize("raw, reason", [
+    ('{"x":1,"x":2}', "duplicate_keys"), ('{"x":NaN}', "non_finite"),
+    ('{"x":1e999}', "non_finite"), ('{"x":"\\ud800"}', "unicode"),
+    ('[]', "object"), ('{"private":', "syntax"),
+    ('{"x":' + '[' * 64 + '0' + ']' * 64 + '}', "depth"),
+])
+def test_parameter_error_reasons_are_specific_and_input_free(raw, reason):
+    with pytest.raises(InvalidInputError) as caught:
+        _parse_parameters(raw)
+    assert caught.value.details["reason"] == reason
+    assert "private" not in str(caught.value.to_payload())
+
+
+def test_escaped_control_characters_remain_valid_json():
+    assert _parse_parameters('{"x":"\\u0000"}') == {"x": "\x00"}

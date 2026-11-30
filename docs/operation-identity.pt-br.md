@@ -50,12 +50,17 @@ recuperar esse resultado; outro id de artefato impede. Upload e referência são
 requisições diferentes mesmo quando os bytes coincidem.
 
 O campo REST `parameters` segue a [política JSON da API](api.md#rest-parameter-json-policy):
-chaves únicas por objeto, números finitos, strings/chaves UTF-8 válidas e no
-máximo 64 níveis de objetos/arrays, incluindo a raiz. A regra vale com e sem
+chaves únicas por objeto, números finitos, strings/chaves decodificadas
+representáveis em UTF-8 e no máximo 64 níveis de objetos/arrays, incluindo a
+raiz. A regra vale com e sem
 identificadores. Pares de surrogates escapados válidos são aceitos; Unicode não
 é normalizado. Parâmetros recusados liberam apenas a entrada de preparação do
 dono, permitindo retry corrigido; uma tentativa inválida de junção não remove
-a entrada de outra requisição.
+a entrada de outra requisição. A validação precede hash e recuperação da entrada,
+após autenticação, escopo e admissão. A camada multipart decodifica os bytes
+antes do parser; sua recuperação de charset não é validação estrita dos bytes
+UTF-8 originais ([#216](https://github.com/A11yDevs/acessilia-toolbox/issues/216)).
+A harmonização MCP/CLI é separada ([#217](https://github.com/A11yDevs/acessilia-toolbox/issues/217)).
 
 ## Admissão, concorrência e falhas
 

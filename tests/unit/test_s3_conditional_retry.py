@@ -23,6 +23,7 @@ def _put(store, streamed, **kwargs):
     "codes, expected_calls, success",
     [
         (["ConditionalRequestConflict"], 2, True),
+        ([409], 2, True),
         (["409", "409", "409"], 3, False),
         (["AccessDenied"], 1, False),
     ],
@@ -57,7 +58,8 @@ def test_conditional_write_retries_only_conflicts(
 
 
 @pytest.mark.parametrize("streamed", [False, True])
-def test_conflict_then_precondition_returns_winner(monkeypatch, streamed):
+@pytest.mark.parametrize("precondition", ["PreconditionFailed", "412", 412])
+def test_conflict_then_precondition_returns_winner(monkeypatch, streamed, precondition):
     class Client(FakeS3Client):
         calls = 0
 
@@ -66,7 +68,7 @@ def test_conflict_then_precondition_returns_winner(monkeypatch, streamed):
             if self.calls == 1:
                 super().put_object(**{**kwargs, "Metadata": {"filename-utf8": "first.pdf"}})
                 raise ConflictError("ConditionalRequestConflict")
-            raise ConflictError("PreconditionFailed")
+            raise ConflictError(precondition)
 
     monkeypatch.setattr("acessilia_toolbox.providers.storage.time.sleep", lambda _: None)
     store = object.__new__(S3ArtifactStore)

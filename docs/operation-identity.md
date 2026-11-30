@@ -50,11 +50,17 @@ not prevent joining that outcome; a different artifact id does. Upload and
 artifact-reference modes are different requests even if their bytes coincide.
 
 The REST `parameters` field follows the [API JSON policy](api.md#rest-parameter-json-policy):
-unique keys per object, finite numbers, valid UTF-8 keys/strings and at most 64
-object/array levels including the root, with or without operation identifiers.
+unique keys per object, finite numbers, UTF-8 encodable decoded keys/strings and
+at most 64 object/array levels including the root, with or without operation
+identifiers.
 Valid escaped surrogate pairs are accepted and Unicode is not normalized. A
 parameter refusal releases only the owner's preparation entry for a corrected
 retry; an invalid joining attempt does not remove another request's entry.
+Validation precedes input hashing/retrieval after authentication, scope and
+admission.
+Multipart decoding occurs first; its charset recovery is not strict validation
+of original UTF-8 bytes ([#216](https://github.com/A11yDevs/acessilia-toolbox/issues/216)).
+MCP/CLI policy harmonization is separate ([#217](https://github.com/A11yDevs/acessilia-toolbox/issues/217)).
 
 ## Admission, concurrency and failures
 
