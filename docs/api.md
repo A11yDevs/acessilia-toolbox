@@ -38,8 +38,8 @@ The public readiness route checks the capability catalogue, the structural
 provider selected by `TOOLBOX_READY_PROVIDER`, and artifact storage. A `provider`
 query may repeat that configured provider; requesting a different provider
 returns HTTP 400 so anonymous callers cannot trigger arbitrary provider health
-checks. The response is HTTP 200 when all three boolean checks pass, or HTTP
-503 otherwise. Both responses use the same schema.
+checks. For an accepted provider, the response is HTTP 200 when all three
+boolean checks pass, or HTTP 503 otherwise. Both responses use the same schema.
 
 Storage readiness follows the write policy of the store actually in use:
 
@@ -71,8 +71,10 @@ or is `null` when unavailable. `fallback_mode` is the effective failover policy,
 or `null` for a single store. `unavailability_code` is `null` when writable;
 otherwise it is `not_configured` (no store), `write_unavailable` (no permitted
 backend accepts writes), or `probe_unsupported` (unsupported store probe).
-Exception details remain in server logs. When a permitted fallback serves
-writes, its backend is reported and the server logs the degraded primary.
+Exception details remain in server logs. If the optional diagnosis cannot be
+validated, `storage` is `null`; the observed boolean checks keep their values.
+When a permitted fallback serves writes, its backend is reported and the server
+logs the degraded primary.
 
 Storage results, including failures and their diagnosis, are cached together
 for five seconds to limit public probes and S3 writes. A cache hit does not run

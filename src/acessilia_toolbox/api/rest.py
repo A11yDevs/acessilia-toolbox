@@ -285,12 +285,17 @@ def ready(request: Request, provider: str | None = None) -> JSONResponse:
     storage_details = None
     try:
         storage_status = storage_readiness(request.app.state.store)
-        storage_details = StorageReadinessDetails.model_validate(
-            storage_status, from_attributes=True
-        )
         checks["storage"] = storage_status.ready
     except Exception:
         LOG.warning("readiness storage check failed", exc_info=True)
+    else:
+        # Optional diagnostics must not change the observed write availability.
+        try:
+            storage_details = StorageReadinessDetails.model_validate(
+                storage_status, from_attributes=True
+            )
+        except Exception:
+            LOG.warning("readiness storage diagnosis validation failed", exc_info=True)
     healthy = all(checks.values())
     payload = ReadinessResponse(
         status="ready" if healthy else "unavailable",

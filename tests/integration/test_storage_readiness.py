@@ -1,7 +1,9 @@
 """Readiness, artifact writes and the public diagnosis use the same policy."""
 
+import json
 from datetime import UTC, datetime
 from io import BytesIO
+from pathlib import Path
 
 import pytest
 from jsonschema import validate
@@ -13,7 +15,11 @@ from acessilia_toolbox.api.app import _store_from
 from acessilia_toolbox.api.schemas import ReadinessResponse
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth, ProviderRegistry
 from acessilia_toolbox.providers import storage
-from acessilia_toolbox.providers.storage import FailoverArtifactStore, FilesystemArtifactStore
+from acessilia_toolbox.providers.storage import (
+    FailoverArtifactStore,
+    FilesystemArtifactStore,
+    StorageReadiness,
+)
 
 client = client_fixture
 store = store_fixture
@@ -135,6 +141,61 @@ def test_missing_storage_has_a_public_stable_code(client):
     )
 
 
+@pytest.mark.parametrize("ready", [False, True])
+@pytest.mark.parametrize("invalid_field", ["fallback_mode", "unavailability_code", "write_backend"])
+def test_invalid_optional_diagnosis_preserves_the_storage_decision(
+    client, monkeypatch, caplog, ready, invalid_field,
+):
+    values = {
+        "ready": ready,
+        "write_backend": "s3" if ready else None,
+        "fallback_mode": "disabled",
+        "unavailability_code": None if ready else "write_unavailable",
+    }
+    values[invalid_field] = {} if invalid_field == "write_backend" else "future-value"
+    observation = StorageReadiness(**values)
+    calls = []
+
+    def observed(store):
+        calls.append(store)
+        return observation
+
+    monkeypatch.setattr(storage, "storage_readiness", observed)
+    response = client.get("/v1/ready")
+
+    assert response.status_code == (200 if ready else 503)
+    assert response.json() == {
+        "status": "ready" if ready else "unavailable",
+        "checks": {"catalog": True, "structure": True, "storage": ready},
+        "storage": None,
+    }
+    assert calls == [client.app.state.store]
+    ReadinessResponse.model_validate(response.json())
+    assert "readiness storage diagnosis validation failed" in caplog.text
+    assert "readiness storage check failed" not in caplog.text
+
+
+def test_failed_storage_evaluation_remains_unready_without_diagnosis(client, monkeypatch, caplog):
+    calls = []
+
+    def failed(store):
+        calls.append(store)
+        raise RuntimeError("private probe failure")
+
+    monkeypatch.setattr(storage, "storage_readiness", failed)
+    response = client.get("/v1/ready")
+    assert response.status_code == 503
+    assert response.json() == {
+        "status": "unavailable",
+        "checks": {"catalog": True, "structure": True, "storage": False},
+        "storage": None,
+    }
+    assert calls == [client.app.state.store]
+    assert "readiness storage check failed" in caplog.text
+    assert "readiness storage diagnosis validation failed" not in caplog.text
+    assert "private probe failure" not in response.text
+
+
 @pytest.mark.parametrize("mode", ["disabled", "local", "shared"])
 def test_http_status_and_diagnosis_share_the_cached_write_evaluation(
     client, store, monkeypatch, mode,
@@ -175,4 +236,26 @@ def test_readiness_examples_and_legacy_payloads_match_the_model():
         validate(example, schema)
     legacy = {"status": "ready", "checks": {"catalog": True, "structure": True, "storage": True}}
     assert ReadinessResponse.model_validate(legacy).storage is None
+    assert ReadinessResponse.model_validate(legacy).model_dump(exclude_unset=True) == legacy
     assert "storage" not in schema["required"]
+
+
+@pytest.mark.parametrize("source", ["committed", "served"])
+def test_published_openapi_readiness_examples_match_the_wire_contract(client, source):
+    if source == "committed":
+        path = Path(__file__).resolve().parents[2] / "docs" / "openapi.json"
+        document = json.loads(path.read_text(encoding="utf-8"))
+    else:
+        response = client.get("/v1/openapi.json")
+        assert response.status_code == 200
+        document = response.json()
+    examples = document["components"]["schemas"]["ReadinessResponse"]["examples"]
+    assert {example["status"] for example in examples} == {"ready", "unavailable"}
+    schema = {
+        "$ref": "#/components/schemas/ReadinessResponse", "components": document["components"],
+    }
+    for example in examples:
+        validate(example, schema)
+        model = ReadinessResponse.model_validate(example)
+        # FastAPI drops optional nulls from examples; omitted defaults remain valid.
+        assert model.model_dump(mode="json", exclude_unset=True) == example
