@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from acessilia_toolbox.core.artifact import ArtifactRef, ArtifactStore, require_store
 from acessilia_toolbox.core.capability import CapabilityManifest
-from acessilia_toolbox.core.errors import ProviderUnavailableError
+from acessilia_toolbox.core.errors import ProviderTimeoutError, ProviderUnavailableError
 from acessilia_toolbox.core.fingerprint import fingerprint_parameters
 from acessilia_toolbox.core.loggers import EXECUTOR_LOGGER
 from acessilia_toolbox.core.normalization import build_processing_manifest
@@ -109,6 +109,9 @@ def build_result(
             # entry, so the next execution publishes and replaces it.
             LOG.warning("JSON artifact storage unavailable; returning inline result")
             document_ref = ArtifactRef.of(serialized, media_type="application/json")
+        except ProviderTimeoutError:
+            ensure_not_cancelled(operation)
+            raise
         artifacts.append(document_ref)
     else:
         artifacts.append(ArtifactRef.of(serialized, media_type="application/json"))
@@ -118,9 +121,14 @@ def build_result(
         artifact_store = require_store(store)
         for output in extraction.outputs:
             ensure_not_cancelled(operation)
-            artifacts.append(artifact_store.put(
-                output.payload, media_type=output.media_type, filename=output.filename
-            ))
+            try:
+                ref = artifact_store.put(
+                    output.payload, media_type=output.media_type, filename=output.filename
+                )
+            except (ProviderUnavailableError, ProviderTimeoutError):
+                ensure_not_cancelled(operation)
+                raise
+            artifacts.append(ref)
 
     # Completed/in-flight writes are not rolled back: content may have other owners.
     ensure_not_cancelled(operation)

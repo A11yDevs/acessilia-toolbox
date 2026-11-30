@@ -11,16 +11,19 @@ the single place that owns its state:
     A cancel endpoint matched the operation and asked execution to stop.  This
     is not a confirmation that a provider stopped computing.
 ``cancelled``
-    The request observed the cancel request and stopped before publishing a
-    result.  No result is stored, cached or returned.
+    Cancellation won the terminal transition before a successful response.
+    No successful operation result is retained or returned; already-started
+    artifact/cache writes may remain.
 ``finished``
-    The request completed before any cancel request was observed.
+    The registry committed success before cancellation won the transition.
 ``failed``
-    The request failed before any cancel request was observed.
+    The registry committed failure without a winning cancellation.
 
 The registry is process-local.  Deployments with independent Toolbox
 endpoints share no state, and a load balancer must route the cancel request to
-the replica that owns the operation.  Both limits are explicit in ADR-0019.
+the replica that owns the operation. Joining also depends on retaining the
+matching operation entry; eviction/restart ends local deduplication. These
+limits are explicit in ADR-0019.
 """
 
 from __future__ import annotations

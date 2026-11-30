@@ -16,6 +16,7 @@ from acessilia_toolbox.providers.storage import FilesystemArtifactStore
     errno.EACCES, errno.EPERM, errno.EROFS, errno.ENOSPC, errno.EDQUOT, errno.EIO,
     errno.ESTALE, errno.ENODEV, errno.ENXIO, errno.ENOENT, errno.ENOTDIR,
     errno.ETIMEDOUT, errno.EMFILE, errno.ENFILE,
+    errno.EFBIG,
 ])
 def test_unavailable_filesystem_writes_are_normalized(tmp_path, monkeypatch, streamed, number):
     store = FilesystemArtifactStore(tmp_path)
@@ -96,5 +97,42 @@ def test_non_availability_errors_are_not_hidden(tmp_path, monkeypatch, error):
     monkeypatch.setattr(storage.shutil, "copyfileobj", fail)
     with pytest.raises(type(error)) as caught:
         store.put(b"payload")
+    assert caught.value is error
+    assert not [p for p in tmp_path.rglob("*") if p.is_file()]
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+def test_errno_less_publication_timeout_is_an_availability_failure(tmp_path, monkeypatch, streamed):
+    store = FilesystemArtifactStore(tmp_path)
+    error = TimeoutError("private driver timeout")
+
+    def failed(**kwargs):
+        raise error
+
+    monkeypatch.setattr(storage.tempfile, "mkstemp", failed)
+    with pytest.raises(ProviderUnavailableError) as caught:
+        (store.put_stream(BytesIO(b"payload")) if streamed else store.put(b"payload"))
+    assert caught.value.__cause__ is error
+    assert "private driver timeout" not in caught.value.message
+
+
+@pytest.mark.parametrize("stage", ["seek", "hash"])
+def test_initial_input_io_errors_keep_their_existing_classification(tmp_path, stage):
+    store = FilesystemArtifactStore(tmp_path)
+    error = OSError(errno.EIO, "input read failure")
+
+    class Input(BytesIO):
+        def seek(self, *args, **kwargs):
+            if stage == "seek":
+                raise error
+            return super().seek(*args, **kwargs)
+
+        def read(self, *args, **kwargs):
+            if stage == "hash":
+                raise error
+            return super().read(*args, **kwargs)
+
+    with pytest.raises(OSError) as caught:
+        store.put_stream(Input(b"payload"))
     assert caught.value is error
     assert not [p for p in tmp_path.rglob("*") if p.is_file()]

@@ -1,8 +1,9 @@
 """Execution-cache reads and writes around the ``ExecutionCache`` port.
 
-The executor itself still adds no retries or suppression: read failures surface
-before the provider and write failures after it. The production cache providers
-own that tolerance.
+Read failures surface before the provider and write failures after it. Cache
+adapters own ordinary failure tolerance. The executor adds no retries and only
+gives cooperative cancellation precedence over normalized availability/timeout
+write errors; unexpected programming and control exceptions propagate unchanged.
 """
 
 from __future__ import annotations

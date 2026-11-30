@@ -1,5 +1,7 @@
 """Write readiness follows the effective store, policy and cached evaluation."""
 
+import asyncio
+import time
 from dataclasses import FrozenInstanceError
 from io import BytesIO
 
@@ -19,6 +21,19 @@ from acessilia_toolbox.providers.storage import (
 @pytest.fixture(autouse=True)
 def isolated_probe_cache(monkeypatch):
     monkeypatch.setattr(storage, "_STORAGE_READY_CACHE", {})
+
+
+def test_readiness_clock_override_does_not_freeze_runtime_timeouts(monkeypatch):
+    runtime_clock = time.monotonic
+    monkeypatch.setattr(storage, "_monotonic", lambda: 100.0)
+    assert storage._monotonic() == 100.0
+    assert time.monotonic is runtime_clock
+
+    async def timed_wait():
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.Event().wait(), timeout=0.01)
+
+    asyncio.run(timed_wait())
 
 
 @pytest.mark.parametrize("mode", ["disabled", "local", "shared"])
@@ -130,7 +145,7 @@ def test_unwritable_filesystem_fallback_cannot_make_storage_ready(
 
 def test_repeated_s3_probes_preserve_objects_and_existing_metadata(monkeypatch):
     clock = [100.0]
-    monkeypatch.setattr(storage.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(storage, "_monotonic", lambda: clock[0])
     store = s3_store()
     existing = store.put(
         b"acessilia-toolbox readiness probe\n", filename="first.txt", media_type="text/plain"
@@ -148,7 +163,7 @@ def test_repeated_s3_probes_preserve_objects_and_existing_metadata(monkeypatch):
 @pytest.mark.parametrize("mode", ["disabled", "local", "shared"])
 def test_failover_cache_covers_loss_recovery_and_both_backends_down(monkeypatch, mode):
     clock = [100.0]
-    monkeypatch.setattr(storage.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(storage, "_monotonic", lambda: clock[0])
     primary, fallback = s3_store(), s3_store()
     store = FailoverArtifactStore(primary, fallback, fallback_mode=mode)
     initial = storage_readiness(store)

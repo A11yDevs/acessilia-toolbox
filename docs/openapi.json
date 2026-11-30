@@ -457,7 +457,7 @@
                     "operations"
                 ],
                 "summary": "Cancel Operation",
-                "description": "Request cancellation; never claim the provider stopped computing.\n\n``cancel_requested`` is an acknowledgment, not confirmation.  The original\nexecution reports ``cancelled`` only if it observes the request before\npublishing a result.",
+                "description": "Request cancellation; never claim the provider stopped computing.\n\n``cancel_requested`` is an acknowledgment, not confirmation.  The original\nexecution reports ``cancelled`` when cancellation wins the terminal\ntransition. Already-started artifact/cache writes may remain; an existing\nsuccessful or failed terminal outcome is left intact.",
                 "operationId": "cancel_operation_v1_operations__operation_id__cancel_post",
                 "security": [
                     {

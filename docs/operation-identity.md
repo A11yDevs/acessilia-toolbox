@@ -100,6 +100,15 @@ publication, between artifact writes and after publication/cache calls. Checks
 are cooperative: a cancel can arrive between a check and the following write,
 and a write already running cannot be undone by setting the flag.
 
+One store/cache call is one cancellation boundary. An in-flight failover call
+may try the primary and then its permitted fallback, and S3 may run conditional
+retries inside that call, even after a cancel request arrives. Checks between
+calls do not interrupt those internal attempts. Expected normalized
+`provider_unavailable`/`provider_timeout` publication failures re-check the flag
+before propagating; without cancellation their original errors remain. Unexpected
+programming and control exceptions keep their existing direct-executor behavior;
+REST still arbitrates the terminal outcome under the registry lock.
+
 | Cancellation window | Publication guarantee |
 |---|---|
 | Observed before publication starts | No output artifact/cache write is started. |

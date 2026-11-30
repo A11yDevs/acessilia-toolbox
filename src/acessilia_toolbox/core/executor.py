@@ -19,7 +19,11 @@ from acessilia_toolbox.core.artifact import (
 )
 from acessilia_toolbox.core.capability import CapabilityRegistry
 from acessilia_toolbox.core.dispatch import AdapterFactory, invoke_provider, resolve_provider
-from acessilia_toolbox.core.errors import InvalidInputError
+from acessilia_toolbox.core.errors import (
+    InvalidInputError,
+    ProviderTimeoutError,
+    ProviderUnavailableError,
+)
 from acessilia_toolbox.core.execution_cache import read_cached, write_cached
 from acessilia_toolbox.core.execution_input import prepare_execution_input
 from acessilia_toolbox.core.input_memory import check_in_memory_size, read_in_memory
@@ -124,7 +128,11 @@ class CapabilityExecutor:
 
         ensure_not_cancelled(operation)
         if manifest.execution.cacheable:
-            write_cached(self._cache, prepared.cache_key, result)
+            try:
+                write_cached(self._cache, prepared.cache_key, result)
+            except (ProviderUnavailableError, ProviderTimeoutError):
+                ensure_not_cancelled(operation)
+                raise
         # Cancellation can arrive during an external cache write; keep its data
         # but withhold the result. REST still arbitrates the final transition.
         ensure_not_cancelled(operation)

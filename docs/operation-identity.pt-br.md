@@ -103,6 +103,16 @@ publicação, entre gravações de artefatos e após chamadas de publicação/ca
 Essas verificações são cooperativas: o pedido pode chegar entre uma verificação
 e a próxima gravação; uma escrita em execução não é desfeita ao marcar a flag.
 
+Cada chamada ao store/cache é uma fronteira de cancelamento. Uma chamada de
+failover em andamento pode tentar o primário e depois o fallback permitido, e o
+S3 pode fazer retries condicionais dentro dela, mesmo após chegar um pedido de
+cancelamento. Verificações entre chamadas não interrompem essas tentativas
+internas. Falhas esperadas normalizadas como `provider_unavailable` ou
+`provider_timeout` verificam novamente a flag antes de propagar; sem cancelamento,
+o erro original permanece. Erros inesperados de programação e exceções de
+controle mantêm o comportamento existente no executor direto; a REST continua
+arbitrando o resultado terminal sob o lock do registro.
+
 | Janela de cancelamento | Garantia de publicação |
 |---|---|
 | Observado antes do início da publicação | Nenhuma gravação de artefato de saída/cache é iniciada. |

@@ -1,5 +1,6 @@
 """Cancellation stops later publication without deleting shared content."""
 
+import asyncio
 import errno
 
 import pytest
@@ -13,7 +14,11 @@ from tests.fixtures.persistence import (
     persistence_executor,
 )
 
-from acessilia_toolbox.core.errors import OperationCancelledError
+from acessilia_toolbox.core.errors import (
+    OperationCancelledError,
+    ProviderTimeoutError,
+    ProviderUnavailableError,
+)
 from acessilia_toolbox.core.fingerprint import fingerprint_bytes
 from acessilia_toolbox.core.operations import OperationRegistry
 from acessilia_toolbox.core.result_builder import CapabilityResult
@@ -141,3 +146,75 @@ def test_filesystem_outage_preserves_the_existing_inline_json_fallback(tmp_path,
     assert result.artifacts[0].uri is None
     assert result.artifacts[0].storage_backend is None
     assert len(cache.puts) == 1
+
+
+@pytest.mark.parametrize("position", [1, 2, 3], ids=["json", "first-binary", "last-binary"])
+@pytest.mark.parametrize("cancelled", [False, True])
+@pytest.mark.parametrize("error_type", [ProviderUnavailableError, ProviderTimeoutError])
+def test_failed_artifact_write_preserves_operational_error_or_cancellation(
+    tmp_path, position, cancelled, error_type,
+):
+    registry, operation = operation_fixture()
+    store, cache = ObservedFilesystemStore(tmp_path), RecordingCache()
+    executor, provider = persistence_executor(store, cache)
+    error = error_type("expected storage failure")
+
+    def failed(ref):
+        if len(store.written) == position:
+            if cancelled:
+                registry.cancel("op", task_id="task")
+            raise error
+
+    store.after_write = failed
+    expected = OperationCancelledError if cancelled else error_type
+    with pytest.raises(expected) as caught:
+        execute(executor, operation)
+    if not cancelled:
+        assert caught.value is error
+    assert provider.calls == 1
+    assert len(store.attempts) == len(store.written) == position
+    assert not cache.entries and not cache.puts
+    assert all(store.exists(ref.artifact_id) for ref in store.written)
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+@pytest.mark.parametrize("error_type", [ProviderUnavailableError, ProviderTimeoutError])
+def test_failed_cache_write_preserves_operational_error_or_cancellation(
+    tmp_path, cancelled, error_type,
+):
+    registry, operation = operation_fixture()
+    store = ObservedFilesystemStore(tmp_path)
+    error = error_type("expected cache failure")
+
+    def failed():
+        if cancelled:
+            registry.cancel("op", task_id="task")
+        raise error
+
+    cache = RecordingCache(after_put=failed)
+    executor, provider = persistence_executor(store, cache)
+    with pytest.raises(OperationCancelledError if cancelled else error_type) as caught:
+        execute(executor, operation)
+    if not cancelled:
+        assert caught.value is error
+    assert len(cache.puts) == len(cache.entries) == 1
+    assert provider.calls == 1
+    assert all(store.exists(ref.artifact_id) for ref in store.written)
+
+
+@pytest.mark.parametrize("error_type", [
+    ValueError, TypeError, RuntimeError, KeyboardInterrupt, SystemExit, asyncio.CancelledError,
+])
+def test_unexpected_cache_failures_are_not_reclassified_even_if_cancelled(tmp_path, error_type):
+    registry, operation = operation_fixture()
+    error = error_type()
+
+    def failed():
+        registry.cancel("op", task_id="task")
+        raise error
+
+    cache = RecordingCache(after_put=failed)
+    executor, _ = persistence_executor(ObservedFilesystemStore(tmp_path), cache)
+    with pytest.raises(error_type) as caught:
+        execute(executor, operation)
+    assert caught.value is error

@@ -86,21 +86,6 @@ remain readable even in `disabled` mode. Readiness is a cached observation, not 
 guarantee about every future request or every provider. The current Compose
 healthchecks use `/v1/health`; they do not switch routing based on this change.
 
-### Artifact writes: `POST /v1/artifacts`
-
-Expected filesystem write failures (permissions, read-only storage, exhausted
-space/quota or file descriptors, unavailable devices/paths, filesystem I/O
-timeouts) return `503 provider_unavailable`, as
-S3 availability failures do. Public errors contain a stable message; exception
-details and paths stay in logs. Input-validation and unexpected programming
-errors retain their existing handling. Uploads attempt their actual write;
-cached readiness is not a prerequisite or a guarantee of success.
-
-Objects and metadata publish independently. A failure after the content is
-written may leave that content available; no shared content-addressed object is
-deleted to roll back a failed request. With operation headers, retries still
-join the retained outcome under the [request identity rules](operation-identity.md).
-
 ### Capability catalogue: `providers` and `declared_providers`
 
 `GET /v1/capabilities` and `GET /v1/capabilities/{capability_id}` return two
@@ -438,6 +423,26 @@ Errors should be machine-readable and distinguish:
 - capability contract violation.
 
 Errors must not leak credentials or sensitive provider internals.
+
+### Artifact writes: `POST /v1/artifacts`
+
+Expected filesystem write failures (permissions, read-only storage, exhausted
+space/quota or file descriptors, backend per-file limits, unavailable devices/paths
+and filesystem I/O timeouts) return `503 provider_unavailable`. S3 availability
+failures use the same error code. The filesystem adapter uses a stable public
+message; its exception details and paths stay in logs. Input-validation and
+unexpected programming errors retain their existing handling. Uploads attempt their actual write;
+cached readiness is not a prerequisite or a guarantee of success.
+
+Objects and metadata publish independently. A failure after the content is
+written may leave that content available; no shared content-addressed object is
+deleted to roll back a failed request. With operation headers, retries still
+join the retained outcome under the [request identity rules](operation-identity.md).
+
+A backend per-file limit (`EFBIG`) is storage unavailability, not proof that the
+caller exceeded the REST input limit; the latter remains `413 upload_too_large`.
+Initial input seeking/hashing remains separate from backend publication and
+keeps its existing error classification.
 
 ## Manual Testing
 

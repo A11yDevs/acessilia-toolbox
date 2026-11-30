@@ -21,7 +21,9 @@ from tests.fixtures.storage import s3_store
 from tests.integration.test_artifacts_api import client as client_fixture
 from tests.integration.test_artifacts_api import store as store_fixture
 
+from acessilia_toolbox.api import rest
 from acessilia_toolbox.api.app import create_app
+from acessilia_toolbox.core.errors import ProviderTimeoutError, ProviderUnavailableError
 from acessilia_toolbox.providers import storage
 from acessilia_toolbox.providers.storage import FailoverArtifactStore, FilesystemArtifactStore
 
@@ -105,7 +107,7 @@ def test_writable_s3_primary_works_with_an_unwritable_backup(client, store, monk
 
 
 def test_upload_attempts_writes_even_when_ready_is_cached(client, store, monkeypatch):
-    monkeypatch.setattr(storage.time, "monotonic", lambda: 100.0)
+    monkeypatch.setattr(storage, "_monotonic", lambda: 100.0)
     assert client.get("/v1/ready").status_code == 200
     calls = deny_filesystem(monkeypatch, store.root)
     uploaded = client.post("/v1/artifacts", files={"file": ("new.txt", b"payload", "text/plain")})
@@ -172,12 +174,18 @@ def test_http_cancel_during_publication_keeps_existing_objects_and_suppresses_la
     app.state.execution_slots.release()
 
 
-def test_cancel_during_cache_write_keeps_data_but_refuses_owner_and_retry(tmp_path):
+@pytest.mark.parametrize("error_type", [None, ProviderUnavailableError, ProviderTimeoutError])
+def test_cancel_during_cache_write_keeps_data_but_refuses_owner_and_retry(tmp_path, error_type):
     store, cache = ObservedFilesystemStore(tmp_path), RecordingCache()
     executor, provider = persistence_executor(store, cache)
     app = create_app(executor._capabilities, executor._providers, store=store, cache=cache)
     app.state.executor = executor
-    cache.after_put = lambda: app.state.operations.cancel("op", task_id="task")
+    def cancel():
+        app.state.operations.cancel("op", task_id="task")
+        if error_type is not None:
+            raise error_type("expected cache failure")
+
+    cache.after_put = cancel
     with TestClient(app) as c:
         def execute():
             return c.post(f"/v1/capabilities/{CAPABILITY}:execute", headers=HEADERS,
@@ -187,7 +195,61 @@ def test_cancel_during_cache_write_keeps_data_but_refuses_owner_and_retry(tmp_pa
         assert response.status_code == 409
         assert response.json()["code"] == "operation_cancelled"
         assert execute().json() == response.json()
+        recovered = c.post(
+            f"/v1/capabilities/{CAPABILITY}:execute",
+            headers={**HEADERS, "X-Acessilia-Operation-Id": "other-operation"},
+            files={"file": ("input.pdf", PAYLOAD, PDF)},
+        )
+        assert recovered.status_code == 200
+        assert recovered.json()["provenance"]["cache_hit"] is True
+        assert app.state.operations.get("other-operation").state == "finished"
     assert provider.calls == 1
     assert len(cache.puts) == len(cache.entries) == 1
     assert app.state.operations.get("op").result is None
     assert all(store.exists(ref.artifact_id) for ref in store.written)
+
+
+@pytest.mark.parametrize("position", [2, 3], ids=["first-binary", "last-binary"])
+@pytest.mark.parametrize("error_type", [ProviderUnavailableError, ProviderTimeoutError])
+def test_cancel_during_failed_binary_write_refuses_http_owner_and_retry(
+    tmp_path, position, error_type,
+):
+    store, cache = ObservedFilesystemStore(tmp_path), RecordingCache()
+    executor, provider = persistence_executor(store, cache)
+    app = create_app(executor._capabilities, executor._providers, store=store, cache=cache)
+    app.state.executor = executor
+
+    def failed(ref):
+        if len(store.written) == position:
+            app.state.operations.cancel("op", task_id="task")
+            raise error_type("expected storage failure")
+
+    store.after_write = failed
+    with TestClient(app) as c:
+        def execute():
+            return c.post(f"/v1/capabilities/{CAPABILITY}:execute", headers=HEADERS,
+                          files={"file": ("input.pdf", PAYLOAD, PDF)})
+
+        first = execute()
+        assert first.status_code == 409
+        assert first.json()["code"] == "operation_cancelled"
+        assert execute().json() == first.json()
+    assert provider.calls == 1
+    assert app.state.operations.get("op").state == "cancelled"
+    assert app.state.operations.get("op").result is None
+    assert len(store.attempts) == len(store.written) == position
+    assert all(store.exists(ref.artifact_id) for ref in store.written)
+    assert not cache.entries and not cache.puts
+
+
+def test_backend_file_limit_is_503_while_ingress_limit_remains_413(client, store, monkeypatch):
+    monkeypatch.setattr(rest, "MAX_UPLOAD_BYTES", 16)
+    calls = deny_filesystem(monkeypatch, store.root, errno.EFBIG)
+    response = client.post("/v1/artifacts", files={"file": ("file.txt", b"payload", "text/plain")})
+    assert response.status_code == 503
+    assert response.json()["code"] == "provider_unavailable"
+    assert len(calls) == 1
+    oversized = client.post("/v1/artifacts", files={"file": ("file.txt", b"x" * 17, "text/plain")})
+    assert oversized.status_code == 413
+    assert oversized.json()["code"] == "upload_too_large"
+    assert len(calls) == 1
