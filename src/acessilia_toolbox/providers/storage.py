@@ -43,6 +43,7 @@ FALLBACK_MODES = frozenset({"disabled", "local", "shared"})
 _FILESYSTEM_WRITE_UNAVAILABLE = frozenset({
     errno.EACCES, errno.EPERM, errno.EROFS, errno.ENOSPC, errno.EDQUOT,
     errno.EIO, errno.ESTALE, errno.ENODEV, errno.ENXIO, errno.ENOENT, errno.ENOTDIR,
+    errno.ETIMEDOUT, errno.EMFILE, errno.ENFILE,
 })
 
 

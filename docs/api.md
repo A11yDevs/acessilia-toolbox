@@ -89,7 +89,8 @@ healthchecks use `/v1/health`; they do not switch routing based on this change.
 ### Artifact writes: `POST /v1/artifacts`
 
 Expected filesystem write failures (permissions, read-only storage, exhausted
-space/quota, unavailable devices or paths) return `503 provider_unavailable`, as
+space/quota or file descriptors, unavailable devices/paths, filesystem I/O
+timeouts) return `503 provider_unavailable`, as
 S3 availability failures do. Public errors contain a stable message; exception
 details and paths stay in logs. Input-validation and unexpected programming
 errors retain their existing handling. Uploads attempt their actual write;

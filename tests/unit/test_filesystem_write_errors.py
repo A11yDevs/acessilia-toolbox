@@ -15,6 +15,7 @@ from acessilia_toolbox.providers.storage import FilesystemArtifactStore
 @pytest.mark.parametrize("number", [
     errno.EACCES, errno.EPERM, errno.EROFS, errno.ENOSPC, errno.EDQUOT, errno.EIO,
     errno.ESTALE, errno.ENODEV, errno.ENXIO, errno.ENOENT, errno.ENOTDIR,
+    errno.ETIMEDOUT, errno.EMFILE, errno.ENFILE,
 ])
 def test_unavailable_filesystem_writes_are_normalized(tmp_path, monkeypatch, streamed, number):
     store = FilesystemArtifactStore(tmp_path)
