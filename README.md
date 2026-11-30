@@ -212,7 +212,7 @@ flowchart TB
 | `code.normalize` | pure-code (in-process) | ✅ |
 | `text.postprocess` | pure-text (in-process) | ✅ |
 | [`document.text.normalize@1`](docs/text-normalization.md) | docstruct-text (bounded batch, in-process Docstruct) | ✅ |
-| [`document.text.guard_repetition@1`](docs/text-repetition-guard.md) | docstruct-repetition (bounded batch, in-process Docstruct) | ✅ |
+| [`document.text.guard_repetition@1`](docs/text-repetition-guard.md) | docstruct-repetition (bounded batch, in-process Docstruct); deprecated, no consumer (#194) | ⚠️ |
 | `accessibility.mark` | pure-accessibility (in-process) | ✅ |
 | `dataset.*` | dataset-github, dataset-huggingface (in-process, optional) | ✅ |
 | `artifact.store` / `artifact.retrieve` | minio (primary), filesystem (failover), optional | ✅ |

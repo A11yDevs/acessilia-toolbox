@@ -20,6 +20,7 @@ from pydantic import BaseModel
 
 from acessilia_toolbox import __version__ as toolbox_version
 from acessilia_toolbox.core.errors import (
+    ConfigurationError,
     InvalidInputError,
     ProviderExecutionError,
     ProviderTimeoutError,
@@ -90,10 +91,17 @@ class _TextBatchProvider(ABC, Generic[RequestT, ResultT]):
 
     capability: ClassVar[str]
     version: ClassVar[str]
+    #: The one descriptor version this adapter accepts (#190).
+    implemented_version: ClassVar[str]
     label: ClassVar[str]
     slug: ClassVar[str]
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
+        if descriptor.version != self.implemented_version:
+            raise ConfigurationError(
+                f"{descriptor.id} implements version {self.implemented_version}, "
+                f"configured {descriptor.version}"
+            )
         self.descriptor = descriptor
 
     @abstractmethod
@@ -165,6 +173,7 @@ class _TextBatchProvider(ABC, Generic[RequestT, ResultT]):
 class DocstructTextProvider(_TextBatchProvider[NormalizationRequest, NormalizationResult]):
     capability = CAPABILITY
     version = VERSION
+    implemented_version = VERSION
     label = "text normalization"
     slug = "text-normalization"
 
@@ -183,6 +192,7 @@ class DocstructRepetitionProvider(
 ):
     capability = REPETITION_CAPABILITY
     version = REPETITION_VERSION
+    implemented_version = REPETITION_VERSION
     label = "repetition guard"
     slug = "repetition-guard"
 

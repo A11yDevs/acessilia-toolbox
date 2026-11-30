@@ -2,6 +2,19 @@
 
 Inglês: [versão em inglês](text-repetition-guard.md).
 
+> **Depreciada ([#194](https://github.com/A11yDevs/acessilia-toolbox/issues/194)).**
+> Esta capacidade não tem consumidor. O Core do Acessilia aposentou o
+> `rep-guard` em vez de trocá-lo por esta capacidade
+> ([A11yDevs/acessilia#986](https://github.com/A11yDevs/acessilia/issues/986)).
+> Na fusão dupla, a fusão do Core já executa o `guard_page` com os textos dos
+> dois providers como referência, e um guarda sem referências sobre o texto
+> entregue derrubava o job ou cortava repetição legítima. A capacidade
+> continua publicada, sem mudanças, para rollback, e uma release futura a
+> remove. Quando a fusão migrar para a Toolbox, o guarda dela pertence à
+> capacidade de fusão, com as referências certas
+> ([A11yDevs/acessilia#992](https://github.com/A11yDevs/acessilia/issues/992)),
+> e não a este contrato sem referências.
+
 O provider `docstruct-repetition` executa **uma passada** do `guard_page`
 (`docstruct.fusion.repetition`) da Docstruct fixada, no processo atual da
 Toolbox. O guarda corta um laço degenerado de geração até restar uma cópia: um
@@ -32,11 +45,13 @@ providers compartilham um adaptador em processo (`providers/docstruct_text.py`)
 e os DTOs operacionais de lote de texto, então o formato da requisição, os
 limites, a validação e os códigos de erro são os mesmos.
 
-A fixação exata é verificada pelo consumidor (o SDK do Acessilia valida a
-versão do provider na proveniência). A Toolbox ainda não aplica a restrição
-`1.0.0+` do manifesto ao resolver um provider, e o adaptador informa sua
-própria versão constante
-([#190](https://github.com/A11yDevs/acessilia-toolbox/issues/190)).
+A Toolbox verifica as versões ao montar seu catálogo
+([#190](https://github.com/A11yDevs/acessilia-toolbox/issues/190),
+`acessilia_toolbox/catalogue.py`). Um provider configurado precisa satisfazer
+a restrição `1.0.0+` do manifesto, e um provider de lote de texto em processo
+só aceita a versão que seu adaptador implementa e informa na proveniência.
+Uma configuração inconsistente não inicia. Os consumidores continuam fixando
+e verificando a versão do provider (o SDK do Acessilia valida a proveniência).
 
 ## Requisição e resposta
 
@@ -94,11 +109,11 @@ entram na chave de cache. Os schemas são gerados por
 `scripts/export_text_batch_schemas.py`, que publica os dois contratos
 de lote de texto.
 
-## Ordem de migração
+## Histórico
 
-Faça o merge e publique este provider antes de o Core trocar o `rep-guard`. A
-integração do Core fixa esta capacidade e a versão do provider, rejeita
-respostas obsoletas ou malformadas, aplica cada resultado uma vez, mantém a
-falha remota explícita sem alternativa local e só então tira o `rep-guard` dos
-seus métodos transitórios. Os resultados gravados do handler do Core estão em
-`tests/fixtures/repetition-guard-legacy.json`.
+O provider foi publicado para a migração do `rep-guard` do Core
+(A11yDevs/acessilia#981). Essa migração foi substituída quando o Core
+descobriu que o próprio `rep-guard` estava errado e o aposentou
+(A11yDevs/acessilia#986). Os resultados gravados do handler do Core continuam
+em `tests/fixtures/repetition-guard-legacy.json` como evidência de
+equivalência do contrato enquanto a capacidade estiver publicada.

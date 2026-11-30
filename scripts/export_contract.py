@@ -27,6 +27,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from acessilia_toolbox.catalogue import check_catalogue
 from acessilia_toolbox.core.capability import CapabilityRegistry
 from acessilia_toolbox.core.dataset_bindings import DATASET_REST_BINDINGS
 from acessilia_toolbox.core.provider import ProviderRegistry
@@ -59,6 +60,8 @@ def build(
 ) -> dict[str, Any]:
     capabilities = CapabilityRegistry.from_directory(capabilities_dir)
     providers = ProviderRegistry.from_file(providers_config)
+    # The contract never publishes versions that disagree (#190).
+    check_catalogue(capabilities, providers)
     manifests = sorted(capabilities.manifests(), key=lambda m: (m.id, m.version))
     selected = {(manifest.id, manifest.version) for manifest in manifests}
     routes = [
