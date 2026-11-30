@@ -7,6 +7,7 @@ core install light.
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -38,6 +39,11 @@ T = TypeVar("T")
 _STORAGE_READY_CACHE_TTL_SECONDS = 5.0
 _STORAGE_READY_LOCK = threading.RLock()
 FALLBACK_MODES = frozenset({"disabled", "local", "shared"})
+# Expected storage failures; invalid descriptors/arguments and programming errors propagate.
+_FILESYSTEM_WRITE_UNAVAILABLE = frozenset({
+    errno.EACCES, errno.EPERM, errno.EROFS, errno.ENOSPC, errno.EDQUOT,
+    errno.EIO, errno.ESTALE, errno.ENODEV, errno.ENXIO, errno.ENOENT, errno.ENOTDIR,
+})
 
 
 @dataclass(frozen=True)
@@ -121,6 +127,24 @@ class FilesystemArtifactStore:
         stream.seek(0)
         artifact_id = fingerprint_stream(stream)
         size = stream.tell()
+        try:
+            return self._publish(
+                stream, artifact_id, size, media_type=media_type, filename=filename
+            )
+        except OSError as exc:
+            if (
+                not isinstance(exc, PermissionError)
+                and exc.errno not in _FILESYSTEM_WRITE_UNAVAILABLE
+            ):
+                raise
+            LOG.warning("filesystem artifact write unavailable", exc_info=True)
+            raise ProviderUnavailableError("filesystem artifact storage is unavailable") from exc
+
+    def _publish(
+        self, stream: BinaryIO, artifact_id: str, size: int, *,
+        media_type: str, filename: str | None,
+    ) -> ArtifactRef:
+        """Publish one object and its metadata without rolling back shared content."""
         target = self._path(artifact_id)
         target.parent.mkdir(parents=True, exist_ok=True)
         valid = False
