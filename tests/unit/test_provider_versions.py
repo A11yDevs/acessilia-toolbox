@@ -1,16 +1,31 @@
-"""Provider versions agree with the manifests and adapters, or nothing starts (#190)."""
+"""Provider versions agree with the manifests and adapters, or nothing starts (#190).
+
+The policy is in ``docs/capability-model.md`` (Provider versions): a dotted
+numeric minimum (``X+``), a dotted numeric exact version or a literal exact
+version; a descriptor must state its version; a fixed-version adapter accepts
+exactly its published identity. Every composition point checks it.
+"""
 
 from __future__ import annotations
 
+import importlib.util
 from pathlib import Path
 
 import pytest
+import yaml
 
+from acessilia_toolbox import cli
 from acessilia_toolbox.api.app import create_app
-from acessilia_toolbox.catalogue import _satisfies, catalogue_violations, check_catalogue
-from acessilia_toolbox.core.capability import CapabilityRegistry
+from acessilia_toolbox.catalogue import (
+    catalogue_violations,
+    check_catalogue,
+    constraint_problem,
+    load_catalogue,
+    satisfies,
+)
+from acessilia_toolbox.core.capability import CapabilityManifest, CapabilityRegistry
 from acessilia_toolbox.core.errors import ConfigurationError
-from acessilia_toolbox.core.provider import ProviderRegistry
+from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
 from acessilia_toolbox.providers.docstruct_text import (
     DocstructRepetitionProvider,
     DocstructTextProvider,
@@ -19,6 +34,7 @@ from acessilia_toolbox.providers.docstruct_text import (
 ROOT = Path(__file__).resolve().parents[2]
 CONFIGS = [
     ROOT / "providers-config.yaml",
+    ROOT / "providers.teleocr.example.yaml",
     *sorted((ROOT / "deploy").glob("providers-config*.yaml")),
 ]
 
@@ -39,8 +55,16 @@ def providers(**versions: str) -> ProviderRegistry:
     )
 
 
+def _bound(constraint: str) -> CapabilityRegistry:
+    path = ROOT / "capabilities/document.text.normalize.yaml"
+    manifest = yaml.safe_load(path.read_text())
+    manifest["providers"] = [{"id": "docstruct-text", "version": constraint}]
+    return CapabilityRegistry([CapabilityManifest.model_validate(manifest)])
+
+
 @pytest.mark.parametrize("config", CONFIGS, ids=lambda path: path.name)
 def test_every_published_configuration_is_consistent(config: Path) -> None:
+    """The teleocr example registers the literal ``1.2b`` its manifest binds."""
     assert catalogue_violations(capabilities(), ProviderRegistry.from_file(config)) == []
 
 
@@ -56,13 +80,15 @@ def test_a_provider_below_the_manifest_minimum_never_starts(monkeypatch) -> None
         create_app(capabilities(), registry)
 
 
-def test_a_provider_must_be_the_version_its_adapter_implements() -> None:
-    """``1.1.0`` satisfies ``1.0.0+``, but the adapter implements 1.0.0 and
-    would report it in the provenance."""
-    registry = providers(**{"docstruct-text": "1.1.0"})
+@pytest.mark.parametrize("configured", ["1.1.0", "1.0"], ids=["newer", "other-spelling"])
+def test_a_provider_must_be_exactly_the_version_its_adapter_implements(configured) -> None:
+    """Both satisfy ``1.0.0+``, but the adapter publishes ``1.0.0`` in the
+    provenance: ``1.0`` is the same number, not the same published identity."""
+    registry = providers(**{"docstruct-text": configured})
 
     assert catalogue_violations(capabilities(), registry) == [
-        "docstruct-text implements version 1.0.0, configured 1.1.0"
+        f"docstruct-text implements version 1.0.0, configured {configured} "
+        "(the published identity must be exactly 1.0.0)"
     ]
     with pytest.raises(ConfigurationError):
         check_catalogue(capabilities(), registry)
@@ -71,12 +97,31 @@ def test_a_provider_must_be_the_version_its_adapter_implements() -> None:
     assert DocstructRepetitionProvider(registry.get("docstruct-repetition"))
 
 
+def test_a_descriptor_without_a_version_cannot_satisfy_a_pinned_manifest() -> None:
+    """Omitting ``version`` used to be accepted; a manifest that pins one now
+    needs the deployment to state it."""
+    registry = ProviderRegistry(
+        [ProviderDescriptor(id="pure-text", capabilities=["text.postprocess"])]
+    )
+
+    assert catalogue_violations(capabilities(), registry) == [
+        "text.postprocess@1 requires pure-text 1.0+, configured unknown"
+    ]
+
+
 def test_an_unregistered_provider_is_not_checked() -> None:
     registry = ProviderRegistry(
         [item for item in providers().descriptors() if item.id != "docstruct-repetition"]
     )
 
     assert catalogue_violations(capabilities(), registry) == []
+
+
+@pytest.mark.parametrize("constraint", [">=1.0", "1.0++", "1..0", "1.0b+", "", " 1.0"])
+def test_a_malformed_constraint_is_reported_even_without_its_provider(constraint) -> None:
+    assert constraint_problem(constraint) is not None
+    violations = catalogue_violations(_bound(constraint), ProviderRegistry([]))
+    assert len(violations) == 1 and "malformed version" in violations[0]
 
 
 @pytest.mark.parametrize(
@@ -88,9 +133,71 @@ def test_an_unregistered_provider_is_not_checked() -> None:
         ("1.0", "1.0.0+", True),
         ("0.9.9", "1.0+", False),
         ("1.0.0", "1.0.0", True),
+        ("1.0", "1.0.0", True),
         ("1.0.1", "1.0.0", False),
+        ("1.2b", "1.2b", True),
+        ("1.2", "1.2b", False),
         ("unknown", "1.0+", False),
     ],
 )
 def test_version_constraints(configured: str, constraint: str, expected: bool) -> None:
-    assert _satisfies(configured, constraint) is expected
+    assert constraint_problem(constraint) is None
+    assert satisfies(configured, constraint) is expected
+
+
+def _inconsistent_config(tmp_path: Path) -> Path:
+    config = yaml.safe_load((ROOT / "providers-config.yaml").read_text())
+    for provider in config["providers"]:
+        if provider["id"] == "docstruct-text":
+            provider["version"] = "1.1.0"
+    path = tmp_path / "providers.yaml"
+    path.write_text(yaml.safe_dump(config))
+    return path
+
+
+def test_the_shared_loader_refuses_an_inconsistent_configuration(tmp_path: Path) -> None:
+    """The MCP server, the CLI, the snapshot recorder and the contract export
+    load the catalogue through it."""
+    assert load_catalogue(ROOT / "capabilities", ROOT / "providers-config.yaml")
+    with pytest.raises(ConfigurationError, match="docstruct-text"):
+        load_catalogue(ROOT / "capabilities", _inconsistent_config(tmp_path))
+
+
+def test_the_contract_is_not_exported_from_an_inconsistent_configuration(tmp_path) -> None:
+    script = ROOT / "scripts/export_contract.py"
+    spec = importlib.util.spec_from_file_location("export_contract_under_test", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    with pytest.raises(ConfigurationError):
+        module.build(ROOT / "capabilities", _inconsistent_config(tmp_path))
+
+
+def test_the_cli_refuses_to_execute_with_an_inconsistent_configuration(tmp_path, capsys) -> None:
+    document = tmp_path / "batch.json"
+    document.write_text('{"targets": []}')
+
+    code = cli.main(
+        [
+            "--capabilities-dir",
+            str(ROOT / "capabilities"),
+            "--providers-config",
+            str(_inconsistent_config(tmp_path)),
+            "execute",
+            "document.text.normalize",
+            str(document),
+        ]
+    )
+
+    assert code == cli.EXIT_ERROR
+    assert "configuration_error" in capsys.readouterr().err
+
+
+def test_the_mcp_server_refuses_an_inconsistent_configuration(tmp_path, monkeypatch) -> None:
+    script = ROOT / "scripts/mcp_server.py"
+    spec = importlib.util.spec_from_file_location("mcp_server_under_test", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "PROVIDERS_CONFIG", _inconsistent_config(tmp_path))
+
+    with pytest.raises(ConfigurationError, match="docstruct-text"):
+        module._build_server()

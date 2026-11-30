@@ -4,7 +4,9 @@
 
 The Toolbox exposes capabilities, not vendor APIs. Providers marked
 **[implemented]** are wired in `providers-config.yaml`; the rest remain
-roadmap candidates.
+roadmap candidates. **[deprecated, #N]** marks a capability still wired and
+executable, without a known consumer in the Acessilia Core, that a later
+release removes (issue #N).
 
 | Family        | Capability examples                                     | Providers                                  | Status        |
 |---------------|---------------------------------------------------------|--------------------------------------------|---------------|

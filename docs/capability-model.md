@@ -125,6 +125,31 @@ providers:
       - application/pdf
 ```
 
+### Provider versions
+
+Since #190 (`acessilia_toolbox/catalogue.py`), the provider versions are
+checked when the catalogue is built. The REST app, the MCP server, the CLI
+(`execute` and `dataset`), the snapshot recorder and the contract export all
+check them. The listing commands do not, so they can still inspect a broken
+configuration. An inconsistent configuration does not start: the
+`configuration_error` names every disagreement.
+
+- **Constraint grammar** of a manifest binding (`providers[].version`):
+  - `1.32+` is a dotted numeric minimum;
+  - `1.0.0` is a dotted numeric exact version, compared numerically (`1.0` equals `1.0.0`);
+  - `1.2b` is a literal exact version, compared as text.
+
+  Anything else (`>=1.0`, `1.0++`, `1..0`, `1.0b+`, an empty string) is a malformed constraint. It is reported whether or not the provider is registered.
+- **Descriptors must state their version.** A registered provider must satisfy its binding. A descriptor without `version` (`unknown`) cannot. This is a behaviour change: a custom provider file that omitted the version of a pinned provider no longer starts.
+- **Fixed implementations.** An adapter that reports a fixed version in the provenance (`implemented_version`) only accepts a descriptor configured with exactly that text, its published identity: `1.0` and `1.0.0` satisfy the same constraint but are different identities. Only the text-batch providers declare it so far; the other fixed-version adapters are #211.
+- **Unregistered and undeclared providers.**
+  - A binding whose provider is not registered, such as an optional sidecar that is off, is not checked.
+  - A registered provider that implements a capability its manifest does not declare stays executable and listed, by design (`providers` versus `declared_providers`). No constraint applies to it.
+- **Limits.**
+  - The check is static. It does not prove the version a remote service reports at run time, and bindings are per capability id, not per capability version (#210).
+  - `contract/toolbox-contract.json` publishes provider ids, not provider versions or constraints. The check guarantees only that the contract is never exported from an inconsistent configuration.
+  - Consumers keep validating the versions they pin; the Acessilia SDK checks the provenance.
+
 ---
 
 ## 4. How to add a new capability

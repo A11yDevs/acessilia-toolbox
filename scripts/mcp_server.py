@@ -23,9 +23,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from acessilia_toolbox.api.mcp import ToolboxMCPServer  # noqa: E402
-from acessilia_toolbox.core.capability import CapabilityRegistry  # noqa: E402
+from acessilia_toolbox.catalogue import load_catalogue  # noqa: E402
 from acessilia_toolbox.core.executor import CapabilityExecutor  # noqa: E402
-from acessilia_toolbox.core.provider import ProviderRegistry  # noqa: E402
 from acessilia_toolbox.providers import create_adapter  # noqa: E402
 
 CAPABILITIES_DIR = PROJECT_ROOT / "capabilities"
@@ -33,8 +32,8 @@ PROVIDERS_CONFIG = PROJECT_ROOT / "providers-config.yaml"
 
 
 def _build_server() -> ToolboxMCPServer:
-    capabilities = CapabilityRegistry.from_directory(CAPABILITIES_DIR)
-    providers = ProviderRegistry.from_file(PROVIDERS_CONFIG)
+    # An inconsistent provider configuration never starts (#190).
+    capabilities, providers = load_catalogue(CAPABILITIES_DIR, PROVIDERS_CONFIG)
     executor = CapabilityExecutor(capabilities, providers, create_adapter)
     return ToolboxMCPServer(capabilities, providers, executor)
 

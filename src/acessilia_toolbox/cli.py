@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from acessilia_toolbox import __version__
+from acessilia_toolbox.catalogue import load_catalogue
 from acessilia_toolbox.core.artifact import ArtifactRef
 from acessilia_toolbox.core.capability import CapabilityRegistry
 from acessilia_toolbox.core.errors import ArtifactNotFoundError, InvalidInputError, ToolboxError
@@ -186,8 +187,7 @@ def _execute(args: argparse.Namespace) -> int:
 
     store = _OutputStore()
     executor = CapabilityExecutor(
-        CapabilityRegistry.from_directory(args.capabilities_dir),
-        ProviderRegistry.from_file(args.providers_config),
+        *load_catalogue(args.capabilities_dir, args.providers_config),
         create_adapter,
         store=store,
     )
@@ -270,8 +270,7 @@ class _OutputStore:
 def _dataset_command(args: argparse.Namespace) -> int:
     """Dispatch dataset subcommands."""
     executor = CapabilityExecutor(
-        CapabilityRegistry.from_directory(args.capabilities_dir),
-        ProviderRegistry.from_file(args.providers_config),
+        *load_catalogue(args.capabilities_dir, args.providers_config),
         create_adapter,
     )
 

@@ -60,11 +60,15 @@ def test_html_structure_and_neutral_media_inspection(tmp_path, monkeypatch):
         [
             ProviderDescriptor(
                 id="docling",
+                version="1.37.0",
                 endpoint="http://docling.test",
                 capabilities=["document.structure.extract"],
             ),
             ProviderDescriptor(
-                id="pure-media-inspect", transport="in_process", capabilities=["media.inspect"]
+                id="pure-media-inspect",
+                version="1.1",
+                transport="in_process",
+                capabilities=["media.inspect"],
             ),
         ]
     )

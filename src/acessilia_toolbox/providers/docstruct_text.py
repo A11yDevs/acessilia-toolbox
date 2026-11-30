@@ -100,7 +100,8 @@ class _TextBatchProvider(ABC, Generic[RequestT, ResultT]):
         if descriptor.version != self.implemented_version:
             raise ConfigurationError(
                 f"{descriptor.id} implements version {self.implemented_version}, "
-                f"configured {descriptor.version}"
+                f"configured {descriptor.version} (the published identity must be "
+                f"exactly {self.implemented_version})"
             )
         self.descriptor = descriptor
 

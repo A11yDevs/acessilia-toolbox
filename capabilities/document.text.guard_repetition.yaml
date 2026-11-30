@@ -1,7 +1,7 @@
 id: document.text.guard_repetition
 version: 1
 description: >-
-  Deprecated (#194): no consumer since the Acessilia Core retired rep-guard
+  Deprecated (#194): no known consumer in the Acessilia Core since it retired rep-guard
   (A11yDevs/acessilia#986); kept for rollback until a release removes it.
   Apply one pass of the Docstruct repetition guard (guard_page, reps 5,
   max_n 12, no reference sources, no blank-page detection) to a bounded

@@ -3,13 +3,14 @@
 Brazilian Portuguese: [pt-BR version](text-repetition-guard.pt-br.md).
 
 > **Deprecated ([#194](https://github.com/A11yDevs/acessilia-toolbox/issues/194)).**
-> This capability has no consumer. The Acessilia Core retired `rep-guard`
+> This capability has no known consumer in the Acessilia Core, which retired `rep-guard`
 > instead of switching it to this capability
 > ([A11yDevs/acessilia#986](https://github.com/A11yDevs/acessilia/issues/986)).
 > In dual fusion, the Core's fusion already runs `guard_page` with the two
 > providers' texts as references, and a reference-less guard on the
 > delivered text failed the job or cut legitimate repetition. The capability
-> stays published, unchanged, for rollback, and a later release removes it.
+> stays published, unchanged, for rollback and for any external client; a
+> later release removes it after checking for known consumers.
 > When the fusion moves to the Toolbox, its guard belongs inside the fusion
 > capability with the right references
 > ([A11yDevs/acessilia#992](https://github.com/A11yDevs/acessilia/issues/992)),

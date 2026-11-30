@@ -3,14 +3,14 @@
 Inglês: [versão em inglês](text-repetition-guard.md).
 
 > **Depreciada ([#194](https://github.com/A11yDevs/acessilia-toolbox/issues/194)).**
-> Esta capacidade não tem consumidor. O Core do Acessilia aposentou o
+> Esta capacidade não tem consumidor conhecido no Core do Acessilia, que aposentou o
 > `rep-guard` em vez de trocá-lo por esta capacidade
 > ([A11yDevs/acessilia#986](https://github.com/A11yDevs/acessilia/issues/986)).
 > Na fusão dupla, a fusão do Core já executa o `guard_page` com os textos dos
 > dois providers como referência, e um guarda sem referências sobre o texto
 > entregue derrubava o job ou cortava repetição legítima. A capacidade
-> continua publicada, sem mudanças, para rollback, e uma release futura a
-> remove. Quando a fusão migrar para a Toolbox, o guarda dela pertence à
+> continua publicada, sem mudanças, para rollback e para clientes externos;
+> uma release futura a remove depois de verificar consumidores conhecidos. Quando a fusão migrar para a Toolbox, o guarda dela pertence à
 > capacidade de fusão, com as referências certas
 > ([A11yDevs/acessilia#992](https://github.com/A11yDevs/acessilia/issues/992)),
 > e não a este contrato sem referências.
