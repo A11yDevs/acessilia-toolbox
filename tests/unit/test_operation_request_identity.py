@@ -4,60 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from dataclasses import replace
 from unittest.mock import Mock
 
 import anyio
 import httpx
 import pytest
-from fastapi.testclient import TestClient
-from tests.integration.test_rest_api import CAPABILITY, MANIFEST, PDF, StubProvider
+from tests.fixtures.execution import CAPABILITY, MANIFEST
+from tests.fixtures.operation_requests import ENDPOINT, HEADERS, PAYLOAD, PDF
+from tests.fixtures.operation_requests import client as client
 
-from acessilia_toolbox.api.app import create_app
-from acessilia_toolbox.core.capability import CapabilityManifest, CapabilityRegistry
+from acessilia_toolbox.core.capability import CapabilityManifest
 from acessilia_toolbox.core.errors import ProviderTimeoutError, ProviderUnavailableError
-from acessilia_toolbox.core.executor import CapabilityExecutor
-from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
 from acessilia_toolbox.providers.storage import FilesystemArtifactStore
-
-HEADERS = {
-    "Authorization": "Bearer operation-test",
-    "X-Acessilia-Task-Id": "task-identity",
-    "X-Acessilia-Operation-Id": "op-identity",
-    "X-Acessilia-Attempt-Id": "attempt-1",
-}
-PAYLOAD = b"%PDF-identity"
-ENDPOINT = f"/v1/capabilities/{CAPABILITY}:execute"
-
-
-@pytest.fixture
-def client(monkeypatch):
-    monkeypatch.setattr("acessilia_toolbox.api.auth.TOOLBOX_API_KEY", "operation-test")
-    capabilities = CapabilityRegistry(
-        [
-            CapabilityManifest.model_validate(MANIFEST),
-            CapabilityManifest.model_validate({**MANIFEST, "version": 2}),
-        ]
-    )
-    providers = ProviderRegistry(
-        [
-            ProviderDescriptor(id=name, version="1.0", capabilities=[CAPABILITY])
-            for name in ("stub", "other")
-        ]
-    )
-    calls = []
-
-    class CountingProvider(StubProvider):
-        def execute(self, *args, **kwargs):
-            version = kwargs.pop("capability_version", 1)
-            calls.append((self.descriptor.id, version))
-            return replace(super().execute(*args, **kwargs), version=self.descriptor.version)
-
-    app = create_app(capabilities, providers)
-    app.state.executor = CapabilityExecutor(capabilities, providers, CountingProvider)
-    app.state.test_calls = calls
-    with TestClient(app) as transport:
-        yield transport
 
 
 def invoke(
@@ -128,6 +86,9 @@ def test_parameter_key_order_and_explicit_defaults_join_the_same_request(client)
         {"fields": {"provider": "other"}},
         {"fields": {"version": "2"}},
         {"fields": {"parameters": '{"a":1}'}},
+        pytest.param({"fields": {"parameters": '{"x":1,"x":2}'}}, id="duplicate-keys"),
+        pytest.param({"fields": {"parameters": '{"x":' + '[' * 64 + '0' + ']' * 64 + '}'}},
+                     id="excessive-depth"),
     ],
 )
 def test_changed_request_is_rejected_while_the_owner_runs(client, monkeypatch, change):
@@ -254,11 +215,12 @@ def test_preparation_refusals_release_the_id_and_execution_slot(client, fields):
     assert len(client.app.state.test_calls) == 1
 
 
-def test_invalid_retry_never_mutates_the_retained_owner(client):
+@pytest.mark.parametrize("raw", ["[]", '{"x":"\\ud800"}'], ids=["object", "unicode"])
+def test_invalid_retry_never_mutates_the_retained_owner(client, raw):
     first = invoke(client)
     operation = client.app.state.operations.get(HEADERS["X-Acessilia-Operation-Id"])
     binding = operation.request_fingerprint
-    response = invoke(client, fields={"parameters": "[]"})
+    response = invoke(client, fields={"parameters": raw})
     assert response.status_code == 400
     assert operation.state == "finished" and operation.request_fingerprint == binding
     assert invoke(client).json() == first.json()

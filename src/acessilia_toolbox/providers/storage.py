@@ -15,7 +15,8 @@ import shutil
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
@@ -52,6 +53,13 @@ _FILESYSTEM_WRITE_UNAVAILABLE = frozenset({
 # Feature/operation restrictions may permit lock + atomic rename instead.
 _HARD_LINK_FALLBACK_ERRORS = frozenset({
     errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV, errno.EPERM,
+})
+
+# Only known service codes are safe to copy into routine diagnostics.
+_S3_DIAGNOSTIC_CODES = frozenset({
+    "AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch", "NoSuchBucket",
+    "RequestTimeout", "SlowDown", "ServiceUnavailable", "InternalError",
+    "ConditionalRequestConflict", "PreconditionFailed", "409", "412",
 })
 
 
@@ -298,14 +306,16 @@ class S3ArtifactStore:
                 )
                 break
             except Exception as exc:
-                response = getattr(exc, "response", None) or {}
-                code = response.get("Error", {}).get("Code")
+                code, _ = self._error_fields(exc)
                 if code in {"PreconditionFailed", "412"}:
-                    return self.stat(artifact_id)
+                    try:
+                        return self.stat(artifact_id)
+                    except ProviderUnavailableError as failure:
+                        raise ProviderUnavailableError("object storage write failed") from failure
                 if code in {"ConditionalRequestConflict", "409"} and attempt < 2:
                     time.sleep(0.05 * (attempt + 1))
                     continue
-                raise ProviderUnavailableError(f"object storage write failed: {exc}") from exc
+                raise self._unavailable(exc, "write") from exc
         return ArtifactRef(
             artifact_id=artifact_id,
             media_type=media_type,
@@ -318,13 +328,8 @@ class S3ArtifactStore:
     def copy_to(self, artifact_id: str, destination: BinaryIO, *, max_bytes: int) -> None:
         try:
             response = self._client.get_object(Bucket=self.bucket, Key=self._key(artifact_id))
-            source = response["Body"]
-            try:
+            with self._response_body(response["Body"]) as source:
                 _copy_bounded(source, destination, max_bytes)
-            finally:
-                close = getattr(source, "close", None)
-                if callable(close):
-                    close()
         except InvalidInputError:
             raise
         except Exception as exc:
@@ -333,7 +338,8 @@ class S3ArtifactStore:
     def get(self, artifact_id: str) -> bytes:
         try:
             response = self._client.get_object(Bucket=self.bucket, Key=self._key(artifact_id))
-            body: bytes = response["Body"].read()
+            with self._response_body(response["Body"]) as source:
+                body: bytes = source.read()
         except Exception as exc:
             self._raise_read_error(exc, artifact_id)
         return body
@@ -344,7 +350,7 @@ class S3ArtifactStore:
         except Exception as exc:
             if self._is_missing(exc):
                 return False
-            raise ProviderUnavailableError(f"object storage lookup failed: {exc}") from exc
+            raise self._unavailable(exc, "lookup") from exc
         return True
 
     def stat(self, artifact_id: str) -> ArtifactRef:
@@ -353,7 +359,7 @@ class S3ArtifactStore:
                 Bucket=self.bucket, Key=self._key(artifact_id)
             )
         except Exception as exc:
-            self._raise_read_error(exc, artifact_id)
+            self._raise_read_error(exc, artifact_id, operation="lookup")
         return ArtifactRef(
             artifact_id=artifact_id,
             media_type=head.get("ContentType", "application/octet-stream"),
@@ -371,24 +377,67 @@ class S3ArtifactStore:
         return "objects/" + "/".join(shards(artifact_id))
 
     @staticmethod
-    def _is_missing(exc: Exception) -> bool:
+    def _error_fields(exc: Exception) -> tuple[str | None, int | None]:
+        """Read only supported scalar fields; malformed driver metadata is absent."""
         response = getattr(exc, "response", None)
-        if not isinstance(response, dict):
-            return False
-        error = response.get("Error")
-        return isinstance(error, dict) and str(error.get("Code")) in {
-            "404",
-            "NoSuchKey",
-            "NotFound",
-        }
+        error = response.get("Error") if isinstance(response, dict) else None
+        metadata = response.get("ResponseMetadata") if isinstance(response, dict) else None
+        raw_code = error.get("Code") if isinstance(error, dict) else None
+        code = raw_code if isinstance(raw_code, str) else (
+            str(raw_code) if type(raw_code) is int and 100 <= raw_code <= 599 else None
+        )
+        raw_status = metadata.get("HTTPStatusCode") if isinstance(metadata, dict) else None
+        status = raw_status if type(raw_status) is int and 100 <= raw_status <= 599 else None
+        return code, status
 
     @classmethod
-    def _raise_read_error(cls, exc: Exception, artifact_id: str) -> None:
+    def _is_missing(cls, exc: Exception) -> bool:
+        code, _ = cls._error_fields(exc)
+        return code in {"404", "NoSuchKey", "NotFound"}
+
+    @classmethod
+    def _log_failure(cls, exc: Exception, operation: str) -> None:
+        # Never copy driver text/tracebacks, even when the cause remains chained.
+        code, status = cls._error_fields(exc)
+        safe_code = code if code in _S3_DIAGNOSTIC_CODES else "unclassified"
+        LOG.warning(
+            "object storage %s failed (%s; code=%s; status=%s)",
+            operation, type(exc).__name__, safe_code, status if status is not None else "unknown",
+        )
+
+    @classmethod
+    def _unavailable(cls, exc: Exception, operation: str) -> ProviderUnavailableError:
+        cls._log_failure(exc, operation)
+        return ProviderUnavailableError(f"object storage {operation} failed")
+
+    @contextmanager
+    def _response_body(self, source: Any) -> Iterator[Any]:
+        """Close owned response bodies without hiding the primary failure."""
+        failed = False
+        try:
+            yield source
+        except BaseException:
+            failed = True
+            raise
+        finally:
+            close = getattr(source, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception as exc:
+                    if not failed:
+                        raise
+                    self._log_failure(exc, "close")
+
+    @classmethod
+    def _raise_read_error(
+        cls, exc: Exception, artifact_id: str, *, operation: str = "read",
+    ) -> None:
         if cls._is_missing(exc):
             raise ArtifactNotFoundError(
                 f"unknown artifact {artifact_id}", artifact_id=artifact_id
             ) from exc
-        raise ProviderUnavailableError(f"object storage read failed: {exc}") from exc
+        raise cls._unavailable(exc, operation) from exc
 
 
 class FailoverArtifactStore:
@@ -550,12 +599,17 @@ def storage_readiness(store: ArtifactStore | None) -> StorageReadiness:
 
         try:
             result = _storage_readiness_uncached(store)
-        except Exception:
-            LOG.warning(
-                "storage readiness probe failed for backend %s",
-                getattr(store, "backend", type(store).__name__),
-                exc_info=True,
-            )
+        except Exception as exc:
+            if isinstance(store, S3ArtifactStore):
+                LOG.warning("storage readiness probe failed for backend s3")
+                cause = exc.__cause__ if isinstance(exc, ProviderUnavailableError) else None
+                store._log_failure(cause if isinstance(cause, Exception) else exc, "readiness")
+            else:
+                LOG.warning(
+                    "storage readiness probe failed for backend %s",
+                    getattr(store, "backend", type(store).__name__),
+                    exc_info=True,
+                )
             result = StorageReadiness(
                 False,
                 fallback_mode=(

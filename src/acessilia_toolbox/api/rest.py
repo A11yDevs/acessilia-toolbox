@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import logging
 import os
 import tempfile
@@ -25,6 +24,8 @@ from acessilia_toolbox.api.operation_identity import (
     request_fingerprint,
     upload_identity,
 )
+from acessilia_toolbox.api.parameters import MAX_PARAMETER_DEPTH
+from acessilia_toolbox.api.parameters import parse_parameters as _parse_parameters
 from acessilia_toolbox.api.schemas import (
     CapabilityDetail,
     CapabilitySummary,
@@ -359,7 +360,11 @@ async def execute_capability(
     file: Annotated[UploadFile | None, File(description="Document to process")] = None,
     artifact_id: Annotated[str | None, Form(description="Stored input")] = None,
     provider: Annotated[str | None, Form()] = None,
-    parameters: Annotated[str | None, Form(description="JSON object")] = None,
+    parameters: Annotated[str | None, Form(description=(
+        "JSON object with unique keys, finite numbers, UTF-8 encodable decoded strings "
+        "and at most "
+        f"{MAX_PARAMETER_DEPTH} container levels"
+    ))] = None,
     language: Annotated[str, Form()] = "pt-BR",
     version: Annotated[int | None, Form()] = None,
     no_cache: Annotated[bool, Form(description="Skip execution cache")] = False,
@@ -381,10 +386,9 @@ async def execute_capability(
         raise error
     execution_started = False
     try:
-        parsed = None
+        parsed = _parse_parameters(parameters)
         if operation is not None:
             source = await _operation_input(file, artifact_id)
-            parsed = _parse_parameters(parameters)
             fingerprint, provider, version = execution_binding(
                 capabilities(request),
                 providers(request),
@@ -411,7 +415,6 @@ async def execute_capability(
                 capability_id=capability_id,
                 upload_checked=operation is not None,
             )
-            parsed = parsed if parsed is not None else _parse_parameters(parameters)
             ensure_not_cancelled(operation)
             execution_started = True
             response = await _execute_prepared(
@@ -666,18 +669,6 @@ def provider_health(
     registry: Annotated[ProviderRegistry, Depends(providers)],
 ) -> ProviderHealth:
     return create_adapter(registry.get(provider_id)).health()
-
-
-def _parse_parameters(raw: str | None) -> dict[str, Any]:
-    if not raw:
-        return {}
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise InvalidInputError(f"parameters must be valid JSON: {exc}") from exc
-    if not isinstance(parsed, dict):
-        raise InvalidInputError("parameters must be a JSON object")
-    return parsed
 
 
 async def _check_upload_stream(file: UploadFile) -> None:

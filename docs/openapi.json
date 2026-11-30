@@ -2536,7 +2536,7 @@
                             }
                         ],
                         "title": "Parameters",
-                        "description": "JSON object"
+                        "description": "JSON object with unique keys, finite numbers, UTF-8 encodable decoded strings and at most 64 container levels"
                     },
                     "language": {
                         "type": "string",
