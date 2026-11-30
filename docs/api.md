@@ -427,9 +427,9 @@ Errors must not leak credentials or sensitive provider internals.
 ### Artifact writes: `POST /v1/artifacts`
 
 Expected filesystem write failures (permissions, read-only storage, exhausted
-space/quota or file descriptors, backend per-file limits, unavailable devices/paths
-and filesystem I/O timeouts) return `503 provider_unavailable`. S3 availability
-failures use the same error code. The filesystem adapter uses a stable public
+space/quota or file descriptors, backend per-file limits, unavailable devices/paths,
+I/O timeouts, or unsupported/exhausted publication and locking primitives) return
+`503 provider_unavailable`. S3 availability failures use the same error code. The filesystem adapter uses a stable public
 message; its exception details and paths stay in logs. Input-validation and
 unexpected programming errors retain their existing handling. Uploads attempt their actual write;
 cached readiness is not a prerequisite or a guarantee of success.

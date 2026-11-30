@@ -46,6 +46,8 @@ _FILESYSTEM_WRITE_UNAVAILABLE = frozenset({
     errno.EIO, errno.ESTALE, errno.ENODEV, errno.ENXIO, errno.ENOENT, errno.ENOTDIR,
     errno.ETIMEDOUT, errno.EMFILE, errno.ENFILE,
     errno.EFBIG,
+    # Exclusive publication requires working link/lock/rename primitives.
+    errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.ENOLCK,
 })
 # Feature/operation restrictions may permit lock + atomic rename instead.
 _HARD_LINK_FALLBACK_ERRORS = frozenset({

@@ -8,6 +8,7 @@ from io import BytesIO
 import pytest
 
 from acessilia_toolbox.core.errors import ProviderUnavailableError
+from acessilia_toolbox.core.fingerprint import fingerprint_bytes
 from acessilia_toolbox.providers import storage
 from acessilia_toolbox.providers.storage import FilesystemArtifactStore
 
@@ -107,15 +108,31 @@ def test_supported_metadata_lock_fallback_preserves_first_publisher(tmp_path, mo
     assert not list(tmp_path.glob(".metadata.*"))
 
 
-@pytest.mark.parametrize("stage", ["link", "lock", "rename"])
+@pytest.mark.parametrize("stage, number", [
+    *((stage, errno.EACCES) for stage in ("link", "lock", "rename")),
+    *((stage, number) for stage in ("lock", "rename") for number in dict.fromkeys(
+        (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS)
+    )),
+    ("lock", errno.ENOLCK),
+])
 def test_metadata_availability_failures_are_normalized_at_the_store_boundary(
-    tmp_path, monkeypatch, stage,
+    tmp_path, monkeypatch, stage, number,
 ):
     import fcntl
 
     store = FilesystemArtifactStore(tmp_path)
-    error = PermissionError(errno.EACCES, "private metadata error", str(tmp_path))
+    error = OSError(number, "private metadata error", str(tmp_path))
     original_replace = type(tmp_path).replace
+    original_flock = fcntl.flock
+    original_mkstemp = storage.tempfile.mkstemp
+    descriptors = []
+
+    def created(*args, **kwargs):
+        fd, name = original_mkstemp(*args, **kwargs)
+        descriptors.append(fd)
+        return fd, name
+
+    monkeypatch.setattr(storage.tempfile, "mkstemp", created)
 
     def failed(*args, **kwargs):
         raise error
@@ -138,3 +155,21 @@ def test_metadata_availability_failures_are_normalized_at_the_store_boundary(
     assert caught.value.__cause__ is error
     assert str(tmp_path) not in caught.value.message
     assert not [p for p in tmp_path.rglob("*") if p.name.startswith(".")]
+    assert store.get(fingerprint_bytes(b"payload")) == b"payload"
+    for fd in descriptors:
+        with pytest.raises(OSError) as closed:
+            os.fstat(fd)
+        assert closed.value.errno == errno.EBADF
+
+    lock_path = store._path(fingerprint_bytes(b"payload")).with_suffix(
+        storage.METADATA_SUFFIX + ".lock"
+    )
+    lock_inode = lock_path.stat().st_ino if lock_path.exists() else None
+    monkeypatch.setattr(storage.os, "link", unsupported)
+    monkeypatch.setattr(fcntl, "flock", original_flock)
+    monkeypatch.setattr(type(tmp_path), "replace", original_replace)
+    repaired = store.put(b"payload", filename="retry.txt")
+    assert store.put(b"payload", filename="later.txt") == repaired
+    assert repaired.filename == "retry.txt"
+    if lock_inode is not None:
+        assert lock_path.stat().st_ino == lock_inode

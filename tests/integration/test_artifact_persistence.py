@@ -253,3 +253,47 @@ def test_backend_file_limit_is_503_while_ingress_limit_remains_413(client, store
     assert oversized.status_code == 413
     assert oversized.json()["code"] == "upload_too_large"
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("number", list(dict.fromkeys([
+    errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.ENOLCK,
+])))
+@pytest.mark.parametrize("mode", ["disabled", "local", "shared"])
+def test_unavailable_metadata_locks_return_503_or_use_the_permitted_fallback(
+    client, store, monkeypatch, number, mode,
+):
+    import fcntl
+
+    fallback = s3_store()
+    effective = FailoverArtifactStore(store, fallback, fallback_mode=mode)
+    client.app.state.store = client.app.state.executor._store = effective
+    calls = []
+
+    def unsupported(*args):
+        raise OSError(errno.ENOTSUP, "hard links unsupported")
+
+    def unavailable(*args):
+        calls.append(args)
+        raise OSError(number, "private locking failure", str(store.root))
+
+    monkeypatch.setattr(storage.os, "link", unsupported)
+    monkeypatch.setattr(fcntl, "flock", unavailable)
+    probe = TestClient(client.app, raise_server_exceptions=False)
+    response = probe.post(
+        "/v1/artifacts", files={"file": ("file.txt", b"payload", "text/plain")},
+    )
+    if mode == "disabled":
+        assert response.status_code == 503
+        assert response.json() == {
+            "code": "provider_unavailable",
+            "message": "filesystem artifact storage is unavailable",
+        }
+        assert fallback._client.put_calls == 0
+    else:
+        assert response.status_code == 200
+        assert response.json()["store"] == "s3"
+        assert fallback.get(response.json()["artifact_id"]) == b"payload"
+    assert "private locking failure" not in response.text
+    assert str(store.root) not in response.text
+    assert len(calls) == 1
+    assert not [p for p in store.root.rglob("*") if p.name.startswith(".")]
