@@ -8,7 +8,7 @@ classifies the returned blocks into the semantic region categories used by
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, BinaryIO
 
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.providers.mineru import MineruProvider
@@ -32,7 +32,7 @@ class MineruLayoutProvider(MineruProvider):
     def execute(
         self,
         capability_id: str,
-        payload: bytes,
+        payload: bytes | BinaryIO,
         *,
         filename: str,
         media_type: str,

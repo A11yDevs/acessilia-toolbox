@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from time import perf_counter
-from typing import Any
+from typing import Any, BinaryIO
 
 import httpx
 
@@ -47,7 +47,7 @@ class DoclingMathProvider:
     def execute(
         self,
         capability_id: str,
-        payload: bytes,
+        payload: bytes | BinaryIO,
         *,
         filename: str,
         media_type: str,
@@ -114,7 +114,7 @@ class DoclingMathProvider:
         )
 
     def _convert(
-        self, client: httpx.Client, payload: bytes, filename: str, media_type: str
+        self, client: httpx.Client, payload: bytes | BinaryIO, filename: str, media_type: str
     ) -> dict[str, Any]:
         try:
             response = client.post(

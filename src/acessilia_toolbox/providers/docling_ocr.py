@@ -11,7 +11,7 @@ import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from time import perf_counter
-from typing import Any
+from typing import Any, BinaryIO
 
 import httpx
 
@@ -66,7 +66,7 @@ class DoclingOcrProvider:
     def execute(
         self,
         capability_id: str,
-        payload: bytes,
+        payload: bytes | BinaryIO,
         *,
         filename: str,
         media_type: str,
@@ -167,7 +167,7 @@ class DoclingOcrProvider:
     def _convert(
         self,
         client: httpx.Client,
-        payload: bytes,
+        payload: bytes | BinaryIO,
         filename: str,
         media_type: str,
         force_ocr: bool,

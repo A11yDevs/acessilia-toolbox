@@ -11,7 +11,7 @@ import re
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal, Protocol, runtime_checkable
+from typing import Any, BinaryIO, Literal, Protocol, runtime_checkable
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -85,9 +85,9 @@ class ProviderAdapter(Protocol):
     Adapters stay thin: transport plus shape mapping. Normalization into the
     canonical structure belongs to the core.
 
-    An adapter of a capability published in more than one version also accepts
-    a keyword ``capability_version``; the executor passes it for versions above
-    1 only, so single-version adapters keep this signature unchanged.
+    This is the byte-input contract used by legacy adapters. Streaming and
+    version forwarding have explicit protocols below; a single-version,
+    byte-only adapter does not need to implement those wider signatures.
     """
 
     descriptor: ProviderDescriptor
@@ -108,6 +108,59 @@ class ProviderAdapter(Protocol):
         ...
 
     def health(self) -> ProviderHealth: ...
+
+
+class StreamingProviderAdapter(ProviderAdapter, Protocol):
+    """An adapter whose existing input path accepts caller-owned file streams.
+
+    The executor's input preparation checks ``supports_streaming_input`` before
+    retaining a stream. A runtime protocol check cannot inspect method signatures
+    and must not be used to infer streaming support.
+    """
+
+    supports_streaming_input: bool
+
+    def execute(
+        self,
+        capability_id: str,
+        payload: bytes | BinaryIO,
+        *,
+        filename: str,
+        media_type: str,
+        parameters: Mapping[str, Any] | None = None,
+    ) -> Any: ...
+
+
+class VersionedProviderAdapter(ProviderAdapter, Protocol):
+    """A byte-input adapter that accepts an explicit capability version."""
+
+    def execute(
+        self,
+        capability_id: str,
+        payload: bytes,
+        *,
+        filename: str,
+        media_type: str,
+        parameters: Mapping[str, Any] | None = None,
+        capability_version: int = 1,
+    ) -> Any: ...
+
+
+class VersionedStreamingProviderAdapter(
+    StreamingProviderAdapter, VersionedProviderAdapter, Protocol
+):
+    """A version-aware adapter that also accepts caller-owned streams."""
+
+    def execute(
+        self,
+        capability_id: str,
+        payload: bytes | BinaryIO,
+        *,
+        filename: str,
+        media_type: str,
+        parameters: Mapping[str, Any] | None = None,
+        capability_version: int = 1,
+    ) -> Any: ...
 
 
 class ProviderRegistry:

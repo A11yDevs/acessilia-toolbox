@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from time import perf_counter
-from typing import Any
+from typing import Any, BinaryIO
 
 import httpx
 
@@ -37,7 +37,7 @@ class NougatProvider:
     def execute(
         self,
         capability_id: str,
-        payload: bytes,
+        payload: bytes | BinaryIO,
         *,
         filename: str,
         media_type: str,
@@ -100,7 +100,7 @@ class NougatProvider:
         )
 
     def _predict(
-        self, client: httpx.Client, payload: bytes, filename: str, media_type: str
+        self, client: httpx.Client, payload: bytes | BinaryIO, filename: str, media_type: str
     ) -> dict[str, Any] | str:
         files = {"file": (filename, payload, media_type)}
         try:

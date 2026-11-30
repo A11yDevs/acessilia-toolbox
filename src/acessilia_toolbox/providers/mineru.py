@@ -6,7 +6,7 @@ import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from time import perf_counter, sleep
-from typing import Any
+from typing import Any, BinaryIO
 from urllib.parse import quote
 
 import httpx
@@ -38,7 +38,7 @@ class MineruProvider:
     def execute(
         self,
         capability_id: str,
-        payload: bytes,
+        payload: bytes | BinaryIO,
         *,
         filename: str,
         media_type: str,
@@ -105,7 +105,7 @@ class MineruProvider:
     def _parse(
         self,
         client: httpx.Client,
-        payload: bytes,
+        payload: bytes | BinaryIO,
         filename: str,
         media_type: str,
         parameters: Mapping[str, Any] | None,
