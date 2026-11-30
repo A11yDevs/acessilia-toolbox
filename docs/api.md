@@ -86,6 +86,20 @@ remain readable even in `disabled` mode. Readiness is a cached observation, not 
 guarantee about every future request or every provider. The current Compose
 healthchecks use `/v1/health`; they do not switch routing based on this change.
 
+### Artifact writes: `POST /v1/artifacts`
+
+Expected filesystem write failures (permissions, read-only storage, exhausted
+space/quota, unavailable devices or paths) return `503 provider_unavailable`, as
+S3 availability failures do. Public errors contain a stable message; exception
+details and paths stay in logs. Input-validation and unexpected programming
+errors retain their existing handling. Uploads attempt their actual write;
+cached readiness is not a prerequisite or a guarantee of success.
+
+Objects and metadata publish independently. A failure after the content is
+written may leave that content available; no shared content-addressed object is
+deleted to roll back a failed request. With operation headers, retries still
+join the retained outcome under the [request identity rules](operation-identity.md).
+
 ### Capability catalogue: `providers` and `declared_providers`
 
 `GET /v1/capabilities` and `GET /v1/capabilities/{capability_id}` return two
@@ -353,8 +367,13 @@ for canonicalization, lifecycle and resource limits.
 answers `404 operation_not_found` for an unknown id or another task. States are
 `running`, `cancel_requested`, `cancelled`, `finished` and `failed`;
 `cancel_requested` is an acknowledgement, not proof that the provider stopped.
-The endpoint is idempotent. A cancelled execution publishes no result: it is
-not stored, cached or returned. For `POST /v1/artifacts`, a cancel observed
+The endpoint is idempotent. Cancellation that wins the terminal transition
+returns `409 operation_cancelled` to the owner and matching retries, retaining no
+successful operation result. Once observed, cancellation stops subsequent
+artifact/cache publication. A write already in progress may complete, leaving
+shared content or cache data; publication is not rolled back. See the
+[artifact publication boundary](operation-identity.md#artifact-publication-and-cancellation).
+For `POST /v1/artifacts`, a cancel observed
 before the store starts writes nothing; one that arrives while the store is
 writing cannot undo it, because artifacts are content-addressed and shared by
 every upload of the same bytes. The object is kept and the reference is not

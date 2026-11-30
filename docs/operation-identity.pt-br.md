@@ -86,6 +86,44 @@ resultado incerto é retido como `502 provider_execution_failed`. Cancelamento
 lógico explícito prevalece. Encerramento de todo o processo continua encerrando
 a garantia local ao processo.
 
+<a id="artifact-publication-and-cancellation"></a>
+
+## Publicação de artefatos e cancelamento
+
+A fronteira de conclusão da operação é sua transição terminal sob o lock do
+registro, não a primeira gravação de artefato. Se o cancelamento vencer, dono e
+retries equivalentes recebem `409 operation_cancelled`; o registro não retém
+resultado de sucesso nem executa o provider novamente. Se o sucesso for
+consolidado primeiro, um cancelamento posterior preserva esse resultado final.
+
+Gravações de artefatos, cache e transição terminal são operações separadas, não
+uma transação. A capacidade publica o JSON primeiro, depois os artefatos binários
+e então o valor no cache de execução. O cancelamento é verificado antes da
+publicação, entre gravações de artefatos e após chamadas de publicação/cache.
+Essas verificações são cooperativas: o pedido pode chegar entre uma verificação
+e a próxima gravação; uma escrita em execução não é desfeita ao marcar a flag.
+
+| Janela de cancelamento | Garantia de publicação |
+|---|---|
+| Observado antes do início da publicação | Nenhuma gravação de artefato de saída/cache é iniciada. |
+| Durante armazenamento do JSON | Essa gravação pode terminar; as escritas seguintes de binários/cache são suprimidas ao observar o cancelamento. |
+| Durante/entre saídas binárias | Objetos concluídos/em gravação permanecem; as escritas seguintes param na próxima verificação. Nenhuma resposta de sucesso parcial é devolvida. |
+| Durante escrita no cache | Seu valor pode permanecer; a operação cancelada continua sem devolver resultado. |
+| Após consolidar sucesso terminal | O resultado concluído permanece disponível ao dono e aos retries equivalentes. |
+
+Nenhum handler de cancelamento apaga objetos de saída, metadados ou entradas de
+cache para simular rollback. Conteúdo e chaves podem ser compartilhados por
+outras operações, inclusive artefatos que existiam antes desta requisição.
+Falha de armazenamento também pode deixar conteúdo publicado; metadados do
+filesystem podem falhar depois da substituição atômica do payload. Leituras
+existentes e reutilização normal do cache continuam válidas. Nenhuma lista
+parcial de artefatos é retida como resultado cancelado.
+
+São garantias de publicação, não prazo de interrupção ou cancelamento durável
+entre réplicas. Interrupções HTTP continuam aguardando chamadas bloqueantes antes
+de fechar streams ou liberar vagas. O cache não comprova que uma operação nomeada
+consolidou sucesso, e o registro não é uma transação de armazenamento.
+
 ## Limites e responsabilidades do consumidor
 
 Toda tentativa de upload com id é verificada por hash, inclusive retries, para

@@ -86,7 +86,7 @@ class OperationNotFoundError(ToolboxError):
 
 
 class OperationCancelledError(ToolboxError):
-    """A cancel request was observed before a result was published."""
+    """Cancellation was observed before the operation committed a successful response."""
 
     code = "operation_cancelled"
     http_status = 409

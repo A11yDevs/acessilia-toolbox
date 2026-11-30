@@ -88,6 +88,7 @@ def build_result(
 
     ensure_not_cancelled(operation)
     serialized = json.dumps(document_payload, ensure_ascii=False).encode("utf-8")
+    ensure_not_cancelled(operation)
 
     artifacts: list[ArtifactRef] = []
     if store is not None:
@@ -98,6 +99,7 @@ def build_result(
                 filename=artifact_suffix,
             )
         except ProviderUnavailableError:
+            ensure_not_cancelled(operation)
             if manifest.output.by_reference or extraction.outputs:
                 raise
             # Inline results remain usable during a storage outage. The
@@ -114,12 +116,14 @@ def build_result(
         # Binary outputs only travel by reference: the cache and the
         # response keep the artifact id, never the bytes.
         artifact_store = require_store(store)
-        artifacts.extend(
-            artifact_store.put(
+        for output in extraction.outputs:
+            ensure_not_cancelled(operation)
+            artifacts.append(artifact_store.put(
                 output.payload, media_type=output.media_type, filename=output.filename
-            )
-            for output in extraction.outputs
-        )
+            ))
+
+    # Completed/in-flight writes are not rolled back: content may have other owners.
+    ensure_not_cancelled(operation)
 
     return CapabilityResult(
         capability=manifest.key,

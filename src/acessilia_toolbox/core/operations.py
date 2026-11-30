@@ -320,7 +320,7 @@ def _retained_error(
 
 
 def ensure_not_cancelled(operation: Operation | None) -> None:
-    """Raise before publishing a result from a cancelled operation."""
+    """Raise once the operation's cooperative cancellation flag has been set."""
     if operation is not None and operation.cancel_requested:
         raise OperationCancelledError(
             "operation was cancelled", operation_id=operation.operation_id

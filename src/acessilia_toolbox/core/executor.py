@@ -125,6 +125,9 @@ class CapabilityExecutor:
         ensure_not_cancelled(operation)
         if manifest.execution.cacheable:
             write_cached(self._cache, prepared.cache_key, result)
+        # Cancellation can arrive during an external cache write; keep its data
+        # but withhold the result. REST still arbitrates the final transition.
+        ensure_not_cancelled(operation)
         return result
 
     def store_artifact(
