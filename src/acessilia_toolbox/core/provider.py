@@ -110,16 +110,6 @@ class ProviderAdapter(Protocol):
     def health(self) -> ProviderHealth: ...
 
 
-def require_implemented_version(descriptor: ProviderDescriptor, version: str) -> None:
-    """Refuse a descriptor that differs from a fixed adapter's published identity."""
-    if descriptor.version != version:
-        raise ConfigurationError(
-            f"{descriptor.id} implements version {version}, "
-            f"configured {descriptor.version} (the published identity must be "
-            f"exactly {version})"
-        )
-
-
 class ProviderRegistry:
     """Index of registered providers and the capabilities they implement."""
 
@@ -221,6 +211,16 @@ class ProviderRegistry:
 
     def __contains__(self, provider_id: object) -> bool:
         return provider_id in self._by_id
+
+
+def require_implemented_version(descriptor: ProviderDescriptor, version: str) -> None:
+    """Refuse a descriptor that differs from a fixed adapter's published identity."""
+    if descriptor.version != version:
+        raise ConfigurationError(
+            f"{descriptor.id} implements version {version}, "
+            f"configured {descriptor.version} (the published identity must be "
+            f"exactly {version})"
+        )
 
 
 def _is_secret(key: str) -> bool:
