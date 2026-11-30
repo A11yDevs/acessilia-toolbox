@@ -61,6 +61,7 @@ class TestPureTextProvider:
         result = extract(adapter, SAMPLE_DOCUMENT)
 
         assert result.backend == "pure-python"
+        assert result.version == "1.0.0"
         assert result.document["page_count"] == 2
 
     def test_postprocess_applies_markers(self) -> None:

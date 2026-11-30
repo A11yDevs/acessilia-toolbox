@@ -40,6 +40,41 @@ configuração na VM1. A versão inglesa deste documento é a referência normat
   `VLM_MAX_CONCURRENCY=2`, correspondente aos dois slots do modelo. O limite local
   de quatro da Toolbox não substitui esse limite global compartilhado.
 
+## Migração das identidades fixas dos adapters
+
+Antes de promover uma imagem com as verificações de #211/#218, migre todos os
+registros de providers externos ou montados, mesmo quando o provider afetado
+não é chamado. A API completa e o gateway rejeitam identidades fixas
+inconsistentes na inicialização; a igualdade exata é intencional.
+
+| Provider | Grafia anterior | Identidade obrigatória do adapter |
+|---|---|---|
+| `pure-text`, `pure-code`, `pure-accessibility`, `pure-chem` | `1.0` | `1.0.0` |
+| `pure-media-inspect` | `1.1` | `1.1.0` |
+| `homr` | `0.1` | `0.1.0` |
+
+1. Identifique o `TOOLBOX_PROVIDERS_CONFIG` efetivo e os arquivos montados em
+   cada deployment. Preserve juntos o digest da imagem anterior e sua
+   configuração. Mantenha credenciais, endpoints e escolhas de providers opcionais.
+2. Defina as identidades exatas da tabela, incluindo versões omitidas. Um
+   descriptor que declara outra versão de implementação exige investigação,
+   não reescrita silenciosa. Regenere os perfis do repositório com
+   `scripts/derive_providers_config.py`; migre os arquivos externos deliberadamente.
+3. Na imagem candidata e no ambiente pretendido, valide os arquivos reais de
+   capacidades/providers da API completa com `catalogue.load_catalogue`. Para
+   um gateway, valide as identidades fixas registradas com
+   `check_catalogue(CapabilityRegistry([]), providers)`. Essas verificações não
+   consultam sidecars nem comprovam a identidade de engines/modelos remotos.
+   Depois confirme que o serviço REST/MCP ou gateway pretendido inicia e execute
+   suas verificações de aceitação.
+4. Registre revisão/hash da configuração, digest da imagem candidata e
+   evidências de inicialização e aceitação no inventário antes de reabrir o
+   tráfego. Preserve o par imagem/configuração anterior para rollback e repita
+   as verificações de inicialização e aceitação após restaurá-lo.
+
+O CI valida as configurações versionadas. Arquivos de produção mantidos fora
+do repositório precisam de migração e verificação próprias antes do rollout.
+
 ## Preparar sem iniciar serviços
 
 Como usuário de implantação com acesso ao Docker, em um checkout revisado:

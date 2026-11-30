@@ -77,6 +77,7 @@ class TestPureCodeProvider:
         code = "line1\nline2\nline3"
         result = extract(adapter, code)
 
+        assert result.version == "1.0.0"
         assert result.document["line_count"] == 3
 
     def test_normalize_strips_leading_trailing_blank_lines(self) -> None:

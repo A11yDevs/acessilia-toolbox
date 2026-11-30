@@ -427,6 +427,7 @@ def test_parameters_are_recorded_so_the_cache_key_can_differ() -> None:
 
     assert result.configuration["min_dimension_px"] == 900
     assert result.configuration["capability"] == CAPABILITY
+    assert result.version == "1.1.0"
 
 
 @pytest.mark.parametrize("value", ["abc", 0, -5, 1.5])

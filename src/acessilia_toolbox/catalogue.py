@@ -39,7 +39,11 @@ from pathlib import Path
 
 from acessilia_toolbox.core.capability import CapabilityRegistry
 from acessilia_toolbox.core.errors import ConfigurationError
-from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
+from acessilia_toolbox.core.provider import (
+    ProviderDescriptor,
+    ProviderRegistry,
+    implemented_version_violation,
+)
 from acessilia_toolbox.providers import ADAPTERS
 
 _NUMERIC = re.compile(r"\d+(?:\.\d+)*")
@@ -109,11 +113,10 @@ def catalogue_violations(
     violations = _binding_violations(capabilities, configured)
     for descriptor in configured.values():
         fixed = getattr(ADAPTERS.get(descriptor.id), "implemented_version", None)
-        if isinstance(fixed, str) and descriptor.version != fixed:
-            violations.append(
-                f"{descriptor.id} implements version {fixed}, configured "
-                f"{descriptor.version} (the published identity must be exactly {fixed})"
-            )
+        if isinstance(fixed, str):
+            violation = implemented_version_violation(descriptor, fixed)
+            if violation is not None:
+                violations.append(violation)
     return violations
 
 

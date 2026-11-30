@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import sys
+from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import httpx
@@ -192,6 +194,27 @@ class TestHomrProvider:
         adapter = create_adapter(descriptor(id="homr", version="0.1.0"))
         assert isinstance(adapter, HomrProvider)
 
+    def test_execution_reports_the_adapter_identity(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        engine = ModuleType("homr.main")
+
+        def run(image_path: str) -> str:
+            image = Path(image_path)
+            assert image.read_bytes() == b"score-image"
+            score = image.with_suffix(".musicxml")
+            score.write_text(MUSICXML, encoding="utf-8")
+            return str(score)
+
+        monkeypatch.setattr(engine, "run", run, raising=False)
+        monkeypatch.setitem(sys.modules, "homr", ModuleType("homr"))
+        monkeypatch.setitem(sys.modules, "homr.main", engine)
+        provider = HomrProvider(descriptor(id="homr", version="0.1.0"))
+        result = provider.execute(
+            "music.omr", b"score-image", filename="score.png", media_type="image/png"
+        )
+
+        assert result.document["notation"] == MUSICXML
+        assert result.version == "0.1.0"
+
     def test_rejects_other_capability(self) -> None:
         provider = HomrProvider(descriptor(id="homr", version="0.1.0"))
         with pytest.raises(ValueError):
@@ -264,6 +287,7 @@ class TestPureChemProvider:
         assert result.document["kind"] == "formula"
         assert result.document["formula"] == "CO2"
         assert result.backend == "pure-python"
+        assert result.version == "1.0.0"
 
     def test_execute_reaction(self) -> None:
         provider = PureChemProvider(descriptor(id="pure-chem", version="1.0.0"))
