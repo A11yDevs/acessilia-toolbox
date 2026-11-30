@@ -13,7 +13,7 @@ from acessilia_toolbox.providers.pure_code import (
 def descriptor(**overrides: object) -> ProviderDescriptor:
     base = {
         "id": "pure-code",
-        "version": "1.0",
+        "version": "1.0.0",
         "transport": "in_process",
         "capabilities": ["code.normalize"],
     }

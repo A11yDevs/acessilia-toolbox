@@ -15,7 +15,7 @@ from acessilia_toolbox.providers.pure_accessibility import (
 def descriptor(**overrides: object) -> ProviderDescriptor:
     base = {
         "id": "pure-accessibility",
-        "version": "1.0",
+        "version": "1.0.0",
         "transport": "in_process",
         "capabilities": ["accessibility.mark"],
     }

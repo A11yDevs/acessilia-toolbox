@@ -47,7 +47,7 @@ def schema() -> dict[str, Any]:
 def descriptor(**overrides: object) -> ProviderDescriptor:
     base = {
         "id": "pure-media-inspect",
-        "version": "1.0",
+        "version": "1.1.0",
         "transport": "in_process",
         "capabilities": [CAPABILITY],
         "media_types": MEDIA_TYPES,

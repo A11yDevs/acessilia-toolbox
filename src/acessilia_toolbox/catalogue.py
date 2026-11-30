@@ -23,8 +23,8 @@ policy is in ``docs/capability-model.md`` (Provider versions).
   version (``implemented_version``) only accepts a descriptor configured with
   exactly that text, the identity it publishes in the provenance and the
   catalogue. ``1.0`` and ``1.0.0`` satisfy the same constraint but are not the
-  same published identity. Only the text-batch providers declare it so far
-  (A11yDevs/acessilia-toolbox#211).
+  same published identity. The text-batch and pure in-process adapters, including homr, declare it.
+  Remote service versions remain outside this fixed implementation policy.
 
 This is a static check of the configuration. It does not prove the version a
 remote service reports at run time (A11yDevs/acessilia-toolbox#210).

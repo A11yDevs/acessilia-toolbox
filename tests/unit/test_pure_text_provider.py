@@ -17,7 +17,7 @@ from acessilia_toolbox.providers.pure_text import (
 def descriptor(**overrides: object) -> ProviderDescriptor:
     base = {
         "id": "pure-text",
-        "version": "1.0",
+        "version": "1.0.0",
         "transport": "in_process",
         "capabilities": ["text.postprocess"],
     }

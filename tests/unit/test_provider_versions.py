@@ -26,6 +26,7 @@ from acessilia_toolbox.catalogue import (
 from acessilia_toolbox.core.capability import CapabilityManifest, CapabilityRegistry
 from acessilia_toolbox.core.errors import ConfigurationError
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
+from acessilia_toolbox.providers import ADAPTERS
 from acessilia_toolbox.providers.docstruct_text import (
     DocstructRepetitionProvider,
     DocstructTextProvider,
@@ -105,8 +106,59 @@ def test_a_descriptor_without_a_version_cannot_satisfy_a_pinned_manifest() -> No
     )
 
     assert catalogue_violations(capabilities(), registry) == [
-        "text.postprocess@1 requires pure-text 1.0+, configured unknown"
+        "text.postprocess@1 requires pure-text 1.0+, configured unknown",
+        "pure-text implements version 1.0.0, configured unknown "
+        "(the published identity must be exactly 1.0.0)"
     ]
+
+
+FIXED_PROVIDERS = [
+    ("pure-text", "1.0.0"),
+    ("pure-code", "1.0.0"),
+    ("pure-accessibility", "1.0.0"),
+    ("pure-chem", "1.0.0"),
+    ("pure-media-inspect", "1.1.0"),
+    ("homr", "0.1.0"),
+]
+
+
+@pytest.mark.parametrize(("provider_id", "version"), FIXED_PROVIDERS)
+def test_fixed_adapter_probe_and_health_agree_with_the_catalogue(provider_id, version) -> None:
+    descriptor = providers().get(provider_id)
+    adapter = ADAPTERS[provider_id](descriptor)
+
+    assert descriptor.version == version
+    assert adapter.versions()["provider"] == version
+    assert adapter.health().version == version
+
+
+@pytest.mark.parametrize(("provider_id", "version"), FIXED_PROVIDERS)
+@pytest.mark.parametrize("configured", ["2.0.0", "unknown", "other-spelling"])
+def test_fixed_adapters_reject_false_identities_at_startup_and_direct_construction(
+    provider_id, version, configured, monkeypatch
+) -> None:
+    if configured == "other-spelling":
+        configured = version.removesuffix(".0")
+    registry = providers(**{provider_id: configured})
+    expected = (
+        f"{provider_id} implements version {version}, configured {configured} "
+        f"(the published identity must be exactly {version})"
+    )
+
+    assert expected in catalogue_violations(capabilities(), registry)
+    monkeypatch.setattr("acessilia_toolbox.api.auth.TOOLBOX_API_KEY", "catalogue-test-key")
+    with pytest.raises(ConfigurationError, match="implements version"):
+        create_app(capabilities(), registry)
+    with pytest.raises(ConfigurationError, match="implements version"):
+        ADAPTERS[provider_id](registry.get(provider_id))
+
+
+@pytest.mark.parametrize("provider_id", ["docling-chem", "audiveris"])
+def test_remote_adapters_keep_their_service_version_policy(provider_id) -> None:
+    """Unused module constants are not fixed implementation identities (#210)."""
+    registry = providers(**{provider_id: "9.0.0"})
+    assert catalogue_violations(capabilities(), registry) == []
+    assert ADAPTERS[provider_id](registry.get(provider_id)).descriptor.version == "9.0.0"
 
 
 def test_an_unregistered_provider_is_not_checked() -> None:

@@ -28,7 +28,11 @@ from acessilia_toolbox.core.errors import (
     ProviderUnavailableError,
 )
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
-from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
+from acessilia_toolbox.core.provider import (
+    ProviderDescriptor,
+    ProviderHealth,
+    require_implemented_version,
+)
 from acessilia_toolbox.providers.http_support import format_http_error
 
 HOMR_VERSION = "0.1.0"
@@ -49,7 +53,10 @@ class HomrProvider:
     and ``execute`` raises a clear error instead of failing obscurely.
     """
 
+    implemented_version = HOMR_VERSION
+
     def __init__(self, descriptor: ProviderDescriptor) -> None:
+        require_implemented_version(descriptor, self.implemented_version)
         self.descriptor = descriptor
 
     def execute(
