@@ -32,7 +32,9 @@ from acessilia_toolbox.api.schemas import (
     ExecutionResponse,
     HealthResponse,
     OperationCancelResponse,
+    ReadinessChecks,
     ReadinessResponse,
+    StorageReadinessDetails,
     UploadLimitResponse,
 )
 from acessilia_toolbox.core.artifact import ArtifactRef, ArtifactReference, reference_of
@@ -236,7 +238,7 @@ def health() -> HealthResponse:
     tags=["health"],
 )
 def ready(request: Request, provider: str | None = None) -> JSONResponse:
-    from acessilia_toolbox.providers.storage import storage_ready
+    from acessilia_toolbox.providers.storage import storage_readiness
 
     checks = {"catalog": False, "structure": False, "storage": False}
     ready_provider = (os.getenv("TOOLBOX_READY_PROVIDER") or "docling").strip() or "docling"
@@ -280,15 +282,27 @@ def ready(request: Request, provider: str | None = None) -> JSONResponse:
             ready_provider,
             exc_info=True,
         )
+    storage_details = None
     try:
-        checks["storage"] = storage_ready(request.app.state.store)
+        storage_status = storage_readiness(request.app.state.store)
+        checks["storage"] = storage_status.ready
     except Exception:
         LOG.warning("readiness storage check failed", exc_info=True)
+    else:
+        # Optional diagnostics must not change the observed write availability.
+        try:
+            storage_details = StorageReadinessDetails.model_validate(
+                storage_status, from_attributes=True
+            )
+        except Exception:
+            LOG.warning("readiness storage diagnosis validation failed", exc_info=True)
     healthy = all(checks.values())
-    return JSONResponse(
-        {"status": "ready" if healthy else "unavailable", "checks": checks},
-        status_code=200 if healthy else 503,
+    payload = ReadinessResponse(
+        status="ready" if healthy else "unavailable",
+        checks=ReadinessChecks(**checks),
+        storage=storage_details,
     )
+    return JSONResponse(payload.model_dump(mode="json"), status_code=200 if healthy else 503)
 
 
 @router.get("/capabilities", response_model=list[CapabilitySummary], tags=["capabilities"])

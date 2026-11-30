@@ -3,45 +3,19 @@
 from datetime import UTC, datetime
 
 import pytest
+from tests.fixtures.storage import s3_store as primary
 from tests.integration.test_artifacts_api import client as client_fixture
 from tests.integration.test_artifacts_api import store as store_fixture
-from tests.unit.test_artifact_storage import FakeS3Client
 
 from acessilia_toolbox.core.provider import ProviderHealth
 from acessilia_toolbox.providers import storage
 from acessilia_toolbox.providers.storage import (
     FailoverArtifactStore,
-    S3ArtifactStore,
     storage_ready,
 )
 
 client = client_fixture
 store = store_fixture
-
-
-class PermissionS3(FakeS3Client):
-    writable = True
-
-    def head_bucket(self, **kwargs):
-        return {}
-
-    def put_object(self, **kwargs):
-        if not self.writable:
-            error = Exception("read-only policy")
-            error.response = {"Error": {"Code": "AccessDenied"}}
-            raise error
-        if kwargs.get("IfNoneMatch") == "*" and kwargs["Key"] in self.objects:
-            error = Exception("already exists")
-            error.response = {"Error": {"Code": "PreconditionFailed"}}
-            raise error
-        return super().put_object(**kwargs)
-
-
-def primary():
-    store = object.__new__(S3ArtifactStore)
-    store.bucket = "fixture"
-    store._client = PermissionS3()
-    return store
 
 
 @pytest.mark.parametrize("writable", [True, False])
@@ -93,7 +67,8 @@ def test_s3_probe_caches_results_then_rechecks_permissions(monkeypatch, caplog):
     assert storage_ready(store)
 
 
-def test_readiness_keeps_existing_fallback_policy(store):
+@pytest.mark.parametrize("mode, expected", [("disabled", False), ("local", True), ("shared", True)])
+def test_readiness_respects_fallback_write_policy(store, mode, expected):
     s3 = primary()
     s3._client.writable = False
-    assert storage_ready(FailoverArtifactStore(s3, store))
+    assert storage_ready(FailoverArtifactStore(s3, store, fallback_mode=mode)) is expected

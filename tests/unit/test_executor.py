@@ -295,7 +295,7 @@ class DictCache:
 
 
 def outage_store(tmp_path):
-    from tests.unit.test_artifact_storage import FakeS3Client
+    from tests.fixtures.storage import FakeS3Client
 
     primary = object.__new__(S3ArtifactStore)
     primary.bucket = "test"

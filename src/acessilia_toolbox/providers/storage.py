@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 from typing import Any, BinaryIO, TypeVar, cast
@@ -36,8 +37,20 @@ LOG = logging.getLogger(__name__)
 T = TypeVar("T")
 _STORAGE_READY_CACHE_TTL_SECONDS = 5.0
 _STORAGE_READY_LOCK = threading.RLock()
-_STORAGE_READY_CACHE: dict[int, tuple[object, float, bool]] = {}
 FALLBACK_MODES = frozenset({"disabled", "local", "shared"})
+
+
+@dataclass(frozen=True)
+class StorageReadiness:
+    """One cached write evaluation; it makes no claim about artifact reads."""
+
+    ready: bool
+    write_backend: str | None = None
+    fallback_mode: str | None = None
+    unavailability_code: str | None = None
+
+
+_STORAGE_READY_CACHE: dict[int, tuple[object, float, StorageReadiness]] = {}
 
 
 def _copy_bounded(source: BinaryIO, destination: BinaryIO, max_bytes: int) -> None:
@@ -473,15 +486,15 @@ def load_metadata(path: Path) -> dict[str, Any]:
 
 
 def storage_ready(store: ArtifactStore | None) -> bool:
-    """Check storage without loading payloads, caching results for five seconds.
+    """Whether the effective storage policy permits writes, cached for five seconds."""
+    return storage_readiness(store).ready
 
-    A failover store is ready when either backend can serve writes. If only the
-    fallback is available, readiness remains successful and logs the degraded
-    primary so operators can distinguish failover from full health.
-    """
+
+def storage_readiness(store: ArtifactStore | None) -> StorageReadiness:
+    """Evaluate write availability and its diagnosis together, including failures."""
     if store is None:
         LOG.warning("storage readiness failed: no artifact store is configured")
-        return False
+        return StorageReadiness(False, unavailability_code="not_configured")
 
     with _STORAGE_READY_LOCK:
         now = time.monotonic()
@@ -492,14 +505,20 @@ def storage_ready(store: ArtifactStore | None) -> bool:
                 return result
 
         try:
-            result = _storage_ready_uncached(store)
+            result = _storage_readiness_uncached(store)
         except Exception:
             LOG.warning(
                 "storage readiness probe failed for backend %s",
                 getattr(store, "backend", type(store).__name__),
                 exc_info=True,
             )
-            result = False
+            result = StorageReadiness(
+                False,
+                fallback_mode=(
+                    store.fallback_mode if isinstance(store, FailoverArtifactStore) else None
+                ),
+                unavailability_code="write_unavailable",
+            )
 
         _STORAGE_READY_CACHE[id(store)] = (store, time.monotonic(), result)
         for key, entry in tuple(_STORAGE_READY_CACHE.items()):
@@ -508,28 +527,34 @@ def storage_ready(store: ArtifactStore | None) -> bool:
         return result
 
 
-def _storage_ready_uncached(store: ArtifactStore) -> bool:
+def _storage_readiness_uncached(store: ArtifactStore) -> StorageReadiness:
     if isinstance(store, FailoverArtifactStore):
-        primary_ready = storage_ready(store.primary)
-        fallback_ready = storage_ready(store.fallback)
-        if not primary_ready and fallback_ready:
-            LOG.warning(
-                "primary artifact storage is unavailable; readiness is served by fallback"
-            )
-        return primary_ready or fallback_ready
+        primary = storage_readiness(store.primary)
+        if primary.ready:
+            return StorageReadiness(True, primary.write_backend, store.fallback_mode)
+        if store.fallback_mode in {"local", "shared"}:
+            fallback = storage_readiness(store.fallback)
+            if fallback.ready:
+                LOG.warning(
+                    "primary artifact storage is unavailable; readiness is served by fallback"
+                )
+                return StorageReadiness(True, fallback.write_backend, store.fallback_mode)
+        return StorageReadiness(
+            False, fallback_mode=store.fallback_mode, unavailability_code="write_unavailable"
+        )
     if isinstance(store, FilesystemArtifactStore):
         fd, path = tempfile.mkstemp(dir=store.root)
         os.close(fd)
         os.unlink(path)
-        return True
+        return StorageReadiness(True, store.backend)
     if isinstance(store, S3ArtifactStore):
         store._client.head_bucket(Bucket=store.bucket)
         # A fixed, immutable probe checks write permission on a cache miss
         # without accumulating objects or requiring DeleteObject permission.
         store.put(b"acessilia-toolbox readiness probe\n")
-        return True
+        return StorageReadiness(True, store.backend)
     LOG.warning(
         "storage readiness is unsupported for backend %s",
         getattr(store, "backend", type(store).__name__),
     )
-    return False
+    return StorageReadiness(False, unavailability_code="probe_unsupported")

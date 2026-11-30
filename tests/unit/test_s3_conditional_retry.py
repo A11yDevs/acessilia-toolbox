@@ -1,7 +1,7 @@
 from io import BytesIO
 
 import pytest
-from tests.unit.test_artifact_storage import FakeS3Client
+from tests.fixtures.storage import FakeS3Client
 
 from acessilia_toolbox.core.errors import ProviderUnavailableError
 from acessilia_toolbox.providers.storage import S3ArtifactStore
