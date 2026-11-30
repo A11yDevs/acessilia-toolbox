@@ -52,7 +52,7 @@ def test_s3_probe_does_not_accumulate_objects_or_change_existing_metadata():
 def test_s3_probe_caches_results_then_rechecks_permissions(monkeypatch, caplog):
     store = primary()
     clock = [100.0]
-    monkeypatch.setattr(storage.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(storage, "_monotonic", lambda: clock[0])
     assert storage_ready(store)
     store._client.writable = False
     clock[0] += 4.9

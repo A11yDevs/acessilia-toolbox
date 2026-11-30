@@ -201,7 +201,7 @@ def test_http_status_and_diagnosis_share_the_cached_write_evaluation(
     client, store, monkeypatch, mode,
 ):
     clock = [100.0]
-    monkeypatch.setattr(storage.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(storage, "_monotonic", lambda: clock[0])
     primary = s3_store()
     use_store(client, FailoverArtifactStore(primary, store, fallback_mode=mode))
 

@@ -353,8 +353,13 @@ for canonicalization, lifecycle and resource limits.
 answers `404 operation_not_found` for an unknown id or another task. States are
 `running`, `cancel_requested`, `cancelled`, `finished` and `failed`;
 `cancel_requested` is an acknowledgement, not proof that the provider stopped.
-The endpoint is idempotent. A cancelled execution publishes no result: it is
-not stored, cached or returned. For `POST /v1/artifacts`, a cancel observed
+The endpoint is idempotent. Cancellation that wins the terminal transition
+returns `409 operation_cancelled` to the owner and matching retries, retaining no
+successful operation result. Once observed, cancellation stops subsequent
+artifact/cache publication. A write already in progress may complete, leaving
+shared content or cache data; publication is not rolled back. See the
+[artifact publication boundary](operation-identity.md#artifact-publication-and-cancellation).
+For `POST /v1/artifacts`, a cancel observed
 before the store starts writes nothing; one that arrives while the store is
 writing cannot undo it, because artifacts are content-addressed and shared by
 every upload of the same bytes. The object is kept and the reference is not
@@ -418,6 +423,26 @@ Errors should be machine-readable and distinguish:
 - capability contract violation.
 
 Errors must not leak credentials or sensitive provider internals.
+
+### Artifact writes: `POST /v1/artifacts`
+
+Expected filesystem write failures (permissions, read-only storage, exhausted
+space/quota or file descriptors, backend per-file limits, unavailable devices/paths,
+I/O timeouts, or unsupported/exhausted publication and locking primitives) return
+`503 provider_unavailable`. S3 availability failures use the same error code. The filesystem adapter uses a stable public
+message; its exception details and paths stay in logs. Input-validation and
+unexpected programming errors retain their existing handling. Uploads attempt their actual write;
+cached readiness is not a prerequisite or a guarantee of success.
+
+Objects and metadata publish independently. A failure after the content is
+written may leave that content available; no shared content-addressed object is
+deleted to roll back a failed request. With operation headers, retries still
+join the retained outcome under the [request identity rules](operation-identity.md).
+
+A backend per-file limit (`EFBIG`) is storage unavailability, not proof that the
+caller exceeded the REST input limit; the latter remains `413 upload_too_large`.
+Initial input seeking/hashing remains separate from backend publication and
+keeps its existing error classification.
 
 ## Manual Testing
 

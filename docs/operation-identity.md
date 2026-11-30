@@ -85,6 +85,50 @@ unknown outcome is retained as `502 provider_execution_failed`. Explicit logical
 cancellation takes precedence. Shutdown of the entire process still ends the
 process-local guarantee.
 
+## Artifact publication and cancellation
+
+The operation's commit boundary is its terminal transition under the registry
+lock, not the first artifact write. If cancellation wins, the owner and matching
+retries receive `409 operation_cancelled`; the registry retains no successful
+result and does not start the provider again. If success commits first, a later
+cancel request leaves that finished outcome intact.
+
+Artifact storage, cache writes and that transition are separate operations, not
+a transaction. Capability outputs are published as JSON first, followed by
+binary artifacts, then the execution-cache value. Cancellation is checked before
+publication, between artifact writes and after publication/cache calls. Checks
+are cooperative: a cancel can arrive between a check and the following write,
+and a write already running cannot be undone by setting the flag.
+
+One store/cache call is one cancellation boundary. An in-flight failover call
+may try the primary and then its permitted fallback, and S3 may run conditional
+retries inside that call, even after a cancel request arrives. Checks between
+calls do not interrupt those internal attempts. Expected normalized
+`provider_unavailable`/`provider_timeout` publication failures re-check the flag
+before propagating; without cancellation their original errors remain. Unexpected
+programming and control exceptions keep their existing direct-executor behavior;
+REST still arbitrates the terminal outcome under the registry lock.
+
+| Cancellation window | Publication guarantee |
+|---|---|
+| Observed before publication starts | No output artifact/cache write is started. |
+| During JSON storage | That write may finish; later binary/cache writes are suppressed once cancellation is observed. |
+| During/between binary outputs | Completed/in-flight objects remain; subsequent writes stop at the next check. No partial successful response is returned. |
+| During a cache write | Its value may remain; the cancelled operation still withholds its result. |
+| After successful terminal commit | The finished result remains available to its owner and matching retries. |
+
+No cancellation handler deletes output objects, metadata or cache entries to
+simulate rollback. Content and cache keys may be shared by other operations,
+including artifacts that existed before this request. A failed storage call can
+also leave published content; a filesystem metadata failure may happen after its
+payload has been atomically replaced. Existing reads and normal cache reuse
+continue to apply. No partial artifact list is retained as a cancelled result.
+
+These are publication guarantees, not an interrupt deadline or durable
+cross-replica cancellation. HTTP interruptions still drain blocking calls before
+closing streams or releasing admission slots. The cache is not proof that a
+named operation committed success, and the registry is not a storage transaction.
+
 ## Limits and consumer responsibilities
 
 Every named upload attempt is hashed, including a retry, to verify the bytes

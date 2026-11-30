@@ -7,6 +7,7 @@ core install light.
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -37,7 +38,21 @@ LOG = logging.getLogger(__name__)
 T = TypeVar("T")
 _STORAGE_READY_CACHE_TTL_SECONDS = 5.0
 _STORAGE_READY_LOCK = threading.RLock()
+_monotonic = time.monotonic
 FALLBACK_MODES = frozenset({"disabled", "local", "shared"})
+# Expected storage failures; invalid descriptors/arguments and programming errors propagate.
+_FILESYSTEM_WRITE_UNAVAILABLE = frozenset({
+    errno.EACCES, errno.EPERM, errno.EROFS, errno.ENOSPC, errno.EDQUOT,
+    errno.EIO, errno.ESTALE, errno.ENODEV, errno.ENXIO, errno.ENOENT, errno.ENOTDIR,
+    errno.ETIMEDOUT, errno.EMFILE, errno.ENFILE,
+    errno.EFBIG,
+    # Exclusive publication requires working link/lock/rename primitives.
+    errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.ENOLCK,
+})
+# Feature/operation restrictions may permit lock + atomic rename instead.
+_HARD_LINK_FALLBACK_ERRORS = frozenset({
+    errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV, errno.EPERM,
+})
 
 
 @dataclass(frozen=True)
@@ -66,30 +81,36 @@ def _atomic_write(target: Path, payload: bytes, *, exclusive: bool = False) -> N
     fd, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
     temporary = Path(name)
     try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
+        try:
+            # Keep raw-descriptor ownership even when fdopen fails to construct.
+            with os.fdopen(fd, "wb", closefd=False) as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+        finally:
+            os.close(fd)
         if exclusive:
             try:
                 os.link(temporary, target)
             except FileExistsError:
                 pass
-            except OSError:
+            except OSError as exc:
+                if exc.errno not in _HARD_LINK_FALLBACK_ERRORS:
+                    raise
                 # Keep the lock file: unlinking it could let concurrent writers
                 # lock different inodes. Closing it releases the advisory lock.
                 try:
                     import fcntl
-
-                    with target.with_name(target.name + ".lock").open("a+b") as lock:
-                        fcntl.flock(lock, fcntl.LOCK_EX)
-                        if not target.exists():
-                            temporary.replace(target)
-                except (ImportError, OSError) as exc:
+                except ImportError as import_error:
+                    LOG.warning("filesystem metadata lock support unavailable", exc_info=True)
                     raise ProviderUnavailableError(
                         "filesystem metadata publication requires hard links or "
                         "shared advisory locks and atomic rename"
-                    ) from exc
+                    ) from import_error
+                with target.with_name(target.name + ".lock").open("a+b") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    if not target.exists():
+                        temporary.replace(target)
         else:
             temporary.replace(target)
     finally:
@@ -118,9 +139,29 @@ class FilesystemArtifactStore:
         self, stream: BinaryIO, *, media_type: str = "application/octet-stream",
         filename: str | None = None,
     ) -> ArtifactRef:
+        # Initial input validation/hashing is separate from backend publication;
+        # input I/O failures here retain their existing classification.
         stream.seek(0)
         artifact_id = fingerprint_stream(stream)
         size = stream.tell()
+        try:
+            return self._publish(
+                stream, artifact_id, size, media_type=media_type, filename=filename
+            )
+        except OSError as exc:
+            if (
+                not isinstance(exc, (PermissionError, TimeoutError))
+                and exc.errno not in _FILESYSTEM_WRITE_UNAVAILABLE
+            ):
+                raise
+            LOG.warning("filesystem artifact write unavailable", exc_info=True)
+            raise ProviderUnavailableError("filesystem artifact storage is unavailable") from exc
+
+    def _publish(
+        self, stream: BinaryIO, artifact_id: str, size: int, *,
+        media_type: str, filename: str | None,
+    ) -> ArtifactRef:
+        """Publish one object and its metadata without rolling back shared content."""
         target = self._path(artifact_id)
         target.parent.mkdir(parents=True, exist_ok=True)
         valid = False
@@ -131,11 +172,14 @@ class FilesystemArtifactStore:
             fd, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
             temporary = Path(name)
             try:
-                stream.seek(0)
-                with os.fdopen(fd, "wb") as out:
-                    shutil.copyfileobj(stream, out, length=1024 * 1024)
-                    out.flush()
-                    os.fsync(out.fileno())
+                try:
+                    with os.fdopen(fd, "wb", closefd=False) as out:
+                        stream.seek(0)
+                        shutil.copyfileobj(stream, out, length=1024 * 1024)
+                        out.flush()
+                        os.fsync(out.fileno())
+                finally:
+                    os.close(fd)
                 temporary.replace(target)
             finally:
                 temporary.unlink(missing_ok=True)
@@ -497,7 +541,7 @@ def storage_readiness(store: ArtifactStore | None) -> StorageReadiness:
         return StorageReadiness(False, unavailability_code="not_configured")
 
     with _STORAGE_READY_LOCK:
-        now = time.monotonic()
+        now = _monotonic()
         cached = _STORAGE_READY_CACHE.get(id(store))
         if cached is not None and cached[0] is store:
             checked_at, result = cached[1], cached[2]
@@ -520,7 +564,7 @@ def storage_readiness(store: ArtifactStore | None) -> StorageReadiness:
                 unavailability_code="write_unavailable",
             )
 
-        _STORAGE_READY_CACHE[id(store)] = (store, time.monotonic(), result)
+        _STORAGE_READY_CACHE[id(store)] = (store, _monotonic(), result)
         for key, entry in tuple(_STORAGE_READY_CACHE.items()):
             if now - entry[1] >= _STORAGE_READY_CACHE_TTL_SECONDS * 12:
                 _STORAGE_READY_CACHE.pop(key, None)

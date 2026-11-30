@@ -524,8 +524,9 @@ def cancel_operation(
     """Request cancellation; never claim the provider stopped computing.
 
     ``cancel_requested`` is an acknowledgment, not confirmation.  The original
-    execution reports ``cancelled`` only if it observes the request before
-    publishing a result.
+    execution reports ``cancelled`` when cancellation wins the terminal
+    transition. Already-started artifact/cache writes may remain; an existing
+    successful or failed terminal outcome is left intact.
     """
     try:
         operation = operations(request).cancel(operation_id, task_id=task_id)
