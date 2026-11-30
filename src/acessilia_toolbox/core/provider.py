@@ -11,7 +11,7 @@ import re
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal, Protocol, runtime_checkable
+from typing import Any, BinaryIO, Literal, Protocol, runtime_checkable
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -78,19 +78,35 @@ class ProviderHealth(BaseModel):
     checked_at: datetime
 
 
+class _ProviderMetadata(Protocol):
+    """Shared structural metadata without runtime protocol checks."""
+
+    descriptor: ProviderDescriptor
+
+    def versions(self) -> dict[str, str]:
+        """Query component versions before execution for cache identity."""
+        ...
+
+    def health(self) -> ProviderHealth: ...
+
+
 @runtime_checkable
-class ProviderAdapter(Protocol):
+class ProviderAdapter(_ProviderMetadata, Protocol):
     """Contract every provider adapter fulfils.
 
     Adapters stay thin: transport plus shape mapping. Normalization into the
     canonical structure belongs to the core.
 
-    An adapter of a capability published in more than one version also accepts
-    a keyword ``capability_version``; the executor passes it for versions above
-    1 only, so single-version adapters keep this signature unchanged.
-    """
+    Every registered adapter must accept bytes. Streaming adds support for
+    caller-owned file streams; it does not replace byte input. Version
+    forwarding is another optional extension. A single-version, byte-only
+    adapter does not need to implement those wider signatures.
 
-    descriptor: ProviderDescriptor
+    The legacy runtime check only verifies member presence. It cannot establish
+    any input signature or optional extension support. The extension protocols
+    deliberately do not inherit this runtime-checkable interface, but their
+    execute signatures still satisfy its byte-input baseline.
+    """
 
     def execute(
         self,
@@ -102,12 +118,58 @@ class ProviderAdapter(Protocol):
         parameters: Mapping[str, Any] | None = None,
     ) -> Any: ...
 
-    def versions(self) -> dict[str, str]:
-        """Provider and component versions, queried before execution so a cache
-        lookup can account for an upgrade."""
-        ...
 
-    def health(self) -> ProviderHealth: ...
+class StreamingProviderAdapter(_ProviderMetadata, Protocol):
+    """An adapter accepting both bytes and caller-owned file streams.
+
+    The executor's input preparation checks ``supports_streaming_input`` before
+    retaining a stream. This protocol is for static checks only: runtime
+    isinstance/issubclass checks cannot establish extension support.
+    """
+
+    supports_streaming_input: bool
+
+    def execute(
+        self,
+        capability_id: str,
+        payload: bytes | BinaryIO,
+        *,
+        filename: str,
+        media_type: str,
+        parameters: Mapping[str, Any] | None = None,
+    ) -> Any: ...
+
+
+class VersionedProviderAdapter(_ProviderMetadata, Protocol):
+    """Static contract for a byte-input adapter accepting a capability version."""
+
+    def execute(
+        self,
+        capability_id: str,
+        payload: bytes,
+        *,
+        filename: str,
+        media_type: str,
+        parameters: Mapping[str, Any] | None = None,
+        capability_version: int = 1,
+    ) -> Any: ...
+
+
+class VersionedStreamingProviderAdapter(
+    StreamingProviderAdapter, VersionedProviderAdapter, Protocol
+):
+    """Static contract combining versions and caller-owned streams."""
+
+    def execute(
+        self,
+        capability_id: str,
+        payload: bytes | BinaryIO,
+        *,
+        filename: str,
+        media_type: str,
+        parameters: Mapping[str, Any] | None = None,
+        capability_version: int = 1,
+    ) -> Any: ...
 
 
 class ProviderRegistry:

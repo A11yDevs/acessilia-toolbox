@@ -113,7 +113,7 @@ known-first-party = ["acessilia_toolbox"]
 
 [tool.mypy]
 python_version = "3.12"
-files = ["src"]
+files = ["src", "tests/typing"]
 strict = true
 warn_unreachable = true
 plugins = ["pydantic.mypy"]

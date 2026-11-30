@@ -54,7 +54,8 @@ def _compute_wav_duration(payload: bytes) -> float | None:
 class PiperTtsProvider:
     """HTTP client adapter for the out-of-process Piper TTS sidecar."""
 
-    supports_streaming_input = True
+    # Text decoding needs bytes; the executor owns bounded materialization.
+    supports_streaming_input = False
     backend: ClassVar[str] = "piper-tts"
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:

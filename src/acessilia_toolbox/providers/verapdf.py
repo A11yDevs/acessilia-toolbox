@@ -12,7 +12,7 @@ import logging
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from time import perf_counter
-from typing import Any
+from typing import Any, BinaryIO
 
 import httpx
 
@@ -56,7 +56,7 @@ class VeraPdfProvider:
     def execute(
         self,
         capability_id: str,
-        payload: bytes,
+        payload: bytes | BinaryIO,
         *,
         filename: str,
         media_type: str,
@@ -90,7 +90,7 @@ class VeraPdfProvider:
         )
 
     def _validate(
-        self, client: httpx.Client, payload: bytes, filename: str, profile: str
+        self, client: httpx.Client, payload: bytes | BinaryIO, filename: str, profile: str
     ) -> dict[str, Any]:
         try:
             response = client.post(

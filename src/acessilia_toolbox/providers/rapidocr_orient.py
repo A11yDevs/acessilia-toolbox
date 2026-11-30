@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from threading import Lock
 from time import monotonic, perf_counter
-from typing import Any
+from typing import Any, BinaryIO
 
 import httpx
 
@@ -57,7 +57,7 @@ class RapidOcrOrientProvider:
     def execute(
         self,
         capability_id: str,
-        payload: bytes,
+        payload: bytes | BinaryIO,
         *,
         filename: str,
         media_type: str,
@@ -120,7 +120,7 @@ class RapidOcrOrientProvider:
     def _orient(
         self,
         client: httpx.Client,
-        payload: bytes,
+        payload: bytes | BinaryIO,
         filename: str,
         media_type: str,
         parameters: Mapping[str, Any] | None,

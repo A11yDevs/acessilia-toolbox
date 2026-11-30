@@ -148,7 +148,8 @@ def _split_long_paragraph(paragraph: str, max_size: int) -> list[str]:
 class EdgeTtsProvider:
     """Synthesizes text into spoken MP3 audio via edge-tts."""
 
-    supports_streaming_input = True
+    # Text decoding needs bytes; the executor owns bounded materialization.
+    supports_streaming_input = False
     backend: ClassVar[str] = "edge-tts"
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
