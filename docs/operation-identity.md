@@ -49,6 +49,13 @@ execution and retained outcome. A storage outage or later metadata change does
 not prevent joining that outcome; a different artifact id does. Upload and
 artifact-reference modes are different requests even if their bytes coincide.
 
+The REST `parameters` field follows the [API JSON policy](api.md#rest-parameter-json-policy):
+unique keys per object, finite numbers, valid UTF-8 keys/strings and at most 64
+object/array levels including the root, with or without operation identifiers.
+Valid escaped surrogate pairs are accepted and Unicode is not normalized. A
+parameter refusal releases only the owner's preparation entry for a corrected
+retry; an invalid joining attempt does not remove another request's entry.
+
 ## Admission, concurrency and failures
 
 The owner reserves the id before preparing input, preserving cancellation during

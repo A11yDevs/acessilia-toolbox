@@ -307,6 +307,35 @@ environment's Toolbox points its VLM provider at it; see
 }
 ```
 
+### REST parameter JSON policy
+
+The multipart `parameters` field on capability execution is an optional JSON
+object; omission or an empty field means `{}`. All requests use the same policy,
+including those carrying operation identifiers:
+
+- Object keys must be unique within each object, including nested objects and
+  keys that become equal after JSON escape decoding.
+- Numbers must be finite: `NaN`, `Infinity`, `-Infinity` and float overflow such
+  as `1e999` are refused.
+- Keys and strings must encode as UTF-8. Valid escaped surrogate pairs are
+  accepted; unpaired surrogates, a leading BOM and invalid JSON/control
+  characters are refused. Unicode is preserved without normalization.
+- Nesting is limited to 64 object/array containers on any path, counting the
+  root object. Decoder recursion failures also produce a controlled refusal.
+
+Refused parameters return `400 invalid_input`, before provider execution. A
+preparation refusal releases the owner's operation entry and execution slot,
+allowing a corrected retry with the same identifiers. An invalid joining attempt
+does not remove another request's active or retained entry. Object key order and
+irrelevant whitespace still do not change request identity; array order and JSON
+value types retain their meaning.
+
+Compatibility: earlier unnamed requests could tolerate duplicate keys,
+non-finite numbers or invalid Unicode, and nesting behavior depended on the
+interpreter. Those inputs now receive 400 consistently. Valid existing objects
+keep their meaning; capability schemas, cache keys and uploaded document
+contracts are unchanged.
+
 ## Execution response
 
 ``` json
@@ -429,10 +458,13 @@ Errors must not leak credentials or sensitive provider internals.
 Expected filesystem write failures (permissions, read-only storage, exhausted
 space/quota or file descriptors, backend per-file limits, unavailable devices/paths,
 I/O timeouts, or unsupported/exhausted publication and locking primitives) return
-`503 provider_unavailable`. S3 availability failures use the same error code. The filesystem adapter uses a stable public
-message; its exception details and paths stay in logs. Input-validation and
-unexpected programming errors retain their existing handling. Uploads attempt their actual write;
-cached readiness is not a prerequisite or a guarantee of success.
+`503 provider_unavailable`. S3 availability failures use the same error code.
+Both adapters use stable public messages. The filesystem keeps exception details and paths in server logs. S3
+operation-failure events identify the operation, exception type, allowlisted
+service code and valid numeric HTTP status without copying driver text or tracebacks, which can contain credentials or signed URLs; the original
+exception remains chained for diagnosis. Input-validation and unexpected
+programming errors retain their existing handling. Uploads attempt their actual
+write; cached readiness is not a prerequisite or a guarantee of success.
 
 Objects and metadata publish independently. A failure after the content is
 written may leave that content available; no shared content-addressed object is

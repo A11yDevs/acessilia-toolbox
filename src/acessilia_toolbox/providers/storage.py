@@ -54,6 +54,13 @@ _HARD_LINK_FALLBACK_ERRORS = frozenset({
     errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV, errno.EPERM,
 })
 
+# Only known service codes are safe to copy into routine diagnostics.
+_S3_DIAGNOSTIC_CODES = frozenset({
+    "AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch", "NoSuchBucket",
+    "RequestTimeout", "SlowDown", "ServiceUnavailable", "InternalError",
+    "ConditionalRequestConflict", "PreconditionFailed", "409", "412",
+})
+
 
 @dataclass(frozen=True)
 class StorageReadiness:
@@ -305,7 +312,7 @@ class S3ArtifactStore:
                 if code in {"ConditionalRequestConflict", "409"} and attempt < 2:
                     time.sleep(0.05 * (attempt + 1))
                     continue
-                raise ProviderUnavailableError(f"object storage write failed: {exc}") from exc
+                raise self._unavailable(exc, "write") from exc
         return ArtifactRef(
             artifact_id=artifact_id,
             media_type=media_type,
@@ -344,7 +351,7 @@ class S3ArtifactStore:
         except Exception as exc:
             if self._is_missing(exc):
                 return False
-            raise ProviderUnavailableError(f"object storage lookup failed: {exc}") from exc
+            raise self._unavailable(exc, "lookup") from exc
         return True
 
     def stat(self, artifact_id: str) -> ArtifactRef:
@@ -353,7 +360,7 @@ class S3ArtifactStore:
                 Bucket=self.bucket, Key=self._key(artifact_id)
             )
         except Exception as exc:
-            self._raise_read_error(exc, artifact_id)
+            self._raise_read_error(exc, artifact_id, operation="lookup")
         return ArtifactRef(
             artifact_id=artifact_id,
             media_type=head.get("ContentType", "application/octet-stream"),
@@ -382,13 +389,34 @@ class S3ArtifactStore:
             "NotFound",
         }
 
+    @staticmethod
+    def _unavailable(exc: Exception, operation: str) -> ProviderUnavailableError:
+        # Backend text/tracebacks can contain endpoints, credentials or signed URLs.
+        # Keep safe routine diagnostics and preserve the original cause for debugging.
+        response = getattr(exc, "response", None)
+        error = response.get("Error") if isinstance(response, dict) else None
+        metadata = response.get("ResponseMetadata") if isinstance(response, dict) else None
+        code = error.get("Code") if isinstance(error, dict) else None
+        status = metadata.get("HTTPStatusCode") if isinstance(metadata, dict) else None
+        safe_code = (
+            code if isinstance(code, str) and code in _S3_DIAGNOSTIC_CODES else "unclassified"
+        )
+        safe_status = status if type(status) is int and 100 <= status <= 599 else "unknown"
+        LOG.warning(
+            "object storage %s failed (%s; code=%s; status=%s)",
+            operation, type(exc).__name__, safe_code, safe_status,
+        )
+        return ProviderUnavailableError(f"object storage {operation} failed")
+
     @classmethod
-    def _raise_read_error(cls, exc: Exception, artifact_id: str) -> None:
+    def _raise_read_error(
+        cls, exc: Exception, artifact_id: str, *, operation: str = "read",
+    ) -> None:
         if cls._is_missing(exc):
             raise ArtifactNotFoundError(
                 f"unknown artifact {artifact_id}", artifact_id=artifact_id
             ) from exc
-        raise ProviderUnavailableError(f"object storage read failed: {exc}") from exc
+        raise cls._unavailable(exc, operation) from exc
 
 
 class FailoverArtifactStore:

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import logging
 import os
 import tempfile
@@ -25,6 +24,8 @@ from acessilia_toolbox.api.operation_identity import (
     request_fingerprint,
     upload_identity,
 )
+from acessilia_toolbox.api.parameters import MAX_PARAMETER_DEPTH
+from acessilia_toolbox.api.parameters import parse_parameters as _parse_parameters
 from acessilia_toolbox.api.schemas import (
     CapabilityDetail,
     CapabilitySummary,
@@ -359,7 +360,10 @@ async def execute_capability(
     file: Annotated[UploadFile | None, File(description="Document to process")] = None,
     artifact_id: Annotated[str | None, Form(description="Stored input")] = None,
     provider: Annotated[str | None, Form()] = None,
-    parameters: Annotated[str | None, Form(description="JSON object")] = None,
+    parameters: Annotated[str | None, Form(description=(
+        "JSON object with unique keys, finite numbers, valid Unicode and at most "
+        f"{MAX_PARAMETER_DEPTH} container levels"
+    ))] = None,
     language: Annotated[str, Form()] = "pt-BR",
     version: Annotated[int | None, Form()] = None,
     no_cache: Annotated[bool, Form(description="Skip execution cache")] = False,
@@ -666,18 +670,6 @@ def provider_health(
     registry: Annotated[ProviderRegistry, Depends(providers)],
 ) -> ProviderHealth:
     return create_adapter(registry.get(provider_id)).health()
-
-
-def _parse_parameters(raw: str | None) -> dict[str, Any]:
-    if not raw:
-        return {}
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise InvalidInputError(f"parameters must be valid JSON: {exc}") from exc
-    if not isinstance(parsed, dict):
-        raise InvalidInputError("parameters must be a JSON object")
-    return parsed
 
 
 async def _check_upload_stream(file: UploadFile) -> None:

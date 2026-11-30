@@ -157,6 +157,7 @@ jobs:
         run: >-
           python -m pytest tests/integration/test_n12_readiness.py
           tests/integration/test_artifact_persistence.py
+          tests/integration/test_public_error_boundaries.py
           tests/integration/test_storage_readiness.py tests/integration/test_n06_readiness.py
           tests/integration/test_trilha_a.py tests/integration/test_rest_api.py
           -v --junitxml=readiness-rest-results.xml

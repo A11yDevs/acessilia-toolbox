@@ -49,6 +49,14 @@ originais. Indisponibilidade ou alteração posterior de metadados não impedem
 recuperar esse resultado; outro id de artefato impede. Upload e referência são
 requisições diferentes mesmo quando os bytes coincidem.
 
+O campo REST `parameters` segue a [política JSON da API](api.md#rest-parameter-json-policy):
+chaves únicas por objeto, números finitos, strings/chaves UTF-8 válidas e no
+máximo 64 níveis de objetos/arrays, incluindo a raiz. A regra vale com e sem
+identificadores. Pares de surrogates escapados válidos são aceitos; Unicode não
+é normalizado. Parâmetros recusados liberam apenas a entrada de preparação do
+dono, permitindo retry corrigido; uma tentativa inválida de junção não remove
+a entrada de outra requisição.
+
 ## Admissão, concorrência e falhas
 
 O dono reserva o id antes de preparar a entrada, preservando cancelamento nessa
