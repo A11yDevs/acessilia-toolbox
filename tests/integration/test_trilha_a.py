@@ -5,9 +5,9 @@ from threading import BoundedSemaphore
 
 import pytest
 import yaml
+from tests.fixtures.storage import FakeS3Client
 from tests.integration.test_artifacts_api import client as client_fixture
 from tests.integration.test_artifacts_api import store as store_fixture
-from tests.unit.test_artifact_storage import FakeS3Client
 
 from acessilia_toolbox.api.schemas import ReadinessResponse
 from acessilia_toolbox.core.fingerprint import fingerprint_bytes

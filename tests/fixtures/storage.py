@@ -1,7 +1,59 @@
 """S3 permissions and probe counters without an external service."""
 
+from io import BytesIO
+
 from acessilia_toolbox.providers.storage import S3ArtifactStore
-from tests.unit.test_artifact_storage import FakeS3Client
+
+
+class FakeS3Client:
+    def __init__(self) -> None:
+        self.available = True
+        self.objects: dict[str, tuple[bytes, str, dict[str, str]]] = {}
+
+    def put_object(self, **kwargs: object) -> None:
+        if not self.available:
+            raise ConnectionError("MinIO offline")
+        body = kwargs["Body"]
+        content = body.read() if hasattr(body, "read") else bytes(body)
+        self.objects[str(kwargs["Key"])] = (
+            content,
+            str(kwargs["ContentType"]),
+            dict(kwargs["Metadata"]),
+        )
+
+    def get_object(self, **kwargs: object) -> dict[str, object]:
+        if not self.available:
+            raise ConnectionError("MinIO offline")
+        key = str(kwargs["Key"])
+        if key not in self.objects:
+            raise MissingObjectError()
+        return {"Body": ByteBody(self.objects[key][0])}
+
+    def head_object(self, **kwargs: object) -> dict[str, object]:
+        if not self.available:
+            raise ConnectionError("MinIO offline")
+        key = str(kwargs["Key"])
+        if key not in self.objects:
+            raise MissingObjectError()
+        payload, media_type, metadata = self.objects[key]
+        return {
+            "ContentLength": len(payload),
+            "ContentType": media_type,
+            "Metadata": metadata,
+        }
+
+
+class MissingObjectError(Exception):
+    def __init__(self) -> None:
+        self.response = {"Error": {"Code": "NoSuchKey"}}
+
+
+class ByteBody:
+    def __init__(self, payload: bytes) -> None:
+        self.payload = BytesIO(payload)
+
+    def read(self, size: int = -1) -> bytes:
+        return self.payload.read(size)
 
 
 class PermissionS3(FakeS3Client):
