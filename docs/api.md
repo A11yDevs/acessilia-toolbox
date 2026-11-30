@@ -14,6 +14,7 @@ Suggested resource groups:
 
 ``` text
 GET  /v1/health
+GET  /v1/ready
 GET  /v1/capabilities
 GET  /v1/capabilities/{capability_id}
 POST /v1/capabilities/{capability_id}:execute
@@ -37,10 +38,51 @@ The public readiness route checks the capability catalogue, the structural
 provider selected by `TOOLBOX_READY_PROVIDER`, and artifact storage. A `provider`
 query may repeat that configured provider; requesting a different provider
 returns HTTP 400 so anonymous callers cannot trigger arbitrary provider health
-checks. Storage readiness succeeds when either configured failover backend is
-usable. If only the fallback is available, the response remains ready and the
-server logs the degraded primary. Storage probe results are cached for five
-seconds to limit public S3 writes and request cost.
+checks. The response is HTTP 200 when all three boolean checks pass, or HTTP
+503 otherwise. Both responses use the same schema.
+
+Storage readiness follows the write policy of the store actually in use:
+
+- A writable primary makes storage ready in every fallback mode.
+- After primary failure, a writable fallback makes storage ready only in
+  `local` or `shared` mode. In `disabled` mode, storage remains unavailable.
+- If both backends are unavailable for writes, storage is unavailable.
+- Without a usable S3 configuration, the filesystem can be the sole primary;
+  `TOOLBOX_ARTIFACT_FALLBACK_MODE=disabled` does not disable its writes.
+
+The `checks.catalog`, `checks.structure` and `checks.storage` fields remain
+booleans. The separate, optional `storage` object describes the same cached
+write evaluation:
+
+``` json
+{
+  "status": "unavailable",
+  "checks": {"catalog": true, "structure": true, "storage": false},
+  "storage": {
+    "write_backend": null,
+    "fallback_mode": "disabled",
+    "unavailability_code": "write_unavailable"
+  }
+}
+```
+
+`write_backend` names the backend able to serve writes (`s3` or `filesystem`),
+or is `null` when unavailable. `fallback_mode` is the effective failover policy,
+or `null` for a single store. `unavailability_code` is `null` when writable;
+otherwise it is `not_configured` (no store), `write_unavailable` (no permitted
+backend accepts writes), or `probe_unsupported` (unsupported store probe).
+Exception details remain in server logs. When a permitted fallback serves
+writes, its backend is reported and the server logs the degraded primary.
+
+Storage results, including failures and their diagnosis, are cached together
+for five seconds to limit public probes and S3 writes. A cache hit does not run
+a second probe to explain its status. S3 checks write permission using a fixed,
+immutable object; bucket access alone does not prove upload permission.
+
+This write probe does not verify artifact readability. Existing backup artifacts
+remain readable even in `disabled` mode. Readiness is a cached observation, not a
+guarantee about every future request or every provider. The current Compose
+healthchecks use `/v1/health`; they do not switch routing based on this change.
 
 ### Capability catalogue: `providers` and `declared_providers`
 

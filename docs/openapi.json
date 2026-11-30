@@ -3192,6 +3192,17 @@
                     },
                     "checks": {
                         "$ref": "#/components/schemas/ReadinessChecks"
+                    },
+                    "storage": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/StorageReadinessDetails"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "description": "Optional cached write-policy diagnosis; does not assert read availability."
                     }
                 },
                 "type": "object",
@@ -3199,7 +3210,86 @@
                     "status",
                     "checks"
                 ],
-                "title": "ReadinessResponse"
+                "title": "ReadinessResponse",
+                "examples": [
+                    {
+                        "checks": {
+                            "catalog": true,
+                            "storage": true,
+                            "structure": true
+                        },
+                        "status": "ready",
+                        "storage": {
+                            "fallback_mode": "disabled",
+                            "write_backend": "s3"
+                        }
+                    },
+                    {
+                        "checks": {
+                            "catalog": true,
+                            "storage": false,
+                            "structure": true
+                        },
+                        "status": "unavailable",
+                        "storage": {
+                            "fallback_mode": "disabled",
+                            "unavailability_code": "write_unavailable"
+                        }
+                    }
+                ]
+            },
+            "StorageReadinessDetails": {
+                "properties": {
+                    "write_backend": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Write Backend",
+                        "description": "Backend able to serve writes, or null when unavailable."
+                    },
+                    "fallback_mode": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "enum": [
+                                    "disabled",
+                                    "local",
+                                    "shared"
+                                ]
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Fallback Mode",
+                        "description": "Policy of the effective failover store; null for a single store."
+                    },
+                    "unavailability_code": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "enum": [
+                                    "not_configured",
+                                    "write_unavailable",
+                                    "probe_unsupported"
+                                ]
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Unavailability Code",
+                        "description": "Stable write-unavailability code; null when writable."
+                    }
+                },
+                "type": "object",
+                "title": "StorageReadinessDetails",
+                "description": "Write-policy diagnosis from the same cached evaluation as checks.storage."
             },
             "UploadLimitResponse": {
                 "properties": {

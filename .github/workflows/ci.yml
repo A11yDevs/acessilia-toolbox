@@ -153,6 +153,13 @@ jobs:
       - name: Run tests
         run: python -m pytest tests/unit/ -v --junitxml=test-results.xml
 
+      - name: Validate readiness and REST response contracts
+        run: >-
+          python -m pytest tests/integration/test_n12_readiness.py
+          tests/integration/test_storage_readiness.py tests/integration/test_n06_readiness.py
+          tests/integration/test_trilha_a.py tests/integration/test_rest_api.py
+          -v --junitxml=readiness-rest-results.xml
+
       - name: Validate production and staging Compose deployment gates
         run: >-
           python -m pytest tests/integration/test_production_compose.py
@@ -166,4 +173,4 @@ jobs:
       - name: Reject unexpected skipped tests
         run: >-
           python scripts/check_no_skipped_tests.py test-results.xml artifact-test-results.xml
-          production-deployment-results.xml
+          production-deployment-results.xml readiness-rest-results.xml
