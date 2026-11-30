@@ -66,7 +66,7 @@ def test_html_structure_and_neutral_media_inspection(tmp_path, monkeypatch):
             ),
             ProviderDescriptor(
                 id="pure-media-inspect",
-                version="1.1",
+                version="1.1.0",
                 transport="in_process",
                 capabilities=["media.inspect"],
             ),

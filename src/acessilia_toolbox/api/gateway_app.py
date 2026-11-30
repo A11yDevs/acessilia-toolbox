@@ -26,6 +26,8 @@ from acessilia_toolbox.api import auth
 from acessilia_toolbox.api.rest import health
 from acessilia_toolbox.api.schemas import HealthResponse
 from acessilia_toolbox.api.vlm_gateway import vlm_router
+from acessilia_toolbox.catalogue import check_catalogue
+from acessilia_toolbox.core.capability import CapabilityRegistry
 from acessilia_toolbox.core.errors import ToolboxError
 from acessilia_toolbox.core.provider import ProviderRegistry
 
@@ -51,6 +53,11 @@ def create_gateway_app(providers: ProviderRegistry | None = None) -> FastAPI:
     app.state.providers = providers or ProviderRegistry.from_file(
         Path(os.getenv("TOOLBOX_PROVIDERS_CONFIG", DEFAULT_PROVIDERS_CONFIG))
     )
+    # Gateway mode has no capability catalogue or executor, but registered
+    # fixed adapters must still publish their implemented identity (#223).
+    # This static check never constructs an adapter or contacts a sidecar.
+    check_catalogue(CapabilityRegistry([]), app.state.providers)
+
     @app.exception_handler(ToolboxError)
     async def _toolbox_error(_: Request, error: ToolboxError) -> JSONResponse:
         return JSONResponse(status_code=error.http_status, content=error.to_payload())

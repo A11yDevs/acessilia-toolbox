@@ -15,7 +15,11 @@ from time import perf_counter
 from typing import Any
 
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
-from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
+from acessilia_toolbox.core.provider import (
+    ProviderDescriptor,
+    ProviderHealth,
+    require_implemented_version,
+)
 
 VERSION = "1.0.0"
 
@@ -157,7 +161,10 @@ def _analyze_accessibility(document: dict[str, Any]) -> dict[str, Any]:
 class PureAccessibilityProvider:
     """Pure-Python accessibility marking provider."""
 
+    implemented_version = VERSION
+
     def __init__(self, descriptor: ProviderDescriptor) -> None:
+        require_implemented_version(descriptor, self.implemented_version)
         self.descriptor = descriptor
 
     def execute(

@@ -7,11 +7,12 @@ from pathlib import Path
 
 import httpx
 import pytest
+import yaml
 
 from acessilia_toolbox.api.gateway_app import create_gateway_app
 from acessilia_toolbox.core.errors import ConfigurationError
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
-from acessilia_toolbox.providers import openai_vlm
+from acessilia_toolbox.providers import ADAPTERS, openai_vlm
 from acessilia_toolbox.providers.openai_vlm import OpenAiCompatibleVlmProvider
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -101,6 +102,70 @@ def test_gateway_mode_refuses_to_start_without_a_key(monkeypatch) -> None:
 
     with pytest.raises(ConfigurationError, match="TOOLBOX_API_KEY"):
         create_gateway_app(registry())
+
+
+@pytest.mark.parametrize("configured", ["1.0", "2.0.0", "unknown"])
+@pytest.mark.parametrize("from_file", [False, True], ids=["injected", "mounted-file"])
+def test_gateway_rejects_false_fixed_identities_at_startup(
+    configured: str, from_file: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    descriptor = ProviderDescriptor(
+        id="pure-text", version=configured, capabilities=["text.postprocess"]
+    )
+    providers = ProviderRegistry([*registry().descriptors(), descriptor])
+    if from_file:
+        config = tmp_path / "gateway-providers.yaml"
+        config.write_text(yaml.safe_dump({
+            "providers": [item.model_dump() for item in providers.descriptors()]
+        }), encoding="utf-8")
+        monkeypatch.setenv("TOOLBOX_PROVIDERS_CONFIG", str(config))
+
+    with pytest.raises(ConfigurationError, match=r"pure-text implements version 1\.0\.0"):
+        create_gateway_app(None if from_file else providers)
+
+
+@pytest.mark.parametrize(
+    ("provider_id", "version"),
+    [
+        ("pure-text", "1.0.0"),
+        ("pure-code", "1.0.0"),
+        ("pure-accessibility", "1.0.0"),
+        ("pure-chem", "1.0.0"),
+        ("pure-media-inspect", "1.1.0"),
+        ("homr", "0.1.0"),
+    ],
+)
+def test_gateway_checks_identity_without_building_adapters(
+    provider_id: str, version: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse_construction(self: object, descriptor: ProviderDescriptor) -> None:
+        pytest.fail("gateway identity validation must not construct adapters")
+
+    def refuse_network(self: httpx.Client, request: httpx.Request, **kwargs: object) -> None:
+        pytest.fail("gateway startup must not probe remote services")
+
+    monkeypatch.setattr(ADAPTERS[provider_id], "__init__", refuse_construction)
+    monkeypatch.setattr(httpx.Client, "send", refuse_network)
+    providers = ProviderRegistry([
+        *registry().descriptors(),
+        ProviderDescriptor(id=provider_id, version=version, capabilities=["unused.capability"]),
+    ])
+    app = create_gateway_app(providers)
+
+    assert app.state.providers.get(provider_id).version == version
+    for state in ("executor", "store", "cache", "operations"):
+        assert not hasattr(app.state, state)
+
+
+def test_gateway_reports_all_fixed_identity_disagreements() -> None:
+    providers = ProviderRegistry([
+        ProviderDescriptor(id="pure-text", version="2.0.0", capabilities=["text.postprocess"]),
+        ProviderDescriptor(id="pure-code", version="2.0.0", capabilities=["code.normalize"]),
+    ])
+    with pytest.raises(ConfigurationError) as error:
+        create_gateway_app(providers)
+    assert "pure-code implements version 1.0.0, configured 2.0.0" in str(error.value)
+    assert "pure-text implements version 1.0.0, configured 2.0.0" in str(error.value)
 
 
 @pytest.mark.parametrize(

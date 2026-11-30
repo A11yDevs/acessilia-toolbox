@@ -134,6 +134,11 @@ check them. The listing commands do not, so they can still inspect a broken
 configuration. An inconsistent configuration does not start: the
 `configuration_error` names every disagreement.
 
+Gateway mode also checks registered fixed adapter identities at startup. It
+uses no capability manifests, so this check does not validate manifest version
+constraints or query a remote VLM. It does not construct adapters or create an
+executor, artifact store or cache.
+
 - **Constraint grammar** of a manifest binding (`providers[].version`):
   - `1.32+` is a dotted numeric minimum;
   - `1.0.0` is a dotted numeric exact version, compared numerically (`1.0` equals `1.0.0`);
@@ -141,7 +146,20 @@ configuration. An inconsistent configuration does not start: the
 
   Anything else (`>=1.0`, `1.0++`, `1..0`, `1.0b+`, an empty string) is a malformed constraint. It is reported whether or not the provider is registered.
 - **Descriptors must state their version.** A registered provider must satisfy its binding. A descriptor without `version` (`unknown`) cannot. This is a behaviour change: a custom provider file that omitted the version of a pinned provider no longer starts.
-- **Fixed implementations.** An adapter that reports a fixed version in the provenance (`implemented_version`) only accepts a descriptor configured with exactly that text, its published identity: `1.0` and `1.0.0` satisfy the same constraint but are different identities. Only the text-batch providers declare it so far; the other fixed-version adapters are #211.
+- **Fixed implementations.** An adapter that reports a fixed version in the
+  provenance (`implemented_version`) only accepts that exact descriptor text:
+  `1.0` and `1.0.0` satisfy the same numeric constraint but are different
+  published identities. The text-batch providers, `pure-text`, `pure-code`,
+  `pure-accessibility`, `pure-chem`, `pure-media-inspect` and `homr` declare it.
+  Custom files use `1.0.0` for the four pure text/code/accessibility/chemistry
+  adapters, `1.1.0` for media inspection and `0.1.0` for homr.
+  These identify adapter implementations; `HOMR_ADAPTER_VERSION` does not claim
+  the installed engine/model version, whose separate fingerprint is #224.
+  `docling-chem` and `audiveris` query their remote services for execution,
+  probes and health; their configured-version fallback remains #210.
+  All providers remain available; lifecycle/deprecation decisions remain #108.
+  Follow the [deployment migration checklist](production-deployment.md#fixed-adapter-identity-migration)
+  before promoting an image with this policy, including externally mounted files.
 - **Unregistered and undeclared providers.**
   - A binding whose provider is not registered, such as an optional sidecar that is off, is not checked.
   - A registered provider that implements a capability its manifest does not declare stays executable and listed, by design (`providers` versus `declared_providers`). No constraint applies to it.
