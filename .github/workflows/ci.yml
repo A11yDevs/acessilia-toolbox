@@ -148,7 +148,7 @@ jobs:
         run: python -m ruff check src/ tests/ scripts/
 
       - name: Type check with mypy
-        run: python -m mypy src/ tests/typing/
+        run: python -m mypy
 
       - name: Run tests
         run: python -m pytest tests/unit/ -v --junitxml=test-results.xml
