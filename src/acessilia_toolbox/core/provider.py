@@ -97,13 +97,15 @@ class ProviderAdapter(_ProviderMetadata, Protocol):
     Adapters stay thin: transport plus shape mapping. Normalization into the
     canonical structure belongs to the core.
 
-    This is the byte-input contract used by legacy adapters. Streaming and
-    version forwarding have explicit protocols below; a single-version,
-    byte-only adapter does not need to implement those wider signatures.
+    Every registered adapter must accept bytes. Streaming adds support for
+    caller-owned file streams; it does not replace byte input. Version
+    forwarding is another optional extension. A single-version, byte-only
+    adapter does not need to implement those wider signatures.
 
     The legacy runtime check only verifies member presence. It cannot establish
     any input signature or optional extension support. The extension protocols
-    deliberately do not inherit this runtime-checkable interface.
+    deliberately do not inherit this runtime-checkable interface, but their
+    execute signatures still satisfy its byte-input baseline.
     """
 
     def execute(
@@ -118,7 +120,7 @@ class ProviderAdapter(_ProviderMetadata, Protocol):
 
 
 class StreamingProviderAdapter(_ProviderMetadata, Protocol):
-    """An adapter whose existing input path accepts caller-owned file streams.
+    """An adapter accepting both bytes and caller-owned file streams.
 
     The executor's input preparation checks ``supports_streaming_input`` before
     retaining a stream. This protocol is for static checks only: runtime
