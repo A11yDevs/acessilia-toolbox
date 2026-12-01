@@ -10,6 +10,8 @@ from typing import Any
 from acessilia_toolbox.core.errors import InvalidInputError
 
 MAX_PARAMETER_DEPTH = 64  # Object/array containers, including the root object.
+MAX_PARAMETER_BYTES = 1024 * 1024  # UTF-8 encoded parameter text, before decoding.
+MAX_PARAMETER_NODES = 100_000  # Decoded values visited, including repeated subtrees.
 
 
 class _ParameterPolicyError(ValueError):
@@ -29,7 +31,9 @@ def _reject_constant(value: str) -> None:
     raise _ParameterPolicyError("non_finite")
 
 
-def _invalid(exc: ValueError | RecursionError, max_depth: int) -> InvalidInputError:
+def _invalid(
+    exc: ValueError | RecursionError, max_depth: int, max_bytes: int, max_nodes: int,
+) -> InvalidInputError:
     details: dict[str, Any] = {}
     if isinstance(exc, _ParameterPolicyError):
         reason = str(exc)
@@ -46,21 +50,27 @@ def _invalid(exc: ValueError | RecursionError, max_depth: int) -> InvalidInputEr
     return InvalidInputError(
         "invalid parameters "
         f"({reason}); expected a finite JSON object with unique keys, "
-        f"UTF-8 encodable decoded strings and at most {max_depth} container levels",
+        f"UTF-8 encodable decoded strings, at most {max_depth} container levels, "
+        f"{max_bytes} encoded bytes and {max_nodes} decoded values",
         reason=reason, **details,
     )
 
 
 def validate_parameters(
     parsed: object, *, max_depth: int = MAX_PARAMETER_DEPTH,
+    max_nodes: int = MAX_PARAMETER_NODES,
 ) -> dict[str, Any]:
     """Validate a decoded JSON object; lost duplicate keys cannot be recovered."""
     try:
         if not isinstance(parsed, dict):
             raise _ParameterPolicyError("object")
         pending: list[tuple[Any, int]] = [(parsed, 1)]
+        visited = 0
         while pending:
             value, depth = pending.pop()
+            visited += 1
+            if visited > max_nodes:
+                raise _ParameterPolicyError("nodes")
             if isinstance(value, (dict, list)):
                 if depth > max_depth:
                     raise _ParameterPolicyError("depth")
@@ -86,16 +96,21 @@ def validate_parameters(
                 raise _ParameterPolicyError("type")
         return parsed
     except (ValueError, RecursionError) as exc:
-        raise _invalid(exc, max_depth) from exc
+        raise _invalid(exc, max_depth, MAX_PARAMETER_BYTES, max_nodes) from exc
 
 
-def decode_json_object(raw: str, *, max_depth: int = MAX_PARAMETER_DEPTH) -> dict[str, Any]:
+def decode_json_object(
+    raw: str, *, max_depth: int = MAX_PARAMETER_DEPTH,
+    max_bytes: int = MAX_PARAMETER_BYTES, max_nodes: int = MAX_PARAMETER_NODES,
+) -> dict[str, Any]:
     """Decode at the original text boundary, while duplicate pairs still exist."""
     try:
+        if len(raw) > max_bytes or len(raw.encode("utf-8")) > max_bytes:
+            raise _ParameterPolicyError("bytes")
         parsed = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
     except (ValueError, RecursionError) as exc:
-        raise _invalid(exc, max_depth) from exc
-    return validate_parameters(parsed, max_depth=max_depth)
+        raise _invalid(exc, max_depth, max_bytes, max_nodes) from exc
+    return validate_parameters(parsed, max_depth=max_depth, max_nodes=max_nodes)
 
 
 def parse_parameters(raw: str | None) -> dict[str, Any]:

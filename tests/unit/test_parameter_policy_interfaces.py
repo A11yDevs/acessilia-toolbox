@@ -12,7 +12,11 @@ from tests.fixtures.parameters import nested, recording_mcp
 
 from acessilia_toolbox import cli
 from acessilia_toolbox.core.errors import InvalidInputError
-from acessilia_toolbox.core.parameters import validate_parameters
+from acessilia_toolbox.core.parameters import (
+    MAX_PARAMETER_BYTES,
+    decode_json_object,
+    validate_parameters,
+)
 
 INVALID_TEXT = [
     '{"PRIVATE":1,"PRIVATE":2}',
@@ -114,6 +118,26 @@ def test_decoded_validator_handles_cycles_and_rejects_non_json_values():
     with pytest.raises(InvalidInputError) as caught:
         validate_parameters({"x": object()})
     assert caught.value.details["reason"] == "type"
+
+
+def test_encoded_size_and_decoded_node_budgets_are_enforced():
+    with pytest.raises(InvalidInputError) as caught:
+        decode_json_object('{"x":1}', max_bytes=3)
+    assert caught.value.details["reason"] == "bytes"
+
+    oversized = '{"x":"' + "a" * MAX_PARAMETER_BYTES + '"}'
+    with pytest.raises(InvalidInputError) as caught:
+        decode_json_object(oversized)
+    assert caught.value.details["reason"] == "bytes"
+
+    with pytest.raises(InvalidInputError) as caught:
+        validate_parameters({"x": [1, 2, 3]}, max_nodes=2)
+    assert caught.value.details["reason"] == "nodes"
+
+    shared = [0]
+    with pytest.raises(InvalidInputError) as caught:
+        validate_parameters({"a": shared, "b": shared}, max_nodes=3)
+    assert caught.value.details["reason"] == "nodes"
 
 
 @pytest.mark.parametrize("identifier,accepted", [("ação", True), ("PRIVATE\ud800", False)])
