@@ -14,6 +14,7 @@ from typing import Any, BinaryIO
 import httpx
 
 from acessilia_toolbox.core.errors import (
+    InvalidInputError,
     ProviderExecutionError,
     ProviderTimeoutError,
     ProviderUnavailableError,
@@ -36,10 +37,17 @@ class DoclingProvider:
     """Calls docling-serve over REST and returns a raw extraction."""
 
     supports_streaming_input = True
+    version_policy = "verified"
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
         self.base_url = (descriptor.endpoint or "").rstrip("/")
+
+    def effective_options(
+        self, parameters: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Merge docling-serve defaults, descriptor config and request parameters."""
+        return _effective_options(self.descriptor, parameters)
 
     def execute(
         self,
@@ -53,12 +61,15 @@ class DoclingProvider:
         started_at = datetime.now(UTC)
         started_clock = perf_counter()
 
+        effective = self.effective_options(parameters)
         params = _convert_params(self.descriptor, parameters)
 
         with self._client() as client:
             document = self._convert(client, payload, filename, media_type, params)
             versions = self._server_versions(client)
 
+        reported_version = _pick_version(versions, "")
+        components = _components(versions)
         completed_at = datetime.now(UTC)
         return ExtractionResult(
             document=DoclingServeDocument(document),
@@ -66,23 +77,36 @@ class DoclingProvider:
             started_at=started_at,
             completed_at=completed_at,
             duration_ms=round((perf_counter() - started_clock) * 1000),
-            version=_pick_version(versions, self.descriptor.version),
+            version=reported_version or self.descriptor.version,
+            version_verified=bool(reported_version),
+            reported_components=components if reported_version else {},
             configuration={
                 "extractor": "docling-serve",
                 "base_url": self.base_url,
                 "capability": capability_id,
-                "component_versions": _components(versions),
+                "component_versions": components,
                 **dict(parameters or {}),
+                **effective,
             },
         )
 
-    def versions(self) -> dict[str, str]:
+    def reported_versions(self) -> dict[str, str] | None:
+        """Query docling-serve's live versions, returning None when unavailable."""
         with self._client(timeout=10.0) as client:
             reported = self._server_versions(client)
+        picked = _pick_version(reported, "")
+        if not picked:
+            return None
         return {
-            "provider": _pick_version(reported, self.descriptor.version),
+            "provider": picked,
             **_components(reported),
         }
+
+    def versions(self) -> dict[str, str]:
+        reported = self.reported_versions()
+        if reported is not None:
+            return reported
+        return {"provider": self.descriptor.version}
 
     def health(self) -> ProviderHealth:
         checked_at = datetime.now(UTC)
@@ -189,13 +213,21 @@ class DoclingProvider:
             return {}
         if not isinstance(data, dict):
             return {}
-        return {str(key): str(value) for key, value in data.items()}
+        versions: dict[str, str] = {}
+        for key, value in data.items():
+            key_str = str(key)
+            if isinstance(value, str) and value.strip():
+                versions[key_str] = value.strip()
+            elif key_str in COMPONENT_KEYS:
+                versions[key_str] = "unknown"
+        return versions
 
 
 def _pick_version(versions: dict[str, str], fallback: str) -> str:
     for key in VERSION_KEYS:
-        if versions.get(key):
-            return versions[key]
+        val = versions.get(key)
+        if val and val != "unknown":
+            return val
     return fallback
 
 
@@ -213,25 +245,61 @@ _FORWARDABLE_PARAMS = (
 )
 
 
+_DOCLING_BOOL_PARAMS = frozenset({"do_table_structure", "do_formula_enrichment"})
+
+# docling-serve defaults relevant to structural extraction (#169): table
+# structure stays enabled until table.recognize@2 (#170), while formula
+# enrichment remains off so specialized math.recognize providers compete.
+_DOCLING_DEFAULT_OPTIONS: dict[str, Any] = {
+    "do_table_structure": True,
+    "do_formula_enrichment": False,
+}
+
+
+def _resolve_explicit_options(
+    descriptor: ProviderDescriptor,
+    parameters: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Canonical typed merge of allow-listed descriptor config and request params.
+
+    Request parameters take precedence over descriptor config; explicit ``None``
+    falls back to descriptor config (or default) rather than overriding with null.
+    """
+    config = descriptor.config or {}
+    request_params = dict(parameters or {})
+    explicit: dict[str, Any] = {}
+    for key in _FORWARDABLE_PARAMS:
+        value = request_params.get(key)
+        if value is None:
+            value = config.get(key)
+        if value is None:
+            continue
+        if key in _DOCLING_BOOL_PARAMS and not isinstance(value, bool):
+            raise InvalidInputError(f"parameter '{key}' must be a boolean")
+        explicit[key] = value
+    return explicit
+
+
+def _effective_options(
+    descriptor: ProviderDescriptor,
+    parameters: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Merge docling-serve defaults with canonical explicit descriptor/request options."""
+    return {**_DOCLING_DEFAULT_OPTIONS, **_resolve_explicit_options(descriptor, parameters)}
+
+
 def _convert_params(
     descriptor: ProviderDescriptor,
     parameters: Mapping[str, Any] | None,
 ) -> dict[str, str]:
-    """Merge descriptor config with request parameters into multipart data.
-
-    Request parameters take precedence over provider descriptor config.
-    Unknown keys are ignored; only allow-listed options are forwarded.
-    """
-    config = descriptor.config or {}
-    request_params = dict(parameters or {})
+    """Serialize canonical explicit options into docling-serve multipart fields."""
+    explicit = _resolve_explicit_options(descriptor, parameters)
     merged: dict[str, str] = {}
-    for key in _FORWARDABLE_PARAMS:
-        value = request_params.get(key, config.get(key))
-        if value is None:
-            continue
+    for key, value in explicit.items():
         if isinstance(value, bool):
-            value = "true" if value else "false"
-        merged[key] = str(value)
+            merged[key] = "true" if value else "false"
+        else:
+            merged[key] = str(value)
     return merged
 
 

@@ -151,6 +151,7 @@ class EdgeTtsProvider:
     # Text decoding needs bytes; the executor owns bounded materialization.
     supports_streaming_input = False
     backend: ClassVar[str] = "edge-tts"
+    version_policy: ClassVar[str] = "verified"
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
@@ -233,7 +234,13 @@ class EdgeTtsProvider:
 
         completed_at = datetime.now(UTC)
         duration_ms = round((perf_counter() - started_clock) * 1000)
-        edge_tts_version = getattr(edge_tts, "__version__", self.descriptor.version)
+        raw_edge_version = getattr(edge_tts, "__version__", None)
+        reported_edge_version = (
+            raw_edge_version.strip()
+            if isinstance(raw_edge_version, str) and raw_edge_version.strip()
+            else None
+        )
+        edge_tts_version = reported_edge_version or self.descriptor.version
 
         document = {
             "artifact_id": fingerprint_bytes(mp3_bytes),
@@ -244,7 +251,7 @@ class EdgeTtsProvider:
             "chunk_count": len(chunks),
             "toolchain": {
                 "provider": self.descriptor.id,
-                "edge_tts": edge_tts_version,
+                "edge_tts": reported_edge_version or "unknown",
             },
         }
 
@@ -262,6 +269,10 @@ class EdgeTtsProvider:
             completed_at=completed_at,
             duration_ms=duration_ms,
             version=edge_tts_version,
+            version_verified=reported_edge_version is not None,
+            reported_components=(
+                {"edge_tts": reported_edge_version} if reported_edge_version is not None else {}
+            ),
             configuration={
                 "capability": capability_id,
                 "voice": voice,
@@ -372,6 +383,16 @@ class EdgeTtsProvider:
         if loop and loop.is_running():
             return cast(bytes, _ASYNC_EXECUTOR.submit(asyncio.run, coro).result())
         return cast(bytes, asyncio.run(coro))
+
+    def reported_versions(self) -> dict[str, str] | None:
+        try:
+            import edge_tts
+        except ImportError:
+            return None
+        v = getattr(edge_tts, "__version__", None)
+        if not isinstance(v, str) or not v.strip():
+            return None
+        return {"provider": v.strip(), "edge_tts": v.strip()}
 
     def versions(self) -> dict[str, str]:
         try:

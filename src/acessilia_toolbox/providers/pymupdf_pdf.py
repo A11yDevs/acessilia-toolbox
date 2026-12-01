@@ -156,6 +156,7 @@ class PyMuPDFProvider:
     """Calls PyMuPDF directly for deterministic PDF operations."""
 
     supports_streaming_input = True
+    version_policy = "declared"
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor

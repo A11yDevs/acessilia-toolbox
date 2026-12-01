@@ -206,3 +206,84 @@ def test_factory_rejects_providers_without_an_adapter() -> None:
 
     with pytest.raises(ProviderNotFoundError):
         create_adapter(descriptor(id="no-such-provider", capabilities=["document.ocr"]))
+
+
+def test_docling_configuration_reports_merged_effective_options() -> None:
+    """#169: configuration records defaults merged with descriptor config and request params."""
+    desc = descriptor(config={"table_mode": "accurate"})
+    adapter = DoclingProvider(desc)
+    transport = httpx.MockTransport(convert_handler)
+    adapter._client = lambda timeout=None: httpx.Client(  # type: ignore[method-assign]
+        transport=transport, base_url=adapter.base_url
+    )
+
+    default_run = extract(adapter)
+    assert default_run.configuration["table_mode"] == "accurate"
+    assert default_run.configuration["do_table_structure"] is True
+    assert default_run.configuration["do_formula_enrichment"] is False
+
+    overridden = adapter.execute(
+        "document.structure.extract",
+        b"%PDF-test",
+        filename="sample.pdf",
+        media_type="application/pdf",
+        parameters={"table_mode": "fast", "do_formula_enrichment": True},
+    )
+    assert overridden.configuration["table_mode"] == "fast"
+    assert overridden.configuration["do_formula_enrichment"] is True
+    assert overridden.configuration["do_table_structure"] is True
+
+    # Explicit None in request parameters falls back cleanly to descriptor config.
+    null_fallback = adapter.execute(
+        "document.structure.extract",
+        b"%PDF-test",
+        filename="sample.pdf",
+        media_type="application/pdf",
+        parameters={"table_mode": None, "do_formula_enrichment": None},
+    )
+    assert null_fallback.configuration["table_mode"] == "accurate"
+    assert null_fallback.configuration["do_formula_enrichment"] is False
+
+    # Non-boolean flag values fail with InvalidInputError rather than silently coercing.
+    from acessilia_toolbox.core.errors import InvalidInputError
+
+    with pytest.raises(InvalidInputError, match="do_formula_enrichment"):
+        adapter.execute(
+            "document.structure.extract",
+            b"%PDF-test",
+            filename="sample.pdf",
+            media_type="application/pdf",
+            parameters={"do_formula_enrichment": "yes"},
+        )
+
+
+def test_docling_descriptor_config_changes_executor_cache_key() -> None:
+    from pathlib import Path
+
+    from acessilia_toolbox.core.capability import CapabilityRegistry
+    from acessilia_toolbox.core.executor import CapabilityExecutor
+    from acessilia_toolbox.core.provider import ProviderRegistry
+
+    root = Path(__file__).resolve().parents[2]
+    caps = CapabilityRegistry.from_directory(root / "capabilities")
+
+    def run_with_config(cfg: dict[str, object]) -> str:
+        desc = descriptor(config=cfg)
+        adapter = DoclingProvider(desc)
+        transport = httpx.MockTransport(convert_handler)
+        adapter._client = lambda timeout=None: httpx.Client(  # type: ignore[method-assign]
+            transport=transport, base_url=adapter.base_url
+        )
+        executor = CapabilityExecutor(caps, ProviderRegistry([desc]), lambda _: adapter)
+        result = executor.execute(
+            "document.structure.extract",
+            b"%PDF-test",
+            filename="sample.pdf",
+            media_type="application/pdf",
+        )
+        return result.provenance.cache_key or ""
+
+    accurate = run_with_config({"table_mode": "accurate"})
+    fast = run_with_config({"table_mode": "fast"})
+    assert accurate != fast
+    assert accurate == run_with_config({"table_mode": "accurate"})

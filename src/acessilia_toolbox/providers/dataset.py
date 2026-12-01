@@ -130,6 +130,8 @@ class DatasetAdapter:
     ``mirror: true``, artifacts are mirrored to the store on first fetch.
     """
 
+    version_policy = "declared"
+
     def __init__(
         self,
         descriptor: ProviderDescriptor,

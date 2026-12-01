@@ -36,6 +36,7 @@ class PandocSidecarProvider:
     """Calls one render route of the Pandoc sidecar."""
 
     supports_streaming_input = True
+    version_policy = "verified"
 
     #: Human name of the output, used in error messages.
     LABEL: ClassVar[str]
@@ -89,13 +90,16 @@ class PandocSidecarProvider:
         duration_ms = int((perf_counter() - started_clock) * 1000)
 
         stem = filename.rsplit(".", 1)[0] or "document"
+        reported_version = toolchain.get("version")
         return ExtractionResult(
             document=self._document(content, toolchain),
             backend=self.descriptor.id,
             started_at=started_at,
             completed_at=completed_at,
             duration_ms=duration_ms,
-            version=toolchain.get("version") or self.descriptor.version,
+            version=reported_version or self.descriptor.version,
+            version_verified=bool(reported_version),
+            reported_components=dict(toolchain) if reported_version else {},
             configuration={"provider": self.descriptor.id, "lang": lang},
             outputs=(BinaryOutput(content, self.MEDIA_TYPE, f"{stem}.{self.SUFFIX}"),),
         )
@@ -150,16 +154,21 @@ class PandocSidecarProvider:
             )
         return response.content
 
-    def versions(self) -> dict[str, str]:
+    def reported_versions(self) -> dict[str, str] | None:
         try:
             with self._client(timeout=5.0) as client:
                 reported = self._server_versions(client)
         except Exception:
-            # The executor tolerates version failures; the declared version is
-            # then the only identity available for the cache key.
             LOG.debug("%s version probe failed", self.descriptor.id, exc_info=True)
-            reported = {}
-        return {"provider": reported.get("version") or self.descriptor.version, **reported}
+            return None
+        version = reported.get("version")
+        if not version:
+            return None
+        return {"provider": version, **reported}
+
+    def versions(self) -> dict[str, str]:
+        reported = self.reported_versions()
+        return reported if reported is not None else {"provider": self.descriptor.version}
 
     def _server_versions(self, client: httpx.Client) -> dict[str, str]:
         """Version fields the sidecar reports, filtered to output identity."""
@@ -169,7 +178,11 @@ class PandocSidecarProvider:
         data = response.json()
         if not isinstance(data, dict):
             return {}
-        return {k: str(v) for k, v in data.items() if k in self.VERSION_KEYS}
+        return {
+            k: v.strip()
+            for k, v in data.items()
+            if k in self.VERSION_KEYS and isinstance(v, str) and v.strip()
+        }
 
     def health(self) -> ProviderHealth:
         checked_at = datetime.now(UTC)

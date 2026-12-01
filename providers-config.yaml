@@ -224,6 +224,12 @@ providers:
       - image/tiff
       - application/pdf
 
+  # MinerU 4 sidecar (`mineru-kit api-server --tier basic`): basic tier runs
+  # small-model layout, OCR, table HTML and equation recognition. To keep
+  # document.structure.extract structural (#169), the adapter defaults
+  # formula_enable to false (preserving formula regions without basic-tier
+  # LaTeX so specialized math.recognize providers compete); table_enable stays
+  # true until #170.
   - id: mineru
     version: "4.0.12"
     transport: http

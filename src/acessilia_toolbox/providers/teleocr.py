@@ -39,6 +39,7 @@ class TeleOCRProvider:
     """Transport plus validated shape mapping, with explicit provider selection."""
 
     supports_streaming_input = True
+    version_policy = "verified"
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
@@ -55,15 +56,45 @@ class TeleOCRProvider:
             response = client.get("/version")
             response.raise_for_status()
             data = response.json()
-            if isinstance(data, dict) and data.get("model_revision"):
+            if (
+                isinstance(data, dict)
+                and isinstance(data.get("model_revision"), str)
+                and data["model_revision"].strip()
+            ):
                 return {
-                    k: str(data[k]) for k in ("version", "model", "model_revision") if data.get(k)
+                    k: data[k].strip()
+                    for k in ("version", "model", "model_revision")
+                    if isinstance(data.get(k), str) and data[k].strip()
                 }
         except (httpx.HTTPError, ValueError):
             pass
         raise ProviderUnavailableError(
             "teleocr must report a model_revision at /version", provider=self.descriptor.id
         )
+
+    def _inference_configuration_json(self) -> str:
+        defaults = {
+            k: v for k, v in self.descriptor.config.items() if k in TeleOCRParameters.model_fields
+        }
+        return json.dumps(
+            TeleOCRParameters.model_validate(defaults).model_dump(), sort_keys=True
+        )
+
+    def reported_versions(self) -> dict[str, str] | None:
+        """Query live /version; return None when unreachable or missing a real version."""
+        try:
+            with self._client(timeout=10) as client:
+                reported = self._version(client)
+        except ProviderUnavailableError:
+            return None
+        provider_version = reported.pop("version", "")
+        if not provider_version:
+            return None
+        return {
+            "provider": provider_version,
+            **reported,
+            "inference_configuration": self._inference_configuration_json(),
+        }
 
     def versions(self) -> dict[str, str]:
         try:
@@ -73,15 +104,10 @@ class TeleOCRProvider:
             # The executor tolerates version failures. A unique identity prevents
             # it from restoring an old result while the GPU service is unavailable.
             reported = {"model_revision": f"unavailable:{uuid4().hex}"}
-        defaults = {
-            k: v for k, v in self.descriptor.config.items() if k in TeleOCRParameters.model_fields
-        }
         return {
             "provider": reported.pop("version", self.descriptor.version),
             **reported,
-            "inference_configuration": json.dumps(
-                TeleOCRParameters.model_validate(defaults).model_dump(), sort_keys=True
-            ),
+            "inference_configuration": self._inference_configuration_json(),
         }
 
     def health(self) -> ProviderHealth:
@@ -159,13 +185,20 @@ class TeleOCRProvider:
             raise ProviderExecutionError(
                 "invalid teleocr response shape", provider=self.descriptor.id
             ) from exc
+        reported_version = version.get("version")
+        post_components = {
+            **{k: v for k, v in version.items() if k != "version"},
+            "inference_configuration": self._inference_configuration_json(),
+        }
         return ExtractionResult(
             document=document,
             backend="teleocr",
             started_at=started_at,
             completed_at=datetime.now(UTC),
             duration_ms=round((perf_counter() - start) * 1000),
-            version=version.get("version", self.descriptor.version),
+            version=reported_version or self.descriptor.version,
+            version_verified=bool(reported_version),
+            reported_components=post_components,
             configuration={
                 "extractor": "teleocr",
                 **config.model_dump(),

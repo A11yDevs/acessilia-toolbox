@@ -18,6 +18,8 @@ from acessilia_toolbox.providers.mineru_document import MineruDocument
 class MineruOcrProvider(MineruProvider):
     """Extracts OCR text items from the MinerU middle_json tree."""
 
+    default_formula_enable = True
+
     def execute(
         self,
         capability_id: str,

@@ -39,6 +39,7 @@ class DoclingMathProvider:
     """Calls docling-serve and extracts LaTeX from formula groups."""
 
     supports_streaming_input = True
+    version_policy = "verified"
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
@@ -62,30 +63,41 @@ class DoclingMathProvider:
             versions = self._server_versions(client)
 
         completed_at = datetime.now(UTC)
+        reported_version = _pick_version(versions, "")
+        components = _components(versions)
         return ExtractionResult(
             document=document,
             backend="docling",
             started_at=started_at,
             completed_at=completed_at,
             duration_ms=round((perf_counter() - started_clock) * 1000),
-            version=_pick_version(versions, self.descriptor.version),
+            version=reported_version or self.descriptor.version,
+            version_verified=bool(reported_version),
+            reported_components=components if reported_version else {},
             configuration={
                 "extractor": "docling-serve",
                 "base_url": self.base_url,
                 "capability": capability_id,
-                "component_versions": _components(versions),
+                "component_versions": components,
                 **notes,
                 **dict(parameters or {}),
             },
         )
 
-    def versions(self) -> dict[str, str]:
+    def reported_versions(self) -> dict[str, str] | None:
         with self._client(timeout=10.0) as client:
             reported = self._server_versions(client)
+        picked = _pick_version(reported, "")
+        if not picked:
+            return None
         return {
-            "provider": _pick_version(reported, self.descriptor.version),
+            "provider": picked,
             **_components(reported),
         }
+
+    def versions(self) -> dict[str, str]:
+        reported = self.reported_versions()
+        return reported if reported is not None else {"provider": self.descriptor.version}
 
     def health(self) -> ProviderHealth:
         checked_at = datetime.now(UTC)
@@ -163,7 +175,11 @@ class DoclingMathProvider:
             return {}
         if not isinstance(data, dict):
             return {}
-        return {str(key): str(value) for key, value in data.items()}
+        return {
+            str(key): value.strip()
+            for key, value in data.items()
+            if isinstance(value, str) and value.strip()
+        }
 
     def _extract_formulas(self, raw: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         """Build an artifact/latex@1 document from the docling-serve response.

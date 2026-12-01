@@ -18,6 +18,7 @@ from acessilia_toolbox.core.dispatch import (
     AdapterFactory,
     ProviderDispatch,
     provider_versions,
+    query_provider_versions,
     resolve_provider,
 )
 from acessilia_toolbox.core.errors import ToolboxError
@@ -36,6 +37,10 @@ from acessilia_toolbox.core.preprocessing import (
     orientation_payload,
 )
 from acessilia_toolbox.core.provider import ProviderRegistry
+from acessilia_toolbox.core.version_constraints import (
+    VersionTrust,
+    verify_runtime_version,
+)
 
 LOG = EXECUTOR_LOGGER
 
@@ -49,6 +54,13 @@ class PreparedInput:
     orientation: OrientationResult | None
     cache_key: str
     versions: dict[str, str]
+    provider_components: dict[str, str]
+    normalization_components: dict[str, str]
+    queried_version: str | None = None
+    version_verified: bool = True
+    version_trust: VersionTrust = "fixed"
+    cache_eligible: bool = True
+    uses_reported_probe: bool = False
 
 
 def prepare_execution_input(
@@ -81,12 +93,35 @@ def prepare_execution_input(
         payload.seek(0)
         input_fingerprint = fingerprint_stream(payload)
         payload.seek(0)
-    versions = provider_versions(adapter)
-    provider_version = versions.pop("provider", descriptor.version)
+    probe = query_provider_versions(
+        adapter, capability_id=manifest.id, parameters=parameters
+    )
+    provider_components = dict(probe.components)
+    versions = dict(provider_components)
+    if probe.verified and probe.queried_version is not None:
+        verify_runtime_version(
+            manifest,
+            descriptor,
+            probe.queried_version,
+            stage="pre_execution_query",
+        )
+    else:
+        LOG.debug(
+            "provider %s runtime version probe unavailable (configured %s); "
+            "cache lookup will be bypassed",
+            descriptor.id,
+            descriptor.version,
+        )
+    provider_version = probe.queried_version or "unknown"
+    effective_fn = getattr(adapter, "effective_options", None)
+    raw_options = effective_fn(parameters) if callable(effective_fn) else None
+    provider_options = raw_options if isinstance(raw_options, Mapping) else None
+    norm_components: dict[str, str] = {}
     if manifest.output.schema_ref == "artifact/structured-document@1":
         # Local postprocessing can change even when the provider stays put.
         # Bind structural outputs only; unrelated capability keys are unchanged.
-        versions.update(normalization_versions())
+        norm_components = dict(normalization_versions())
+        versions.update(norm_components)
     if needs_bytes:
         if isinstance(payload, bytes):
             check_in_memory_size(len(payload))
@@ -110,6 +145,9 @@ def prepare_execution_input(
             )
             orient_adapter = orient_dispatch.adapter
             orient_desc = orient_dispatch.descriptor
+            # Optional auto_rotate preprocessing uses provider_versions() so a
+            # transient /version refresh outage keeps the primary extractor's
+            # cache key stable while direct image.page.orient calls stay strict.
             preprocessing.update(
                 provider=orient_desc.id,
                 provider_version=orient_desc.version,
@@ -157,6 +195,8 @@ def prepare_execution_input(
         media_type=media_type,
         language=language,
         preprocessing=preprocessing,
+        provider_options=provider_options,
+        version_trust=probe.trust,
     )
     return PreparedInput(
         payload=execution_payload,
@@ -164,4 +204,11 @@ def prepare_execution_input(
         orientation=orientation,
         cache_key=cache_key,
         versions=versions,
+        provider_components=provider_components,
+        normalization_components=norm_components,
+        queried_version=probe.queried_version,
+        version_verified=probe.verified,
+        version_trust=probe.trust,
+        cache_eligible=probe.cache_eligible,
+        uses_reported_probe=probe.uses_reported_probe,
     )

@@ -29,6 +29,8 @@ _REGION_TYPES = {
 class MineruLayoutProvider(MineruProvider):
     """Extracts layout regions from the MinerU middle_json tree."""
 
+    default_formula_enable = True
+
     def execute(
         self,
         capability_id: str,
