@@ -761,4 +761,10 @@ the limit to a positive number of bytes. This is an input-size compatibility
 limit for those byte-based paths. Size it together with execution concurrency
 and available memory. The limit bounds the input allocation, not decoded
 images, models, outputs, or total process memory.
+
+Edge and Piper text-to-speech adapters require complete UTF-8 text as bytes.
+For `audio.synthesize`, the executor materializes uploaded streams within this
+same limit before synthesis; oversized byte or stream inputs return 413.
+Caller-owned input streams remain open. This fixes the earlier declaration
+that incorrectly forwarded a stream directly to these byte-only decoders.
 - HTTP **503**: execution capacity is exhausted or a required provider/dependency is unavailable. Retry capacity failures after load decreases; check provider health and installation for unavailable dependencies.

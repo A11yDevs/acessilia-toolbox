@@ -16,6 +16,9 @@ from acessilia_toolbox.core.provider import (
     ProviderAdapter,
     ProviderDescriptor,
     ProviderRegistry,
+    StreamingProviderAdapter,
+    VersionedProviderAdapter,
+    VersionedStreamingProviderAdapter,
 )
 
 AdapterFactory = Callable[[ProviderDescriptor], ProviderAdapter]
@@ -63,14 +66,40 @@ def invoke_provider(
     receive ``capability_version`` explicitly. The adapter contract returns an
     untyped document; output-schema validation belongs to #117.
     """
-    version_kwargs = (
-        {"capability_version": manifest.version} if manifest.version > 1 else {}
-    )
-    return cast(Any, dispatch.adapter).execute(
+    # Preparation already materializes streams for byte-only adapters. Version
+    # support comes from the selected manifest, not runtime signature inspection.
+    # Narrow casts describe just those existing optional extensions; the common
+    # adapter call remains checked without casting the whole adapter to Any.
+    if manifest.version > 1:
+        if isinstance(payload, bytes):
+            return cast(VersionedProviderAdapter, dispatch.adapter).execute(
+                manifest.id,
+                payload,
+                filename=filename,
+                media_type=media_type,
+                parameters=parameters,
+                capability_version=manifest.version,
+            )
+        return cast(VersionedStreamingProviderAdapter, dispatch.adapter).execute(
+            manifest.id,
+            payload,
+            filename=filename,
+            media_type=media_type,
+            parameters=parameters,
+            capability_version=manifest.version,
+        )
+    if not isinstance(payload, bytes):
+        return cast(StreamingProviderAdapter, dispatch.adapter).execute(
+            manifest.id,
+            payload,
+            filename=filename,
+            media_type=media_type,
+            parameters=parameters,
+        )
+    return dispatch.adapter.execute(
         manifest.id,
         payload,
         filename=filename,
         media_type=media_type,
         parameters=parameters,
-        **version_kwargs,
     )

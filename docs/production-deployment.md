@@ -37,6 +37,40 @@ named volumes when adopting this configuration on VM1.
   `VLM_MAX_CONCURRENCY=2`, matching the model's two parallel slots. The local
   Toolbox limit of four does not replace that shared global limit.
 
+## Fixed adapter identity migration
+
+Before promoting an image with the #211/#218 identity checks, migrate every
+externally maintained or mounted provider registry, even if the affected
+provider is not called. The full API and gateway reject an inconsistent fixed
+identity during startup; exact equality is intentional.
+
+| Provider | Legacy spelling | Required adapter identity |
+|---|---|---|
+| `pure-text`, `pure-code`, `pure-accessibility`, `pure-chem` | `1.0` | `1.0.0` |
+| `pure-media-inspect` | `1.1` | `1.1.0` |
+| `homr` | `0.1` | `0.1.0` |
+
+1. Inventory the actual `TOOLBOX_PROVIDERS_CONFIG` and mounted files in each
+   deployment. Back up the previous image digest and matching configuration
+   together. Do not replace credentials, endpoints or optional-provider choices.
+2. Set the exact identities above, including an omitted version. A descriptor
+   claiming another implementation version requires investigation, not silent
+   rewriting. Regenerate repository profile files with
+   `scripts/derive_providers_config.py`; migrate external files deliberately.
+3. In the candidate image and the intended environment, validate the actual
+   full-API capability/provider files with `catalogue.load_catalogue`. For a
+   gateway, validate registered fixed identities with
+   `check_catalogue(CapabilityRegistry([]), providers)`. These checks require no
+   sidecar probes and do not establish remote engine/model identity. Then verify
+   the intended REST/MCP or gateway service starts and run its acceptance checks.
+4. Record the configuration revision/hash, candidate image digest, startup and
+   acceptance evidence in the deployment inventory before reopening traffic.
+   Keep the previous image/configuration pair for rollback, and repeat startup
+   and acceptance checks after restoring that pair.
+
+Repository CI validates the committed configurations. Externally maintained
+production files require their own migration and verification before rollout.
+
 ## Prepare without starting services
 
 Run as the deployment user with Docker access, from a reviewed checkout:

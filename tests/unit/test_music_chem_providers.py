@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import sys
+from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import httpx
@@ -158,7 +160,7 @@ class TestHomrProvider:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         self._with_homr(monkeypatch, available=False)
-        provider = HomrProvider(descriptor(id="homr"))
+        provider = HomrProvider(descriptor(id="homr", version="0.1.0"))
         health = provider.health()
         assert health.healthy is False
         assert health.detail is not None
@@ -167,7 +169,7 @@ class TestHomrProvider:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         self._with_homr(monkeypatch, available=False)
-        provider = HomrProvider(descriptor(id="homr"))
+        provider = HomrProvider(descriptor(id="homr", version="0.1.0"))
         with pytest.raises(ProviderUnavailableError):
             provider.execute(
                 "music.omr",
@@ -184,16 +186,37 @@ class TestHomrProvider:
         self._with_homr(monkeypatch, available=True)
         stand_in = types.ModuleType("homr")
         monkeypatch.setitem(sys.modules, "homr", stand_in)
-        provider = HomrProvider(descriptor(id="homr"))
+        provider = HomrProvider(descriptor(id="homr", version="0.1.0"))
         health = provider.health()
         assert health.healthy is True
 
     def test_registry_creates_homr(self) -> None:
-        adapter = create_adapter(descriptor(id="homr"))
+        adapter = create_adapter(descriptor(id="homr", version="0.1.0"))
         assert isinstance(adapter, HomrProvider)
 
+    def test_execution_reports_the_adapter_identity(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        engine = ModuleType("homr.main")
+
+        def run(image_path: str) -> str:
+            image = Path(image_path)
+            assert image.read_bytes() == b"score-image"
+            score = image.with_suffix(".musicxml")
+            score.write_text(MUSICXML, encoding="utf-8")
+            return str(score)
+
+        monkeypatch.setattr(engine, "run", run, raising=False)
+        monkeypatch.setitem(sys.modules, "homr", ModuleType("homr"))
+        monkeypatch.setitem(sys.modules, "homr.main", engine)
+        provider = HomrProvider(descriptor(id="homr", version="0.1.0"))
+        result = provider.execute(
+            "music.omr", b"score-image", filename="score.png", media_type="image/png"
+        )
+
+        assert result.document["notation"] == MUSICXML
+        assert result.version == "0.1.0"
+
     def test_rejects_other_capability(self) -> None:
-        provider = HomrProvider(descriptor(id="homr"))
+        provider = HomrProvider(descriptor(id="homr", version="0.1.0"))
         with pytest.raises(ValueError):
             provider.execute(
                 "document.ocr",
@@ -254,7 +277,7 @@ class TestNormalizeMhchem:
 
 class TestPureChemProvider:
     def test_execute_formula(self) -> None:
-        provider = PureChemProvider(descriptor(id="pure-chem"))
+        provider = PureChemProvider(descriptor(id="pure-chem", version="1.0.0"))
         result = provider.execute(
             "chem.convert",
             br"\ce{CO2}",
@@ -264,9 +287,10 @@ class TestPureChemProvider:
         assert result.document["kind"] == "formula"
         assert result.document["formula"] == "CO2"
         assert result.backend == "pure-python"
+        assert result.version == "1.0.0"
 
     def test_execute_reaction(self) -> None:
-        provider = PureChemProvider(descriptor(id="pure-chem"))
+        provider = PureChemProvider(descriptor(id="pure-chem", version="1.0.0"))
         result = provider.execute(
             "chem.convert",
             br"\ce{CH4 + 2O2 -> CO2 + 2H2O}",
@@ -280,7 +304,7 @@ class TestPureChemProvider:
         """`artifact/latex@1` is a JSON object, so the field must be read."""
         import json
 
-        provider = PureChemProvider(descriptor(id="pure-chem"))
+        provider = PureChemProvider(descriptor(id="pure-chem", version="1.0.0"))
         result = provider.execute(
             "chem.convert",
             json.dumps({"latex": r"\ce{CO2}"}).encode("utf-8"),
@@ -293,7 +317,7 @@ class TestPureChemProvider:
     def test_json_payload_without_latex_is_rejected(self) -> None:
         import json
 
-        provider = PureChemProvider(descriptor(id="pure-chem"))
+        provider = PureChemProvider(descriptor(id="pure-chem", version="1.0.0"))
         with pytest.raises(InvalidInputError, match="latex"):
             provider.execute(
                 "chem.convert",
@@ -303,7 +327,7 @@ class TestPureChemProvider:
             )
 
     def test_rejects_unknown_capability(self) -> None:
-        provider = PureChemProvider(descriptor(id="pure-chem"))
+        provider = PureChemProvider(descriptor(id="pure-chem", version="1.0.0"))
         with pytest.raises(ValueError):
             provider.execute(
                 "math.verbalize",
@@ -313,7 +337,7 @@ class TestPureChemProvider:
             )
 
     def test_registry_creates_pure_chem(self) -> None:
-        adapter = create_adapter(descriptor(id="pure-chem"))
+        adapter = create_adapter(descriptor(id="pure-chem", version="1.0.0"))
         assert isinstance(adapter, PureChemProvider)
 
 

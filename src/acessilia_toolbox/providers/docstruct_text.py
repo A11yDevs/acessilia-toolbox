@@ -20,7 +20,6 @@ from pydantic import BaseModel
 
 from acessilia_toolbox import __version__ as toolbox_version
 from acessilia_toolbox.core.errors import (
-    ConfigurationError,
     InvalidInputError,
     ProviderExecutionError,
     ProviderTimeoutError,
@@ -28,7 +27,11 @@ from acessilia_toolbox.core.errors import (
     UploadTooLargeError,
 )
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
-from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
+from acessilia_toolbox.core.provider import (
+    ProviderDescriptor,
+    ProviderHealth,
+    require_implemented_version,
+)
 from acessilia_toolbox.operations.text_batch import MAX_EXECUTION_SECONDS, MAX_PAYLOAD_BYTES
 from acessilia_toolbox.operations.text_normalization import (
     NormalizationRequest,
@@ -97,12 +100,7 @@ class _TextBatchProvider(ABC, Generic[RequestT, ResultT]):
     slug: ClassVar[str]
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
-        if descriptor.version != self.implemented_version:
-            raise ConfigurationError(
-                f"{descriptor.id} implements version {self.implemented_version}, "
-                f"configured {descriptor.version} (the published identity must be "
-                f"exactly {self.implemented_version})"
-            )
+        require_implemented_version(descriptor, self.implemented_version)
         self.descriptor = descriptor
 
     @abstractmethod

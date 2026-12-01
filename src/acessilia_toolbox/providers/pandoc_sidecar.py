@@ -13,7 +13,7 @@ import logging
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from time import perf_counter
-from typing import Any, ClassVar
+from typing import Any, BinaryIO, ClassVar
 
 import httpx
 
@@ -69,7 +69,7 @@ class PandocSidecarProvider:
     def execute(
         self,
         capability_id: str,
-        payload: bytes,
+        payload: bytes | BinaryIO,
         *,
         filename: str,
         media_type: str,
@@ -100,7 +100,9 @@ class PandocSidecarProvider:
             outputs=(BinaryOutput(content, self.MEDIA_TYPE, f"{stem}.{self.SUFFIX}"),),
         )
 
-    def _render(self, client: httpx.Client, payload: bytes, filename: str, lang: str) -> bytes:
+    def _render(
+        self, client: httpx.Client, payload: bytes | BinaryIO, filename: str, lang: str
+    ) -> bytes:
         label = self.LABEL
         try:
             response = client.post(

@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
-from typing import Any
+from typing import Any, BinaryIO
 
 import httpx
 
@@ -28,11 +28,15 @@ from acessilia_toolbox.core.errors import (
     ProviderUnavailableError,
 )
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
-from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
+from acessilia_toolbox.core.provider import (
+    ProviderDescriptor,
+    ProviderHealth,
+    require_implemented_version,
+)
 from acessilia_toolbox.providers.http_support import format_http_error
 
-HOMR_VERSION = "0.1.0"
-AUDIVERIS_VERSION = "0.1.0"
+# Adapter implementation identity, independent of the optional homr engine.
+HOMR_ADAPTER_VERSION = "0.1.0"
 
 SCORE_MEDIA_TYPES = ("application/vnd.recordare.musicxml+xml", "application/xml")
 
@@ -49,7 +53,10 @@ class HomrProvider:
     and ``execute`` raises a clear error instead of failing obscurely.
     """
 
+    implemented_version = HOMR_ADAPTER_VERSION
+
     def __init__(self, descriptor: ProviderDescriptor) -> None:
+        require_implemented_version(descriptor, self.implemented_version)
         self.descriptor = descriptor
 
     def execute(
@@ -91,7 +98,7 @@ class HomrProvider:
             started_at=started_at,
             completed_at=completed_at,
             duration_ms=round((perf_counter() - started_clock) * 1000),
-            version=HOMR_VERSION,
+            version=HOMR_ADAPTER_VERSION,
             configuration={
                 "capability": capability_id,
                 "output_format": output_format,
@@ -144,7 +151,7 @@ class HomrProvider:
         }
 
     def versions(self) -> dict[str, str]:
-        return {"provider": HOMR_VERSION}
+        return {"provider": HOMR_ADAPTER_VERSION}
 
     def health(self) -> ProviderHealth:
         checked_at = datetime.now(UTC)
@@ -159,7 +166,7 @@ class HomrProvider:
         return ProviderHealth(
             provider=self.descriptor.id,
             healthy=available,
-            version=HOMR_VERSION,
+            version=HOMR_ADAPTER_VERSION,
             detail=detail,
             checked_at=checked_at,
         )
@@ -184,7 +191,7 @@ class AudiverisProvider:
     def execute(
         self,
         capability_id: str,
-        payload: bytes,
+        payload: bytes | BinaryIO,
         *,
         filename: str,
         media_type: str,

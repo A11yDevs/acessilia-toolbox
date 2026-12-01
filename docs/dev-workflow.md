@@ -196,8 +196,15 @@ git diff uv.lock
 pip install -e ".[dev]"
 pytest
 ruff check src tests
-mypy src/
+mypy
 ```
+
+The default Mypy file set in `pyproject.toml` includes both `src` and
+`tests/typing`. CI uses the same default, so the adapter factory signature
+checks run locally and in CI. Passing only `src/` explicitly omits those
+compile-time contract checks. Runtime registry tests additionally verify the
+streaming/byte-only classification, including inherited flags and factory
+wrappers, without inferring method signatures from runtime protocols.
 
 The image installs dependencies from `uv.lock` with `pip --require-hashes`, and
 `uv export --locked` fails the build when the lock does not match

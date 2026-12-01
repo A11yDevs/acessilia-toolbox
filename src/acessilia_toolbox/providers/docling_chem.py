@@ -12,7 +12,7 @@ import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from time import perf_counter
-from typing import Any
+from typing import Any, BinaryIO
 
 import httpx
 
@@ -28,8 +28,6 @@ from acessilia_toolbox.providers.pure_chem import normalize_mhchem
 
 CONVERT_PATH = "/v1/convert/file"
 VERSION_KEYS = ("docling-serve", "docling_serve_version", "version")
-
-VERSION = "0.1.0"
 
 # Prompt shipped alongside the picture so the VLM focuses on chemistry.
 CHEM_PROMPT = (
@@ -50,7 +48,7 @@ class DoclingChemProvider:
     def execute(
         self,
         capability_id: str,
-        payload: bytes,
+        payload: bytes | BinaryIO,
         *,
         filename: str,
         media_type: str,

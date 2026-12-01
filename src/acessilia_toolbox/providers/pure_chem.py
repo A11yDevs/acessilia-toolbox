@@ -23,7 +23,11 @@ from typing import Any
 from acessilia_toolbox.core.errors import ProviderExecutionError
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.payload import latex_from_payload
-from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
+from acessilia_toolbox.core.provider import (
+    ProviderDescriptor,
+    ProviderHealth,
+    require_implemented_version,
+)
 
 VERSION = "1.0.0"
 
@@ -202,7 +206,10 @@ def normalize_mhchem(latex: str) -> dict[str, Any]:
 class PureChemProvider:
     """Pure-Python chemistry provider for mhchem normalization."""
 
+    implemented_version = VERSION
+
     def __init__(self, descriptor: ProviderDescriptor) -> None:
+        require_implemented_version(descriptor, self.implemented_version)
         self.descriptor = descriptor
 
     def execute(

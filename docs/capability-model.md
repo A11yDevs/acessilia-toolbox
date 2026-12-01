@@ -134,6 +134,11 @@ check them. The listing commands do not, so they can still inspect a broken
 configuration. An inconsistent configuration does not start: the
 `configuration_error` names every disagreement.
 
+Gateway mode also checks registered fixed adapter identities at startup. It
+uses no capability manifests, so this check does not validate manifest version
+constraints or query a remote VLM. It does not construct adapters or create an
+executor, artifact store or cache.
+
 - **Constraint grammar** of a manifest binding (`providers[].version`):
   - `1.32+` is a dotted numeric minimum;
   - `1.0.0` is a dotted numeric exact version, compared numerically (`1.0` equals `1.0.0`);
@@ -141,7 +146,20 @@ configuration. An inconsistent configuration does not start: the
 
   Anything else (`>=1.0`, `1.0++`, `1..0`, `1.0b+`, an empty string) is a malformed constraint. It is reported whether or not the provider is registered.
 - **Descriptors must state their version.** A registered provider must satisfy its binding. A descriptor without `version` (`unknown`) cannot. This is a behaviour change: a custom provider file that omitted the version of a pinned provider no longer starts.
-- **Fixed implementations.** An adapter that reports a fixed version in the provenance (`implemented_version`) only accepts a descriptor configured with exactly that text, its published identity: `1.0` and `1.0.0` satisfy the same constraint but are different identities. Only the text-batch providers declare it so far; the other fixed-version adapters are #211.
+- **Fixed implementations.** An adapter that reports a fixed version in the
+  provenance (`implemented_version`) only accepts that exact descriptor text:
+  `1.0` and `1.0.0` satisfy the same numeric constraint but are different
+  published identities. The text-batch providers, `pure-text`, `pure-code`,
+  `pure-accessibility`, `pure-chem`, `pure-media-inspect` and `homr` declare it.
+  Custom files use `1.0.0` for the four pure text/code/accessibility/chemistry
+  adapters, `1.1.0` for media inspection and `0.1.0` for homr.
+  These identify adapter implementations; `HOMR_ADAPTER_VERSION` does not claim
+  the installed engine/model version, whose separate fingerprint is #224.
+  `docling-chem` and `audiveris` query their remote services for execution,
+  probes and health; their configured-version fallback remains #210.
+  All providers remain available; lifecycle/deprecation decisions remain #108.
+  Follow the [deployment migration checklist](production-deployment.md#fixed-adapter-identity-migration)
+  before promoting an image with this policy, including externally mounted files.
 - **Unregistered and undeclared providers.**
   - A binding whose provider is not registered, such as an optional sidecar that is off, is not checked.
   - A registered provider that implements a capability its manifest does not declare stays executable and listed, by design (`providers` versus `declared_providers`). No constraint applies to it.
@@ -314,7 +332,10 @@ core's CI checks its SDK registry against it
 
 ### 5.2 Write the adapter
 
-The adapter implements the `ProviderAdapter` protocol:
+Every registered adapter must satisfy the `ProviderAdapter` byte-input contract.
+The following example is a byte-only adapter for a version-1 capability. It
+leaves `supports_streaming_input` unset, so the executor materializes stream
+inputs within its configured memory limit before calling `execute`:
 
 ```python
 # src/acessilia_toolbox/providers/tts.py
@@ -396,6 +417,43 @@ class TTSAdapter:
                 checked_at=checked_at,
             )
 ```
+
+#### Optional streaming and capability-version support
+
+The protocols in `core.provider` describe the supported execution signatures:
+
+| Protocol | `payload` accepted by `execute` | Extra keyword |
+|---|---|---|
+| `ProviderAdapter` | `bytes` | None |
+| `StreamingProviderAdapter` | `bytes \| BinaryIO` | None |
+| `VersionedProviderAdapter` | `bytes` | `capability_version: int = 1` |
+| `VersionedStreamingProviderAdapter` | `bytes \| BinaryIO` | `capability_version: int = 1` |
+
+Streaming support is additive: every adapter must still accept `bytes`.
+Declare `supports_streaming_input = True` only when `execute` actually handles
+both representations. Retained streams remain caller-owned and must not be
+closed by the adapter. If the implementation needs complete bytes, leave the
+flag unset or `False` and use the executor's bounded materialization rather
+than reading the stream without a limit inside the adapter. The limit is
+configured by `TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES` (64 MiB by default).
+
+Adapters registered for capability versions above 1 must accept the optional
+`capability_version` keyword and implement those versions. The dispatcher passes
+the selected manifest version explicitly only when it exceeds 1; version-1
+calls omit the keyword. An adapter supporting both extensions must implement
+the combined signature in `VersionedStreamingProviderAdapter`.
+
+These protocols are structural: adapters do not need to inherit from them.
+Only the legacy `ProviderAdapter` supports runtime `isinstance` checks, which
+verify member presence rather than signatures. Optional extension protocols
+are for static checking; runtime dispatch uses the streaming flag and selected
+manifest rather than protocol checks.
+
+When registering an adapter, add its factory to the appropriate typed tuples in
+`tests/typing/provider_adapters.py`. The default `mypy` command checks their
+signatures, while `tests/unit/test_provider_adapter_contracts.py` checks that
+the classification covers `ADAPTERS`, including inherited streaming flags and
+factory wrappers. See the [developer workflow](dev-workflow.md).
 
 ### 5.3 Register the adapter in the `ADAPTERS` dict
 

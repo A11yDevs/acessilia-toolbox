@@ -8,7 +8,7 @@ flattens recognized text spans into the ``document.ocr`` shape, mirroring
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, BinaryIO
 
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.providers.mineru import MineruProvider
@@ -21,7 +21,7 @@ class MineruOcrProvider(MineruProvider):
     def execute(
         self,
         capability_id: str,
-        payload: bytes,
+        payload: bytes | BinaryIO,
         *,
         filename: str,
         media_type: str,

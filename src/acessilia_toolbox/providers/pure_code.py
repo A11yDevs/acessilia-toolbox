@@ -13,7 +13,11 @@ from time import perf_counter
 from typing import Any
 
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
-from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
+from acessilia_toolbox.core.provider import (
+    ProviderDescriptor,
+    ProviderHealth,
+    require_implemented_version,
+)
 
 VERSION = "1.0.0"
 
@@ -171,7 +175,10 @@ def _normalize_code(code: str, language: str = "") -> dict[str, Any]:
 class PureCodeProvider:
     """Pure-Python code normalization provider."""
 
+    implemented_version = VERSION
+
     def __init__(self, descriptor: ProviderDescriptor) -> None:
+        require_implemented_version(descriptor, self.implemented_version)
         self.descriptor = descriptor
 
     def execute(

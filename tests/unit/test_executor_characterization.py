@@ -12,7 +12,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 from unittest.mock import Mock
 
 import pytest
@@ -224,12 +224,18 @@ def test_preparation_precedes_bounded_materialization_and_cache_lookup(monkeypat
 
 
 class VersionRecordingProvider:
+    supports_streaming_input = True
+
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
         self.kwargs: list[dict[str, Any]] = []
+        self.payloads: list[bytes | BinaryIO] = []
 
-    def execute(self, capability_id: str, payload: bytes, **kwargs: Any) -> ExtractionResult:
+    def execute(
+        self, capability_id: str, payload: bytes | BinaryIO, **kwargs: Any
+    ) -> ExtractionResult:
         self.kwargs.append(dict(kwargs))
+        self.payloads.append(payload)
         now = datetime.now(UTC)
         return ExtractionResult(
             document={"ok": True},
@@ -245,14 +251,22 @@ class VersionRecordingProvider:
 
 
 @pytest.mark.parametrize(("version", "expected"), [(1, None), (2, 2)])
-def test_capability_version_is_forwarded_only_above_one(version: int, expected: int | None) -> None:
+@pytest.mark.parametrize("streamed", [False, True], ids=["bytes", "stream"])
+def test_capability_version_is_forwarded_only_above_one(
+    version: int, expected: int | None, streamed: bool
+) -> None:
     descriptor = ProviderDescriptor(
         id="docling", capabilities=["document.structure.extract"]
     )
     provider = VersionRecordingProvider(descriptor)
     executor = executor_for(manifest_for(version=version), provider, descriptor=descriptor)
 
-    execute(executor)
+    payload = BytesIO(PAYLOAD) if streamed else PAYLOAD
+    execute(executor, payload=payload)
+
+    assert provider.payloads[0] is payload
+    if isinstance(payload, BytesIO):
+        assert not payload.closed
 
     kwargs = provider.kwargs[0]
     if expected is None:
