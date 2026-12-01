@@ -1,23 +1,12 @@
 """The stdio JSON-RPC decoder refuses ambiguity and keeps serving later lines."""
 
-import io
 import json
 from unittest.mock import Mock
 
 import pytest
 from scripts import mcp_server
+from tests.fixtures.parameters import exchange_stdio as exchange
 from tests.fixtures.parameters import nested, recording_mcp
-
-
-def exchange(monkeypatch, lines, server=None):
-    server = server or Mock(list_tools=Mock(return_value=[]))
-    monkeypatch.setattr(mcp_server, "_build_server", lambda: server)
-    monkeypatch.setattr(mcp_server.sys, "stdin", io.StringIO("\n".join(lines) + "\n"))
-    output = io.StringIO()
-    monkeypatch.setattr(mcp_server.sys, "stdout", output)
-    mcp_server.main_stdio()
-    return [json.loads(line) for line in output.getvalue().splitlines()]
-
 
 LIST = '{"jsonrpc":"2.0","id":42,"method":"tools/list"}'
 

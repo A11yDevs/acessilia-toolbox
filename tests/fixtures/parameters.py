@@ -2,13 +2,31 @@
 
 from __future__ import annotations
 
+import io
+import json
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
+
+from scripts import mcp_server
 
 from acessilia_toolbox.api.mcp import ToolboxMCPServer
 from acessilia_toolbox.core.capability import CapabilityManifest, CapabilityRegistry
 from acessilia_toolbox.core.provider import ProviderRegistry
 from tests.fixtures.execution import MANIFEST
+
+
+def exchange_stdio(
+    monkeypatch: Any, lines: list[str], server: Any = None
+) -> list[dict[str, Any]]:
+    """Run ``scripts.mcp_server.main_stdio`` over synthetic stdin lines."""
+    target = server or Mock(list_tools=Mock(return_value=[]))
+    monkeypatch.setattr(mcp_server, "_build_server", lambda: target)
+    monkeypatch.setattr(mcp_server.sys, "stdin", io.StringIO("\n".join(lines) + "\n"))
+    output = io.StringIO()
+    monkeypatch.setattr(mcp_server.sys, "stdout", output)
+    mcp_server.main_stdio()
+    return [json.loads(line) for line in output.getvalue().splitlines()]
 
 
 def nested(depth: int) -> dict[str, Any]:

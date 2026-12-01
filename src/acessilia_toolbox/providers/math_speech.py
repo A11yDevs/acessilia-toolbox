@@ -157,11 +157,20 @@ class MathSpeechProvider:
             ) from exc
 
         if response.status_code in (400, 413):
-            # The sidecar's detail names the error code, never the expression.
-            raise InvalidInputError(
-                f"math-speech rejected the expression: {_detail(response)}",
-                provider=self.descriptor.id,
-            )
+            # Only forward known safe sidecar error codes/identifiers in the
+            # public InvalidInputError message; unexpected upstream or proxy
+            # diagnostics are logged internally instead of reaching callers.
+            safe_detail = _safe_4xx_detail(response)
+            if safe_detail is None:
+                LOG.warning(
+                    "math-speech rejected expression with unexpected %s detail: %s",
+                    response.status_code,
+                    _detail(response),
+                )
+                message = "math-speech rejected the expression"
+            else:
+                message = f"math-speech rejected the expression: {safe_detail}"
+            raise InvalidInputError(message, provider=self.descriptor.id)
         if response.status_code == 503:
             raise ProviderUnavailableError(
                 f"math-speech is not ready: {_detail(response)}",
@@ -246,6 +255,52 @@ def _field(answer: Mapping[str, Any], name: str, provider: str) -> str:
     if not isinstance(value, str):
         raise ProviderExecutionError(f"math-speech response lacks '{name}'", provider=provider)
     return value
+
+
+_KNOWN_4XX_CODES = frozenset(
+    {
+        "invalid_json",
+        "invalid_latex",
+        "invalid_mathml",
+        "invalid_parameter",
+        "invalid_preference",
+        "body_too_large",
+        "expression_too_large",
+    }
+)
+# Explicit allowlist of safe public reasons per 4xx code (no generic regex).
+# Any other suffix is logged internally and stripped down to the known code so
+# arbitrary upstream tokens, identifiers, or proxy text cannot reach callers.
+_SAFE_4XX_REASONS: Mapping[str, frozenset[str]] = {
+    "invalid_latex": frozenset({"MissingCloseBrace", "TeX error"}),
+}
+
+
+def _safe_4xx_detail(response: httpx.Response) -> str | None:
+    """Return a known safe 4xx error code/reason from math-speech, or None."""
+    try:
+        data = response.json()
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    raw = data.get("detail")
+    if not isinstance(raw, str):
+        return None
+    raw = raw.strip()
+    if raw in _KNOWN_4XX_CODES:
+        return raw
+    if ":" not in raw:
+        return None
+    code, reason = (part.strip() for part in raw.split(":", 1))
+    if code not in _KNOWN_4XX_CODES:
+        return None
+    if reason in _SAFE_4XX_REASONS.get(code, frozenset()):
+        return f"{code}: {reason}"
+    # Known error code with an unapproved reason suffix: log the raw detail
+    # internally and expose only the safe error code.
+    LOG.warning("math-speech %s rejected with unsanitized reason: %s", code, raw[:500])
+    return code
 
 
 def _detail(response: httpx.Response) -> str:
