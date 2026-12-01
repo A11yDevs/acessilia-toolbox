@@ -73,8 +73,8 @@ DEFAULTS: dict[str, Any] = {
     "table_max_tokens": 6000,
     "table_hint_chars": 6000,
     "table_max_samples": 8,
-    # How long a chat of the VLM gateway waits for a slot; None means
-    # timeout_seconds, 0 means no wait.
+    # How long a request waits for a slot (gateway chat and synchronous
+    # capability calls); None means timeout_seconds, 0 means no wait.
     "slot_wait_seconds": None,
 }
 
@@ -457,6 +457,20 @@ class OpenAiCompatibleVlmProvider:
 
     # -- transport ------------------------------------------------------------
 
+    def _acquire_slot(self) -> None:
+        """Take a provider slot with the same bounded wait as the chat relay."""
+        wait = self.slot_wait_seconds
+        acquired = (
+            self._slots.acquire(timeout=wait)
+            if wait > 0
+            else self._slots.acquire(blocking=False)
+        )
+        if not acquired:
+            raise ProviderTimeoutError(
+                f"{self.descriptor.id} had no free slot within {wait:g}s",
+                provider=self.descriptor.id,
+            )
+
     def _chat(
         self,
         content: list[dict[str, Any]],
@@ -477,20 +491,22 @@ class OpenAiCompatibleVlmProvider:
             body["top_logprobs"] = logprobs
 
         provider = self.descriptor.id
-        with self._slots:
-            try:
-                with self._client() as client:
-                    response = client.post(CHAT_PATH, json=body)
-            except httpx.TimeoutException as exc:
-                raise ProviderTimeoutError(
-                    f"{provider} did not answer within {self.descriptor.timeout_seconds}s",
-                    provider=provider,
-                ) from exc
-            except httpx.RequestError as exc:
-                raise ProviderUnavailableError(
-                    f"{provider} is not reachable at {self.base_url}: {exc}",
-                    provider=provider,
-                ) from exc
+        self._acquire_slot()
+        try:
+            with self._client() as client:
+                response = client.post(CHAT_PATH, json=body)
+        except httpx.TimeoutException as exc:
+            raise ProviderTimeoutError(
+                f"{provider} did not answer within {self.descriptor.timeout_seconds}s",
+                provider=provider,
+            ) from exc
+        except httpx.RequestError as exc:
+            raise ProviderUnavailableError(
+                f"{provider} is not reachable at {self.base_url}: {exc}",
+                provider=provider,
+            ) from exc
+        finally:
+            self._slots.release()
 
         if response.status_code == 400 and _CONTEXT_ERROR.search(response.text):
             raise InvalidInputError(
@@ -544,7 +560,7 @@ class OpenAiCompatibleVlmProvider:
 
 
 def _slot_wait_seconds(descriptor: ProviderDescriptor, value: Any) -> float:
-    """The gateway's wait for a slot, checked when the adapter is built."""
+    """The request's bounded wait for a slot, checked when the adapter is built."""
     if value is None:
         return descriptor.timeout_seconds
     try:

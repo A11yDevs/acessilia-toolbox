@@ -203,7 +203,7 @@ operation identities would be independent in additional processes.
 |---|---|---|
 | `TOOLBOX_MAX_CONCURRENT_EXECUTIONS` | Default 4, minimum 1, per full API process. Admits owner requests on `POST /v1/capabilities/{id}:execute` and `POST /v1/artifacts`; exhaustion returns 503 without waiting. Dedicated `/v1/datasets/*` routes, VLM chat, CLI and MCP are outside this admission limit. Dedicated dataset routes also bypass the named-operation registry. Identical named retries join asynchronously without another provider slot, after verifying their supplied input. | [app.py](../src/acessilia_toolbox/api/app.py), [rest.py](../src/acessilia_toolbox/api/rest.py) |
 | Threadpool | Runs synchronous provider/storage work, including HTTP waits. The admission semaphore does not configure its size. Multipart parsing/spooling and retry input preparation are not a host memory budget. | [blocking.py](../src/acessilia_toolbox/api/blocking.py), [rest.py](../src/acessilia_toolbox/api/rest.py) |
-| VLM `max_concurrency` | One semaphore per provider id in a process, shared by its adapter instances and chat routes. Different providers, processes and replicas have independent semaphores. Chat slot waits use `slot_wait_seconds`; synchronous capability calls wait on the semaphore without that acquisition deadline. | [openai_vlm.py](../src/acessilia_toolbox/providers/openai_vlm.py), [vlm_gateway.py](../src/acessilia_toolbox/api/vlm_gateway.py) |
+| VLM `max_concurrency` | One semaphore per provider id in a process, shared by its adapter instances and chat routes. Different providers, processes and replicas have independent semaphores. Chat and synchronous capability slot waits use `slot_wait_seconds`; `0` means no wait, and an expired wait raises a typed timeout. | [openai_vlm.py](../src/acessilia_toolbox/providers/openai_vlm.py), [vlm_gateway.py](../src/acessilia_toolbox/api/vlm_gateway.py) |
 | Central gateway | Coordinates environments only when all their model traffic uses the same gateway process and provider id. Adding another gateway creates another local limiter. | [gateway runbook](../deploy/vlm-gateway/README.md) |
 | Operation registry | Process-local named execution/retry/cancellation state. It is neither a durable queue nor distributed idempotency; route a retry or cancellation to its owner process. Dedicated `/v1/datasets/*` routes bypass this registry. Terminal retention, waiters and preparation budgets remain #182. | [operations.py](../src/acessilia_toolbox/core/operations.py) |
 | Host resources | No aggregate host RAM/VRAM budget is enforced by these semaphores. Container limits are another layer; adding replicas increases aggregate concurrency. | [production Compose](../docker-compose.production.yml), [production deployment](production-deployment.md) |
@@ -272,11 +272,10 @@ call. Dedicated `/v1/datasets/*` routes are not named operations and do not join
 retries or support cancellation through this registry. Request cleanup waits for
 blocking work to release owned streams and slots; shared artifacts/cache values
 are not deleted because of cancellation. A capability thread waiting for VLM
-capacity keeps its admission slot until that blocking call returns, even after
-the caller disconnects; without an acquisition deadline, a saturated VLM can
-delay unrelated capabilities (#244). This is distinct from the chat relay's
-immediate upstream connection cleanup and from durable job cancellation. See
-[API operations](api.md) and
+capacity keeps its admission slot until the bounded `slot_wait_seconds` wait
+returns or expires; expiry raises a typed timeout and releases admission. This
+is distinct from the chat relay's immediate upstream connection cleanup and
+from durable job cancellation. See [API operations](api.md) and
 [operations.py](../src/acessilia_toolbox/core/operations.py).
 
 ### Replicas and shared infrastructure

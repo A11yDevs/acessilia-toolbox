@@ -239,7 +239,7 @@ Provider `config` keys:
 | `page_sampling` | `{}` | Extra sampling keys for page requests, in the server's own naming (`repeat_penalty` for llama-server, `repetition_penalty` for vLLM) |
 | `table_max_tokens`, `table_hint_chars` | 6000, 6000 | Output limit of each table generation and per-hint cut |
 | `table_max_samples` | 8 | Largest `samples` a request may ask for |
-| `slot_wait_seconds` | `timeout_seconds` | How long a chat of the [VLM gateway](api.md#vlm-chat-gateway) waits for a slot before a 504 |
+| `slot_wait_seconds` | `timeout_seconds` | How long a [VLM gateway](api.md#vlm-chat-gateway) chat or synchronous capability call waits for a slot before a timeout |
 
 `table.recognize` exists to test the table specialist, which the Dr.DocBench
 experiments rejected (TEDS 69.13 to 64.75 with Qwen3-VL-32B) without isolating
@@ -297,9 +297,9 @@ sides must change together:
   or a second model loaded beside it, pushed the weights into swap and
   stalled every request.
 
-The limiter is the queue. A capability request waits for a slot with no time
-limit; a gateway chat waits up to `slot_wait_seconds` (1800 s). Either then
-gets `timeout_seconds` (600 s) at the server.
+The limiter is the queue. A capability request and a gateway chat both wait up
+to `slot_wait_seconds` (1800 s) for a slot. Either then gets
+`timeout_seconds` (600 s) at the server.
 
 On this host the server reads an image in about 33 s and generates 3 to 5
 tokens/s (about 3 with both slots busy). The server sends nothing until the

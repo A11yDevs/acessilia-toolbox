@@ -183,7 +183,7 @@ e identidades de operação independentes.
 |---|---|---|
 | `TOOLBOX_MAX_CONCURRENT_EXECUTIONS` | Padrão 4, mínimo 1, por processo da API completa. Admite requisições donas em `POST /v1/capabilities/{id}:execute` e `POST /v1/artifacts`; responde 503 sem espera quando esgotado. Rotas dedicadas `/v1/datasets/*`, chat VLM, CLI e MCP ficam fora deste limite de admissão. As rotas dedicadas de datasets também não participam do registro de operações nomeadas. Repetições nomeadas idênticas aguardam assincronamente, sem outro slot, após verificar o conteúdo fornecido. | [app.py](../src/acessilia_toolbox/api/app.py), [rest.py](../src/acessilia_toolbox/api/rest.py) |
 | Threadpool | Executa trabalho síncrono de providers e storage, incluindo esperas HTTP. O semáforo de admissão não define seu tamanho. Parsing/spooling multipart e preparação de entradas repetidas não constituem um orçamento de memória do host. | [blocking.py](../src/acessilia_toolbox/api/blocking.py), [rest.py](../src/acessilia_toolbox/api/rest.py) |
-| VLM `max_concurrency` | Um semáforo por id de provider no processo, compartilhado por adapters e chats. Providers, processos e réplicas distintos têm semáforos independentes. Chat usa `slot_wait_seconds`; capacidades síncronas aguardam o semáforo sem esse prazo de aquisição. | [openai_vlm.py](../src/acessilia_toolbox/providers/openai_vlm.py), [vlm_gateway.py](../src/acessilia_toolbox/api/vlm_gateway.py) |
+| VLM `max_concurrency` | Um semáforo por id de provider no processo, compartilhado por adapters e chats. Providers, processos e réplicas distintos têm semáforos independentes. Chat e capacidades síncronas usam `slot_wait_seconds` na espera por slot; `0` significa sem espera, e o prazo esgotado gera timeout tipado. | [openai_vlm.py](../src/acessilia_toolbox/providers/openai_vlm.py), [vlm_gateway.py](../src/acessilia_toolbox/api/vlm_gateway.py) |
 | Gateway central | Coordena ambientes somente quando todo o tráfego de modelo usa o mesmo processo e id de provider. Outro gateway cria outro limitador local. | [Runbook do gateway](../deploy/vlm-gateway/README.md) |
 | Registro de operações | Estado local de execução, repetição e cancelamento nomeados. Não é fila durável nem idempotência distribuída. Repetições e cancelamentos precisam chegar ao processo dono da operação. Rotas dedicadas `/v1/datasets/*` não passam por esse registro. Retenção, aguardantes e orçamentos de preparação continuam em #182. | [operations.py](../src/acessilia_toolbox/core/operations.py) |
 | Recursos do host | Os semáforos não impõem orçamento agregado de RAM/VRAM. Limites de contêiner são outra camada; réplicas aumentam a concorrência agregada. | [Compose de produção](../docker-compose.production.yml), [Deployment de produção](production-deployment.md) |
@@ -251,11 +251,10 @@ síncrona de provider já em andamento. Rotas dedicadas `/v1/datasets/*` não s�
 operações nomeadas e não participam de retries nem do cancelamento por esse
 registro. A limpeza espera o trabalho bloqueante liberar streams e slots; o
 cancelamento não apaga artefatos ou caches compartilhados. Uma thread de
-capacidade aguardando vaga VLM mantém seu slot de admissão até a chamada
-bloqueante retornar, mesmo após a desconexão do chamador; sem prazo de
-aquisição, um VLM saturado pode atrasar capacidades não relacionadas (#244).
-Isso difere da limpeza imediata da conexão upstream do chat e de cancelamento
-durável de jobs. Veja a [API](api.md) e
+capacidade aguardando vaga VLM mantém seu slot de admissão até a espera
+limitada por `slot_wait_seconds` retornar ou expirar; a expiração gera timeout
+tipado e libera a admissão. Isso difere da limpeza imediata da conexão upstream
+do chat e de cancelamento durável de jobs. Veja a [API](api.md) e
 [operations.py](../src/acessilia_toolbox/core/operations.py).
 
 ### Réplicas e infraestrutura compartilhada
