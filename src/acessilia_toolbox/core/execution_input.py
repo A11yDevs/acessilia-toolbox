@@ -17,6 +17,7 @@ from acessilia_toolbox.core.capability import CapabilityManifest
 from acessilia_toolbox.core.dispatch import (
     AdapterFactory,
     ProviderDispatch,
+    provider_versions,
     query_provider_versions,
     resolve_provider,
 )
@@ -144,15 +145,13 @@ def prepare_execution_input(
             )
             orient_adapter = orient_dispatch.adapter
             orient_desc = orient_dispatch.descriptor
-            orient_probe = query_provider_versions(
-                orient_adapter,
-                capability_id="image.page.orient",
-                parameters={"return_image": True},
-            )
+            # Optional auto_rotate preprocessing uses provider_versions() so a
+            # transient /version refresh outage keeps the primary extractor's
+            # cache key stable while direct image.page.orient calls stay strict.
             preprocessing.update(
                 provider=orient_desc.id,
-                provider_version=orient_probe.queried_version or "unknown",
-                model_versions=dict(orient_probe.components),
+                provider_version=orient_desc.version,
+                model_versions=provider_versions(orient_adapter),
                 configuration_hash=fingerprint_parameters(
                     {"endpoint": orient_desc.endpoint, "config": orient_desc.config}
                 ),
