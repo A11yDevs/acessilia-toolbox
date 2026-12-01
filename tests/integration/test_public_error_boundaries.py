@@ -4,6 +4,7 @@ import json
 from threading import BoundedSemaphore
 
 import pytest
+from botocore.exceptions import ClientError, NoCredentialsError
 from fastapi.testclient import TestClient
 from tests.fixtures.operation_requests import (
     ENDPOINT,
@@ -58,29 +59,55 @@ def test_parameter_refusal_releases_the_operation_and_execution_slot(operation_c
     assert len(app.state.test_calls) == 1
 
 
-@pytest.mark.parametrize("action", ["upload", "metadata", "download", "execute-reference"])
-def test_s3_public_http_errors_do_not_contain_backend_details(artifact_client, monkeypatch, action):
+@pytest.mark.parametrize("action", [
+    "upload", "metadata", "download", "execute-reference", "execute-inline",
+])
+@pytest.mark.parametrize("failure,status,code", [
+    ("communication", 503, "provider_unavailable"),
+    ("credentials", 500, "configuration_error"),
+    ("access", 500, "configuration_error"),
+    ("request", 502, "provider_execution_failed"),
+    ("internal", 500, "internal_error"),
+])
+def test_s3_public_http_errors_do_not_contain_backend_details(
+    artifact_client, monkeypatch, action, failure, status, code,
+):
     s3 = s3_store()
     ref = s3.put(b"%PDF-test", filename="input.pdf", media_type=PDF)
     artifact_client.app.state.store = artifact_client.app.state.executor._store = s3
 
     def failed(**kwargs):
-        raise ConnectionError(PRIVATE)
+        if failure == "communication":
+            raise ConnectionError(PRIVATE)
+        if failure == "credentials":
+            raise NoCredentialsError()
+        if failure in {"access", "request"}:
+            raise ClientError({"Error": {
+                "Code": "AccessDenied" if failure == "access" else "InvalidRequest",
+                "Message": PRIVATE,
+            }}, "StorageOperation")
+        raise TypeError(PRIVATE)
 
-    method = "put_object" if action == "upload" else (
+    method = "put_object" if action in {"upload", "execute-inline"} else (
         "head_object" if action == "metadata" else "get_object"
     )
     monkeypatch.setattr(s3._client, method, failed)
     probe = TestClient(artifact_client.app, raise_server_exceptions=False)
     if action == "upload":
         response = probe.post("/v1/artifacts", files={"file": ("input.pdf", b"new", PDF)})
+    elif action == "execute-inline":
+        response = probe.post(ENDPOINT, files={"file": ("input.pdf", b"%PDF-test", PDF)})
     elif action == "execute-reference":
         response = probe.post(ENDPOINT, data={"artifact_id": ref.artifact_id})
     else:
         suffix = "/metadata" if action == "metadata" else ""
         response = probe.get(f"/v1/artifacts/{ref.artifact_id}{suffix}")
-    assert response.status_code == 503
-    assert response.json()["code"] == "provider_unavailable"
+    if action == "execute-inline" and failure == "communication":
+        assert response.status_code == 200
+        assert response.json()["artifacts"][0]["uri"] is None
+    else:
+        assert response.status_code == status
+        assert response.json()["code"] == code
     assert PRIVATE not in response.text
     assert "private.test" not in response.text and "secret" not in response.text
 
@@ -131,17 +158,20 @@ def test_bad_parameters_do_not_resolve_or_hash_inputs(operation_client, monkeypa
 
 @pytest.mark.parametrize("stage", ["head_bucket", "put_object"])
 @pytest.mark.parametrize("mode", ["primary", "disabled", "local", "shared"])
+@pytest.mark.parametrize("configuration", [False, True])
 def test_s3_readiness_logs_and_http_are_private(
-    artifact_client, store, monkeypatch, caplog, stage, mode,
+    artifact_client, store, monkeypatch, caplog, stage, mode, configuration,
 ):
     from acessilia_toolbox.providers import storage
 
     s3 = s3_store()
-    error = ConnectionError(PRIVATE)
-    error.response = {
+    response = {
         "Error": {"Code": "AccessDenied", "Message": PRIVATE},
         "ResponseMetadata": {"HTTPStatusCode": 403},
     }
+    error = ClientError(response, "StorageOperation") if configuration else ConnectionError(PRIVATE)
+    if not configuration:
+        error.response = response
     calls = []
 
     def failed(**kwargs):
@@ -154,12 +184,15 @@ def test_s3_readiness_logs_and_http_are_private(
     effective = s3 if mode == "primary" else FailoverArtifactStore(s3, store, fallback_mode=mode)
     artifact_client.app.state.store = artifact_client.app.state.executor._store = effective
     response = artifact_client.get("/v1/ready")
-    ready = mode in {"local", "shared"}
+    ready = not configuration and mode in {"local", "shared"}
     assert response.status_code == (200 if ready else 503)
     assert response.json()["checks"]["storage"] is ready
     assert PRIVATE not in response.text and PRIVATE not in caplog.text
     assert "storage readiness probe failed" in caplog.text
-    assert "AccessDenied" in caplog.text and "403" in caplog.text
+    if configuration:
+        assert "AccessDenied" in caplog.text and "403" in caplog.text
+    else:
+        assert "kind=communication" in caplog.text and "code=unclassified" in caplog.text
     assert not any(record.exc_info for record in caplog.records)
     assert artifact_client.get("/v1/ready").json() == response.json()
     assert len(calls) == 1

@@ -8,7 +8,7 @@ from io import BytesIO
 import pytest
 from tests.fixtures.storage import s3_store
 
-from acessilia_toolbox.core.errors import ProviderUnavailableError
+from acessilia_toolbox.core.errors import ConfigurationError
 from acessilia_toolbox.providers import storage
 from acessilia_toolbox.providers.storage import (
     FailoverArtifactStore,
@@ -47,7 +47,7 @@ def test_failover_readiness_matches_bytes_and_stream_writes(
     primary._client.writable = primary_writable
     fallback._client.writable = fallback_writable
     store = FailoverArtifactStore(primary, fallback, fallback_mode=mode)
-    expected = primary_writable or (mode in {"local", "shared"} and fallback_writable)
+    expected = primary_writable
 
     result = storage_readiness(store)
 
@@ -59,17 +59,14 @@ def test_failover_readiness_matches_bytes_and_stream_writes(
     assert storage_ready(store) is expected
     assert (primary._client.put_calls, fallback._client.put_calls) == calls
     # Only a backend that can serve writes is considered after primary failure.
-    assert fallback._client.head_calls == int(not primary_writable and mode != "disabled")
-    if mode == "disabled":
-        assert "readiness is served by fallback" not in caplog.text
-    elif not primary_writable and fallback_writable:
-        assert "readiness is served by fallback" in caplog.text
+    assert fallback._client.head_calls == 0
+    assert "readiness is served by fallback" not in caplog.text
 
     for write, payload in [(store.put, b"bytes"), (store.put_stream, BytesIO(b"stream"))]:
         if expected:
             assert write(payload).size > 0
         else:
-            with pytest.raises(ProviderUnavailableError):
+            with pytest.raises(ConfigurationError):
                 write(payload)
 
     assert store.get(existing.artifact_id) == b"already in backup"
@@ -123,12 +120,12 @@ def test_filesystem_probe_failure_is_cached_without_exposing_exception(tmp_path,
 
 
 @pytest.mark.parametrize("mode", ["disabled", "local", "shared"])
-@pytest.mark.parametrize("primary_writable", [False, True])
+@pytest.mark.parametrize("primary_available", [False, True])
 def test_unwritable_filesystem_fallback_cannot_make_storage_ready(
-    tmp_path, monkeypatch, mode, primary_writable,
+    tmp_path, monkeypatch, mode, primary_available,
 ):
     primary = s3_store()
-    primary._client.writable = primary_writable
+    primary._client.available = primary_available
     fallback = FilesystemArtifactStore(tmp_path)
     calls = []
 
@@ -138,9 +135,9 @@ def test_unwritable_filesystem_fallback_cannot_make_storage_ready(
 
     monkeypatch.setattr(storage.tempfile, "mkstemp", denied)
     result = storage_readiness(FailoverArtifactStore(primary, fallback, fallback_mode=mode))
-    assert result.ready is primary_writable
-    assert result.write_backend == ("s3" if primary_writable else None)
-    assert len(calls) == int(not primary_writable and mode != "disabled")
+    assert result.ready is primary_available
+    assert result.write_backend == ("s3" if primary_available else None)
+    assert len(calls) == int(not primary_available and mode != "disabled")
 
 
 def test_repeated_s3_probes_preserve_objects_and_existing_metadata(monkeypatch):
@@ -169,7 +166,7 @@ def test_failover_cache_covers_loss_recovery_and_both_backends_down(monkeypatch,
     initial = storage_readiness(store)
     assert initial.ready
 
-    primary._client.writable = False
+    primary._client.available = False
     clock[0] += 4.9
     assert storage_readiness(store) is initial
     assert primary._client.head_calls == 1
@@ -178,7 +175,7 @@ def test_failover_cache_covers_loss_recovery_and_both_backends_down(monkeypatch,
     assert outage.ready is (mode != "disabled")
     assert outage.unavailability_code == ("write_unavailable" if mode == "disabled" else None)
 
-    primary._client.writable = True
+    primary._client.available = True
     assert storage_readiness(store) is outage
     clock[0] += 5.0
     recovered = storage_readiness(store)

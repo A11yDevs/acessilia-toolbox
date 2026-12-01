@@ -4,11 +4,14 @@ import asyncio
 from io import BytesIO
 
 import pytest
+from botocore.exceptions import ClientError, ResponseStreamingError
 from tests.fixtures.storage import MissingObjectError, s3_store
 
 from acessilia_toolbox.core.errors import (
     ArtifactNotFoundError,
+    ConfigurationError,
     InvalidInputError,
+    ProviderExecutionError,
     ProviderUnavailableError,
 )
 from acessilia_toolbox.core.fingerprint import fingerprint_bytes
@@ -50,7 +53,7 @@ def test_s3_failure_messages_and_logs_are_safe(monkeypatch, caplog, action):
 @pytest.mark.parametrize("action", ["get", "copy_to"])
 def test_stream_read_failures_are_sanitized(monkeypatch, caplog, action):
     store = s3_store()
-    error = OSError(PRIVATE)
+    error = ResponseStreamingError(error=PRIVATE)
 
     class Body:
         closed = False
@@ -109,17 +112,16 @@ def test_bounded_copy_validation_is_not_an_outage():
 @pytest.mark.parametrize("known", [False, True])
 def test_s3_logs_keep_only_safe_error_codes_and_numeric_status(monkeypatch, caplog, known):
     store = s3_store()
-    error = ConnectionError(PRIVATE)
-    error.response = {
+    error = ClientError({
         "Error": {"Code": "AccessDenied" if known else PRIVATE, "Message": PRIVATE},
         "ResponseMetadata": {"HTTPStatusCode": 403 if known else PRIVATE},
-    }
+    }, "HeadObject")
 
     def failed(**kwargs):
         raise error
 
     monkeypatch.setattr(store._client, "head_object", failed)
-    with pytest.raises(ProviderUnavailableError) as caught:
+    with pytest.raises(ConfigurationError if known else ProviderExecutionError) as caught:
         store.exists(ARTIFACT)
     assert caught.value.__cause__ is error
     assert PRIVATE not in caplog.text
@@ -156,7 +158,8 @@ def test_s3_body_ownership_and_primary_failure_are_preserved(
     monkeypatch, caplog, action, failed_read, failed_close,
 ):
     store = s3_store()
-    read_error, close_error = OSError(PRIVATE), OSError("private close failure")
+    read_error = ResponseStreamingError(error=PRIVATE)
+    close_error = ConnectionError("private close failure")
 
     class Body(BytesIO):
         def read(self, *args):
@@ -193,8 +196,7 @@ def test_s3_body_ownership_and_primary_failure_are_preserved(
 
 def test_conditional_metadata_lookup_failure_has_a_write_message(monkeypatch):
     store = s3_store()
-    conflict = Exception("conflict")
-    conflict.response = {"Error": {"Code": "PreconditionFailed"}}
+    conflict = ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
     original = ConnectionError(PRIVATE)
 
     def put(**kwargs):

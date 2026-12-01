@@ -1,15 +1,16 @@
 from io import BytesIO
 
 import pytest
+from botocore.exceptions import ClientError
 from tests.fixtures.storage import FakeS3Client
 
-from acessilia_toolbox.core.errors import ProviderUnavailableError
+from acessilia_toolbox.core.errors import ConfigurationError, ProviderUnavailableError
 from acessilia_toolbox.providers.storage import S3ArtifactStore
 
 
-class ConflictError(Exception):
+class ConflictError(ClientError):
     def __init__(self, code):
-        self.response = {"Error": {"Code": code}}
+        super().__init__({"Error": {"Code": code}}, "PutObject")
 
 
 def _put(store, streamed, **kwargs):
@@ -52,7 +53,8 @@ def test_conditional_write_retries_only_conflicts(
         assert ref.size == 4
         assert store.get(ref.artifact_id) == b"data"
     else:
-        with pytest.raises(ProviderUnavailableError):
+        expected = ConfigurationError if codes == ["AccessDenied"] else ProviderUnavailableError
+        with pytest.raises(expected):
             _put(store, streamed)
     assert store._client.calls == expected_calls
 

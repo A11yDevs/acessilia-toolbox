@@ -117,7 +117,7 @@ production, configure a password via `VALKEY_URL=redis://:password@host:6379`.
 | `MINIO_ACCESS_KEY` | `change-me` | **Replace** with a real key |
 | `MINIO_SECRET_KEY` | `change-me-too` | **Replace** with a real secret |
 | `ARTIFACT_FALLBACK_SOURCE` | `artifact-fallback` | Named volume or host path for filesystem failover; use a shared mount for replicas on different hosts |
-| `TOOLBOX_ARTIFACT_FALLBACK_MODE` | `disabled` | `disabled` propagates S3 write failures (inline-only results are still returned, without a persisted location); `local` permits single-instance fallback; `shared` declares a filesystem accessible by all replicas |
+| `TOOLBOX_ARTIFACT_FALLBACK_MODE` | `disabled` | `disabled` propagates classified S3 availability failures (inline-only results remain usable); `local` permits single-instance fallback; `shared` declares a filesystem accessible by all replicas. Configuration, request and internal failures stop in all modes. |
 | `VALKEY_URL` | `redis://localhost:6379` | Valkey cache endpoint |
 | `VALKEY_PORT` | `6379` | Valkey port |
 | `TOOLBOX_HOST` | `0.0.0.0` | uvicorn listen address |
@@ -127,11 +127,16 @@ production, configure a password via `VALKEY_URL=redis://:password@host:6379`.
 
 #### Artifact fallback and multiple replicas
 
-With the default `TOOLBOX_ARTIFACT_FALLBACK_MODE=disabled`, a failed S3 write
+With the default `TOOLBOX_ARTIFACT_FALLBACK_MODE=disabled`, an S3 availability failure
 returns HTTP 503 for uploads, by-reference results and binary outputs.
-Inline-only results are returned without a persisted location (see below). It
-never acknowledges an upload stored only on one replica's private disk. Existing backup objects remain readable when an S3
-store is configured. The mode controls S3 failover writes only. Without a
+Inline-only results are returned without a persisted location (see below).
+Credentials/permissions/configuration, rejected service requests and internal
+failures do not trigger backup writes, backup reads or inline success in any mode;
+see [S3 failure classification](s3-failure-policy.md). The write-readiness probe
+uses the same eligibility rule. The policy
+never acknowledges an upload stored only on one replica's private disk. Existing
+backup objects remain readable after missing-object or eligible availability
+failures. The mode controls S3 failover writes only. Without a
 configured S3 store, the filesystem remains the primary store in every mode,
 including `disabled`. Filesystem-only deployments on multiple hosts still need
 shared storage if requests can reach different replicas.

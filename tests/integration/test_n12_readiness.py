@@ -36,7 +36,7 @@ def test_readiness_matches_s3_upload_permissions(client, monkeypatch, writable):
     )
     assert ready.status_code == (200 if writable else 503)
     assert ready.json()["checks"]["storage"] is writable
-    assert upload.status_code == (200 if writable else 503)
+    assert upload.status_code == (200 if writable else 500)
 
 
 def test_s3_probe_does_not_accumulate_objects_or_change_existing_metadata():
@@ -71,5 +71,5 @@ def test_s3_probe_caches_results_then_rechecks_permissions(monkeypatch, caplog):
 @pytest.mark.parametrize("mode, expected", [("disabled", False), ("local", True), ("shared", True)])
 def test_readiness_respects_fallback_write_policy(store, mode, expected):
     s3 = primary()
-    s3._client.writable = False
+    s3._client.available = False
     assert storage_ready(FailoverArtifactStore(s3, store, fallback_mode=mode)) is expected

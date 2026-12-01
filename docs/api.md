@@ -474,6 +474,12 @@ Errors should be machine-readable and distinguish:
 
 Errors must not leak credentials or sensitive provider internals.
 
+Controlled S3 operation errors use the existing error envelope: configuration and
+internal failures return 500, service rejections return `502 provider_execution_failed`,
+and recognized availability failures retain 503. They do not all permit storage
+fallback, inline success or consumer retry. See the [S3 failure policy](s3-failure-policy.md)
+for the classification, readiness behavior and Core/SDK compatibility assessment.
+
 ### Artifact writes: `POST /v1/artifacts`
 
 Expected filesystem write failures (permissions, read-only storage, exhausted
@@ -482,14 +488,16 @@ I/O timeouts, or unsupported/exhausted publication and locking primitives) retur
 `503 provider_unavailable`. S3 availability failures use the same error code.
 Both adapters use stable public messages. The filesystem keeps exception details
 and paths in server logs. S3 operation-failure events identify the operation,
-exception type, allowlisted
+exception type, bounded classification kind, allowlisted
 service code and valid numeric HTTP status without copying driver text or
 tracebacks, which can contain credentials or signed URLs. S3 readiness also uses
 sanitized events for bucket checks and publication failures. Embedded callers
 and tests can inspect the original chained cause; routine operator logs remain
-limited to safe fields. Existing error classification is tracked separately in
-[#215](https://github.com/A11yDevs/acessilia-toolbox/issues/215). Input-validation
-and unexpected programming errors retain their existing handling. Uploads
+limited to safe fields. S3 configuration failures stop with `500 configuration_error`;
+unexpected SDK/body failures stop with `500 internal_error`, preserving the cause
+without allowing successful fallback or inline publication. The complete mapping
+and compatibility assessment are in the [S3 failure policy](s3-failure-policy.md).
+Local input validation retains its existing handling. Uploads
 attempt their actual write; cached readiness is not a prerequisite or a
 guarantee of success.
 
