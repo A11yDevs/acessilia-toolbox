@@ -549,6 +549,17 @@ export DOCLING_SERVE_URL=http://localhost:5001
 
 The `--reload` flag watches for source changes and restarts automatically.
 
+### Embedded application factories
+
+Callers embedding `create_app()` or `create_gateway_app()` in Python can inject
+registries directly. Passing `None` (or omitting an argument) loads the default
+directory/file configured via `TOOLBOX_CAPABILITIES_DIR` and
+`TOOLBOX_PROVIDERS_CONFIG`. Passing an explicitly empty registry—such as
+`ProviderRegistry([])` or `CapabilityRegistry([])`—is preserved without reading
+the configuration file from disk. In gateway mode, an empty provider registry
+still enforces authentication, keeps the minimal route surface, and reports
+`503 unhealthy` on `GET /v1/vlm/health`.
+
 ### Swagger UI
 
 Once the server is running, open in a browser:
