@@ -165,6 +165,17 @@ sampling contains full items; sync returns an array of events. See
 [Dataset REST response contracts](dataset-contracts.md) for every route,
 schema, pagination rule and the refresh workflow.
 
+Dataset callers must pass raw, unencoded literal artifact paths and revisions
+(do not pre-encode characters such as `#`, `?`, `%`, spaces or non-ASCII text);
+each dataset provider percent-encodes them once for its upstream URL. Omitting
+`revision` (`None`) selects the dataset's default revision, while an explicit
+empty `revision` (`""`) is rejected with `400 invalid_input`. Both the GitHub
+and Hugging Face providers share one relative-path validator
+(`providers/dataset_paths.py`) that rejects empty values, raw backslashes, empty
+or dot segments, and recursively percent-decoded root escapes, NUL bytes or
+`.`/`..` traversal segments before issuing any upstream request, while
+preserving non-traversal literal names containing `%` sequences.
+
 ## Authentication
 
 The REST API requires Bearer token authentication with the key in the
@@ -591,6 +602,17 @@ export DOCLING_SERVE_URL=http://localhost:5001
 ```
 
 The `--reload` flag watches for source changes and restarts automatically.
+
+### Embedded application factories
+
+Callers embedding `create_app()` or `create_gateway_app()` in Python can inject
+registries directly. Passing `None` (or omitting an argument) loads the default
+directory/file configured via `TOOLBOX_CAPABILITIES_DIR` and
+`TOOLBOX_PROVIDERS_CONFIG`. Passing an explicitly empty registry—such as
+`ProviderRegistry([])` or `CapabilityRegistry([])`—is preserved without reading
+the configuration file from disk. In gateway mode, an empty provider registry
+still enforces authentication, keeps the minimal route surface, and reports
+`503 unhealthy` on `GET /v1/vlm/health`.
 
 ### Swagger UI
 

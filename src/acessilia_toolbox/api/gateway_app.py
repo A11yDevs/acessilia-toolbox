@@ -37,6 +37,12 @@ DEFAULT_PROVIDERS_CONFIG = Path("providers-config.yaml")
 
 
 def create_gateway_app(providers: ProviderRegistry | None = None) -> FastAPI:
+    """Build the VLM-gateway FastAPI application.
+
+    When ``providers`` is ``None``, descriptors are loaded from
+    ``TOOLBOX_PROVIDERS_CONFIG``. An explicitly injected ``ProviderRegistry``—
+    including an empty one—is preserved without loading the configuration file.
+    """
     auth.ensure_key_configured()
 
     app = FastAPI(
@@ -50,8 +56,12 @@ def create_gateway_app(providers: ProviderRegistry | None = None) -> FastAPI:
         docs_url=None,
         redoc_url=None,
     )
-    app.state.providers = providers or ProviderRegistry.from_file(
-        Path(os.getenv("TOOLBOX_PROVIDERS_CONFIG", DEFAULT_PROVIDERS_CONFIG))
+    app.state.providers = (
+        providers
+        if providers is not None
+        else ProviderRegistry.from_file(
+            Path(os.getenv("TOOLBOX_PROVIDERS_CONFIG", DEFAULT_PROVIDERS_CONFIG))
+        )
     )
     # Gateway mode has no capability catalogue or executor, but registered
     # fixed adapters must still publish their implemented identity (#223).
