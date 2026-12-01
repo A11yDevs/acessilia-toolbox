@@ -30,7 +30,7 @@ def entry(registry):
 
 
 def test_unknown_size_input_check_is_drained_before_preparation_slot_release():
-    registry, slots = OperationRegistry(), threading.BoundedSemaphore(1)
+    registry, slots = OperationRegistry(max_preparations=1), threading.BoundedSemaphore(1)
     request = SimpleNamespace(
         app=SimpleNamespace(state=SimpleNamespace(operations=registry, execution_slots=slots))
     )
@@ -60,6 +60,8 @@ def test_unknown_size_input_check_is_drained_before_preparation_slot_release():
             await asyncio.sleep(0)
             assert not owner.done()
             assert not slots.acquire(blocking=False)
+            with pytest.raises(ProviderUnavailableError), registry.preparing():
+                pytest.fail("interrupted hashing must hold its preparation slot until drained")
         finally:
             release.set()
             with pytest.raises(asyncio.CancelledError):
@@ -68,6 +70,8 @@ def test_unknown_size_input_check_is_drained_before_preparation_slot_release():
         assert registry.get("op") is None
         assert isinstance(operation.error, ToolboxError) and operation.error.http_status == 503
         assert slots.acquire(blocking=False)
+        with registry.preparing():
+            pass
 
     asyncio.run(run())
 

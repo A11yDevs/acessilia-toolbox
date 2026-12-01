@@ -151,12 +151,62 @@ stream. It adds one sequential pass without another full in-memory copy or
 artifact download. If `UploadFile.size` is unknown, the initial size check also
 reads the stream separately and may cross the byte limit by up to one 1 MiB chunk.
 Hashing does not poll logical cancellation between chunks: it is observed after
-that bounded preparation step. Existing HTTP/spooling limits still apply;
-joining does not bound incoming HTTP requests, concurrent preparation or the
-number of waiters. Terminal entries are count-bounded, not byte/TTL-bounded;
-resource-budget follow-up is [#182](https://github.com/A11yDevs/acessilia-toolbox/issues/182).
+that bounded preparation step. Existing HTTP/spooling limits still apply.
 Request binding is separate from execution cache/provenance keys and does not
 change their formats.
+
+### Process-local resource policy
+
+Each API process reads these positive integer settings at startup. Invalid or
+nonpositive values refuse startup. Defaults are conservative local budgets,
+based on the [reproducible measurements](operation-budget-measurements.md), not
+production throughput estimates.
+
+| Environment variable | Default | Budget |
+|---|---|---|
+| `TOOLBOX_OPERATION_MAX_TERMINAL_ENTRIES` | `64` | Retained terminal entries. |
+| `TOOLBOX_OPERATION_MAX_TERMINAL_BYTES` | `33554432` (32 MiB) | Sum of retained serialized result/error payload bytes. |
+| `TOOLBOX_OPERATION_TTL_SECONDS` | `900` (15 minutes) | Maximum replay age since terminal completion; retries do not renew it. |
+| `TOOLBOX_OPERATION_MAX_JOINERS` | `16` | Concurrent retries per operation, and async waiters per operation. |
+| `TOOLBOX_OPERATION_MAX_TOTAL_JOINERS` | `128` | Concurrent retries per process, and async waiters per process. |
+| `TOOLBOX_OPERATION_MAX_PREPARATIONS` | `8` | Concurrent identity preparation passes per process. |
+
+Terminal entries are evicted oldest-completion-first when either retention
+budget is exceeded. Expiry is lazy: registry access/completion prunes expired
+entries; an idle process has no cleanup timer. Running owners are never evicted.
+If a successful result cannot be serialized or exceeds the entire byte budget,
+the owner and retries already holding that operation receive it, but its id is
+immediately forgotten. Eviction/expiry does not invalidate an already-attached
+retry's outcome. A later cancel for a forgotten id returns 404, and a later
+execution with that id can become a new owner. **No minimum replay window is
+guaranteed**, including for cancellation outcomes under retention pressure.
+
+Retained successes are JSON snapshots, restored into independent response
+objects for each retry. Failures retain sanitized snapshots of at most 4 KiB,
+never exception instances, tracebacks, causes or arbitrary attributes. Ordinary
+central `ToolboxError` payloads keep their code/status/message/details; oversized
+or non-JSON details are omitted with a bounded message. Unexpected exceptions
+replay a generic 500 failure. The owner still receives its original failure.
+
+A retry takes a join admission slot **before** identity preparation and releases
+it after replay, refusal or disconnect. Preparation takes its own nonblocking
+slot, released before waiting for the owner. This permits matching retries while
+provider execution slots are saturated and avoids worker starvation with one
+worker. Hashing/size-check workers interrupted by HTTP cancellation drain before
+their preparation slot and stream are released. These controls do not interrupt
+an in-flight hash or provider call. Exhausted join/waiter/preparation budgets
+return `503 provider_unavailable`; a retry refusal leaves the owner intact, and
+an owner refused before execution releases its id so recovery can retry it.
+Cancellation still takes precedence at the terminal boundary.
+
+The byte budget bounds **retained serialized payloads**, not total RSS, transient
+serialization/restoration allocations, active responses, socket buffers or
+multipart parsing/spooling before route admission. Already-attached retries may
+temporarily hold evicted results. Incoming HTTP connections and spooled body
+resources still need server/proxy limits; artifact retention is separate. Tune
+these budgets alongside `TOOLBOX_MAX_CONCURRENT_EXECUTIONS` and actual response
+sizes, worker limits and process memory. Each worker/replica has independent
+budgets; raising one multiplies its resource envelope.
 
 Matching is available only while the owning replica retains the entry. Eviction,
 restart and independent replicas remain outside this guarantee; there is no

@@ -54,7 +54,7 @@ def test_preparation_refusal_wakes_identity_waiters_and_allows_a_new_owner():
 
 
 def test_notifications_from_another_thread_wake_async_waiters_and_clean_cancellations():
-    registry = OperationRegistry()
+    registry = OperationRegistry(max_joiners=20)
     entry = operation(registry)
 
     async def run():

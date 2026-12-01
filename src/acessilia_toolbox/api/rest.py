@@ -385,21 +385,25 @@ async def execute_capability(
         _release_operation(request, operation, error)
         raise error
     execution_started = False
+    admission = contextlib.ExitStack()
     try:
+        if operation is not None and not owner:
+            admission.enter_context(operations(request).joining(operation))
         parsed = _parse_parameters(parameters)
         if operation is not None:
-            source = await _operation_input(file, artifact_id)
-            fingerprint, provider, version = execution_binding(
-                capabilities(request),
-                providers(request),
-                capability_id=capability_id,
-                provider_id=provider,
-                capability_version=version,
-                source=source,
-                parameters=parsed,
-                language=language,
-                no_cache=no_cache,
-            )
+            with operations(request).preparing():
+                source = await _operation_input(file, artifact_id)
+                fingerprint, provider, version = execution_binding(
+                    capabilities(request),
+                    providers(request),
+                    capability_id=capability_id,
+                    provider_id=provider,
+                    capability_version=version,
+                    source=source,
+                    parameters=parsed,
+                    language=language,
+                    no_cache=no_cache,
+                )
             if not owner:
                 return cast(
                     ExecutionResponse, await _join_operation(operation, request, fingerprint)
@@ -438,6 +442,7 @@ async def execute_capability(
             _record_failure(request, operation, exc, execution_started=execution_started)
         raise
     finally:
+        admission.close()
         if owner:
             slots.release()
 
@@ -574,10 +579,14 @@ async def store_artifact(
         _release_operation(request, operation, error)
         raise error
     execution_started = False
+    admission = contextlib.ExitStack()
     try:
+        if operation is not None and not owner:
+            admission.enter_context(operations(request).joining(operation))
         if operation is not None:
-            source = await _operation_input(file, None, default_filename=None)
-            fingerprint = request_fingerprint({"route": "artifact.store", "input": source})
+            with operations(request).preparing():
+                source = await _operation_input(file, None, default_filename=None)
+                fingerprint = request_fingerprint({"route": "artifact.store", "input": source})
             if not owner:
                 return cast(
                     ArtifactReference, await _join_operation(operation, request, fingerprint)
@@ -607,6 +616,7 @@ async def store_artifact(
             _record_failure(request, operation, exc, execution_started=execution_started)
         raise
     finally:
+        admission.close()
         if owner:
             slots.release()
 

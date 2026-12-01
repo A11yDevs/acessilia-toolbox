@@ -156,12 +156,60 @@ Acrescenta uma passagem sequencial sem nova cópia integral em memória nem down
 de artefato. Se `UploadFile.size` for desconhecido, a verificação inicial de tamanho
 também lê o stream separadamente e pode ultrapassar o limite em até um bloco de
 1 MiB. O hashing não consulta cancelamento lógico entre blocos: ele é observado
-após essa etapa delimitada. Limites HTTP/spooling existentes continuam aplicáveis;
-a junção não limita requisições HTTP recebidas, preparação concorrente ou número
-de waiters. Entradas terminais são limitadas por quantidade, sem limite de bytes
-ou TTL; acompanhamento de orçamento de recursos em
-[#182](https://github.com/A11yDevs/acessilia-toolbox/issues/182).
+após essa etapa delimitada. Limites HTTP/spooling existentes continuam aplicáveis.
 A vinculação é separada das chaves de cache/proveniência e não muda seus formatos.
+
+### Política de recursos por processo
+
+Cada processo da API lê estas configurações inteiras positivas na inicialização.
+Valores inválidos ou não positivos impedem a inicialização. São orçamentos locais
+conservadores, baseados nas [medições reproduzíveis](operation-budget-measurements.md),
+não estimativas de vazão em produção.
+
+| Variável de ambiente | Padrão | Orçamento |
+|---|---|---|
+| `TOOLBOX_OPERATION_MAX_TERMINAL_ENTRIES` | `64` | Entradas terminais retidas. |
+| `TOOLBOX_OPERATION_MAX_TERMINAL_BYTES` | `33554432` (32 MiB) | Soma dos bytes serializados de resultados/erros retidos. |
+| `TOOLBOX_OPERATION_TTL_SECONDS` | `900` (15 minutos) | Idade máxima desde a conclusão; retries não renovam o prazo. |
+| `TOOLBOX_OPERATION_MAX_JOINERS` | `16` | Retries concorrentes por operação e waiters assíncronos por operação. |
+| `TOOLBOX_OPERATION_MAX_TOTAL_JOINERS` | `128` | Retries concorrentes por processo e waiters assíncronos por processo. |
+| `TOOLBOX_OPERATION_MAX_PREPARATIONS` | `8` | Passagens concorrentes de preparação da identidade por processo. |
+
+Entradas terminais são expulsas pela conclusão mais antiga quando qualquer
+orçamento de retenção é excedido. A expiração é preguiçosa: acessos/conclusões no
+registro removem entradas expiradas; não há timer em processo ocioso. Donos em
+execução nunca são expulsos. Se um sucesso não puder ser serializado ou exceder
+todo o orçamento de bytes, dono e retries que já possuem a operação recebem o
+resultado, mas seu id é esquecido imediatamente. Expulsão/expiração não invalida
+o resultado de retry já associado. Cancelamento posterior de id esquecido retorna
+404, e execução posterior com esse id pode se tornar novo dono. **Não há janela
+mínima de replay garantida**, inclusive para cancelamentos sob pressão de retenção.
+
+Sucessos retidos são snapshots JSON, restaurados em objetos independentes para
+cada retry. Falhas retêm snapshots sanitizados de até 4 KiB, nunca instâncias de
+exceções, tracebacks, causas ou atributos arbitrários. Payloads comuns dos
+`ToolboxError` centrais preservam código/status/mensagem/detalhes; detalhes grandes
+ou não JSON são omitidos com mensagem limitada. Exceções inesperadas reproduzem
+falha 500 genérica. O dono ainda recebe sua falha original.
+
+Um retry ocupa vaga de junção **antes** da preparação da identidade e a libera
+após replay, recusa ou desconexão. A preparação ocupa vaga própria sem espera,
+liberada antes de aguardar o dono. Isso permite retries equivalentes com os slots
+do provedor saturados e evita starvation com um worker. Workers de hash/tamanho
+interrompidos por cancelamento HTTP terminam antes de liberar vaga e stream.
+Esses controles não interrompem hash ou provedor em andamento. Esgotar orçamento
+de junção/waiter/preparação retorna `503 provider_unavailable`; recusar retry
+preserva o dono, e recusar dono antes da execução libera o id para recuperação.
+O cancelamento mantém precedência na fronteira terminal.
+
+O orçamento de bytes limita **payloads serializados retidos**, não RSS total,
+alocações transitórias de serialização/restauração, respostas ativas, buffers de
+socket ou parsing/spooling multipart anterior à admissão da rota. Retries já
+associados podem manter resultados expulsos temporariamente. Conexões HTTP e
+corpos em spool ainda precisam de limites no servidor/proxy; retenção de artefatos
+é separada. Ajuste esses orçamentos com `TOOLBOX_MAX_CONCURRENT_EXECUTIONS`, tamanhos
+reais de resposta, workers e memória do processo. Cada worker/réplica tem
+orçamentos independentes; aumentá-los multiplica seu envelope de recursos.
 
 A correspondência só existe enquanto a réplica dona retém o registro. Expulsão,
 reinício e réplicas independentes continuam fora dessa garantia; não há

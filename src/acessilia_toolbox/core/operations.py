@@ -30,19 +30,24 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import math
+import os
 import re
 import threading
 import time
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from acessilia_toolbox.core.errors import (
+    ConfigurationError,
     InvalidInputError,
     OperationCancelledError,
     OperationNotFoundError,
     ProviderExecutionError,
     ProviderUnavailableError,
 )
+from acessilia_toolbox.core.operation_retention import ErrorSnapshot, ResultSnapshot
 
 OperationState = Literal[
     "running",
@@ -70,8 +75,12 @@ class Operation:
     done_event: threading.Event = field(default_factory=threading.Event)
     #: The response or error of the owner request, kept for a retry that joins
     #: the same operation instead of running the provider twice.
-    result: Any = None
-    error: Exception | None = None
+    _result: ResultSnapshot | None = field(default=None, repr=False)
+    _transient_result: Any = field(default=None, repr=False)
+    _error: ErrorSnapshot | None = field(default=None, repr=False)
+    retained_bytes: int = 0
+    expires_at: float | None = None
+    joiners: int = 0
     request_fingerprint: str | None = field(default=None, repr=False)
     request_ready: threading.Event = field(default_factory=threading.Event)
     waiters: set[tuple[bool, asyncio.AbstractEventLoop, asyncio.Future[None]]] = field(
@@ -87,6 +96,16 @@ class Operation:
     def terminal(self) -> bool:
         return self.state in _TERMINAL
 
+    @property
+    def result(self) -> Any:
+        return self._result.restore() if self._result is not None else self._transient_result
+
+    @property
+    def error(self) -> Exception | None:
+        # Raising a replayed error attaches a new traceback. Never attach it to
+        # an object held by the registry or another retry.
+        return self._error.restore() if self._error is not None else None
+
     def payload(self) -> dict[str, object]:
         return {
             "operation_id": self.operation_id,
@@ -96,18 +115,118 @@ class Operation:
 
 
 class OperationRegistry:
-    """Thread-safe in-memory operation states, bounded to terminal entries.
+    """Thread-safe local states with terminal count/byte/TTL and admission budgets.
 
     Running entries are never evicted.  Old terminal entries can be removed
     when the registry is full; cancelling an unknown id is a 404, which is the
     same answer an old operation receives after its state was forgotten.
     """
 
-    def __init__(self, *, max_terminal_entries: int = 64) -> None:
+    def __init__(
+        self,
+        *,
+        max_terminal_entries: int = 64,
+        max_terminal_bytes: int = 32 * 1024 * 1024,
+        ttl_seconds: float = 900,
+        max_joiners: int = 16,
+        max_total_joiners: int = 128,
+        max_preparations: int = 8,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        for name, value in {
+            "max_terminal_entries": max_terminal_entries,
+            "max_terminal_bytes": max_terminal_bytes,
+            "ttl_seconds": ttl_seconds,
+            "max_joiners": max_joiners,
+            "max_total_joiners": max_total_joiners,
+            "max_preparations": max_preparations,
+        }.items():
+            if not math.isfinite(value) or value <= 0:
+                raise ConfigurationError(f"operation {name} must be positive and finite")
         self._lock = threading.Lock()
         self._operations: dict[str, Operation] = {}
         self._terminal_order: list[str] = []
-        self._max_terminal_entries = max(1, max_terminal_entries)
+        self._max_terminal_entries = max_terminal_entries
+        self._max_terminal_bytes = max_terminal_bytes
+        self._terminal_bytes = 0
+        self._ttl_seconds = ttl_seconds
+        self._clock = clock
+        self._max_joiners = max_joiners
+        self._max_total_joiners = max_total_joiners
+        self._joiners = 0
+        self._waiters: set[asyncio.Future[None]] = set()
+        self._preparations = threading.BoundedSemaphore(max_preparations)
+
+    @classmethod
+    def from_env(cls) -> OperationRegistry:
+        def setting(name: str, default: int) -> int:
+            variable = f"TOOLBOX_OPERATION_{name.upper()}"
+            try:
+                return int(os.environ.get(variable, str(default)))
+            except ValueError as exc:
+                raise ConfigurationError(f"{variable} must be a positive integer") from exc
+
+        return cls(
+            max_terminal_entries=setting("max_terminal_entries", 64),
+            max_terminal_bytes=setting("max_terminal_bytes", 32 * 1024 * 1024),
+            ttl_seconds=setting("ttl_seconds", 900),
+            max_joiners=setting("max_joiners", 16),
+            max_total_joiners=setting("max_total_joiners", 128),
+            max_preparations=setting("max_preparations", 8),
+        )
+
+    @contextlib.contextmanager
+    def preparing(self) -> Iterator[None]:
+        """Bound upload identity work independently of provider execution slots."""
+        if not self._preparations.acquire(blocking=False):
+            raise ProviderUnavailableError("operation preparation capacity exhausted; retry later")
+        try:
+            yield
+        finally:
+            self._preparations.release()
+
+    @contextlib.contextmanager
+    def joining(self, operation: Operation) -> Iterator[None]:
+        """Bound a retry's entire preparation/wait/replay lifetime, without a worker."""
+        with self._lock:
+            if operation.joiners >= self._max_joiners or self._joiners >= self._max_total_joiners:
+                raise ProviderUnavailableError("operation join capacity exhausted; retry later")
+            operation.joiners += 1
+            self._joiners += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                operation.joiners -= 1
+                self._joiners -= 1
+
+    def _forget(self, operation_id: str) -> None:
+        operation = self._operations.pop(operation_id)
+        self._terminal_bytes -= operation.retained_bytes
+        self._terminal_order.remove(operation_id)
+
+    def _prune(self) -> None:
+        """Under the lock, evict only terminal entries, oldest completion first."""
+        now = self._clock()
+        while self._terminal_order:
+            oldest = self._operations[self._terminal_order[0]]
+            if (
+                len(self._terminal_order) <= self._max_terminal_entries
+                and self._terminal_bytes <= self._max_terminal_bytes
+                and oldest.expires_at is not None
+                and oldest.expires_at > now
+            ):
+                break
+            self._forget(oldest.operation_id)
+
+    def _retain(self, operation: Operation) -> None:
+        operation.expires_at = self._clock() + self._ttl_seconds
+        operation.retained_bytes = (
+            len(operation._result.payload) if operation._result is not None else 0
+        ) + (len(operation._error.payload) if operation._error is not None else 0)
+        self._terminal_order.append(operation.operation_id)
+        self._terminal_bytes += operation.retained_bytes
+        self._prune()
 
     def begin(
         self,
@@ -130,6 +249,7 @@ class OperationRegistry:
         if attempt_id is not None:
             attempt_id = _validated(attempt_id, "attempt_id")
         with self._lock:
+            self._prune()
             existing = self._operations.get(operation_id)
             if existing is not None:
                 if existing.task_id != task_id:
@@ -176,15 +296,21 @@ class OperationRegistry:
         with self._lock:
             if event.is_set():
                 return
+            if (
+                len(operation.waiters) >= self._max_joiners
+                or len(self._waiters) >= self._max_total_joiners
+            ):
+                raise ProviderUnavailableError("operation waiter capacity exhausted; retry later")
             operation.waiters.add(waiter)
+            self._waiters.add(future)
         try:
             await future
         finally:
             with self._lock:
                 operation.waiters.discard(waiter)
+                self._waiters.discard(future)
 
-    @staticmethod
-    def _signal(operation: Operation, *, request_ready: bool = False) -> None:
+    def _signal(self, operation: Operation, *, request_ready: bool = False) -> None:
         """Called under the registry lock, including from provider/cancel threads."""
         event = operation.request_ready if request_ready else operation.done_event
         event.set()
@@ -202,6 +328,7 @@ class OperationRegistry:
                     with contextlib.suppress(RuntimeError):
                         future.cancel()
                 operation.waiters.discard(waiter)
+                self._waiters.discard(future)
 
     def check_request(self, operation: Operation, fingerprint: str) -> None:
         """Check a retry without changing the owner, its identity or its terminal state."""
@@ -224,6 +351,7 @@ class OperationRegistry:
         operation_id = _validated(operation_id, "operation_id")
         task_id = _validated(task_id, "task_id")
         with self._lock:
+            self._prune()
             operation = self._operations.get(operation_id)
             if operation is None or operation.task_id != task_id:
                 raise OperationNotFoundError("unknown operation", operation_id=operation_id)
@@ -248,14 +376,17 @@ class OperationRegistry:
                 state = "cancelled"
             operation.state = state
             operation.finished_at = time.time()
-            operation.result = result if state == "finished" else None
-            operation.error = None if state == "finished" else _retained_error(operation, error)
-            self._terminal_order.append(operation.operation_id)
-            while len(self._terminal_order) > self._max_terminal_entries:
-                old = self._terminal_order.pop(0)
-                current = self._operations.get(old)
-                if current is not None and current.terminal:
-                    self._operations.pop(old, None)
+            if state == "finished":
+                operation._result = ResultSnapshot.capture(result, self._max_terminal_bytes)
+                if operation._result is None:
+                    # Deliver the owner's response to already-attached callers,
+                    # but never retain an oversized/unserializable result by id.
+                    operation._transient_result = result
+                    self._operations.pop(operation.operation_id, None)
+            else:
+                operation._error = ErrorSnapshot.capture(_retained_error(operation, error))
+            if self._operations.get(operation.operation_id) is operation:
+                self._retain(operation)
             self._signal(operation)
             self._signal(operation, request_ready=True)
             return state
@@ -277,22 +408,19 @@ class OperationRegistry:
             cancelled = operation.cancel_event.is_set()
             operation.state = "cancelled" if cancelled else "failed"
             operation.finished_at = time.time()
-            operation.result = None
-            operation.error = _retained_error(operation, error, preparation=True)
+            operation._error = ErrorSnapshot.capture(
+                _retained_error(operation, error, preparation=True)
+            )
             self._signal(operation)
             self._signal(operation, request_ready=True)
             if not cancelled:
                 self._operations.pop(operation.operation_id, None)
                 return
-            self._terminal_order.append(operation.operation_id)
-            while len(self._terminal_order) > self._max_terminal_entries:
-                old = self._terminal_order.pop(0)
-                current = self._operations.get(old)
-                if current is not None and current.terminal:
-                    self._operations.pop(old, None)
+            self._retain(operation)
 
     def get(self, operation_id: str) -> Operation | None:
         with self._lock:
+            self._prune()
             return self._operations.get(operation_id)
 
 
