@@ -453,6 +453,132 @@ class TestHomrProvider:
         assert unverified_run.provenance.cache_key is None
         assert unverified_run.provenance.model_versions["homr.model"] == "unknown"
 
+    def test_homr_partial_discovery_and_symlinked_dirs_fail_conservatively_to_unknown(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """R3: os.walk error, inaccessible root, or symlinked subdir never emits partial digest."""
+        import os
+        from importlib.machinery import ModuleSpec
+
+        from acessilia_toolbox.core.capability import CapabilityRegistry
+        from acessilia_toolbox.core.executor import CapabilityExecutor
+        from acessilia_toolbox.core.provider import ProviderRegistry
+        from acessilia_toolbox.providers import music_omr as mod
+
+        pkg_root = tmp_path / "homr_pkg"
+        pkg_root.mkdir()
+        weight_file = pkg_root / "encoder.onnx"
+        weight_file.write_bytes(b"checkpoint-a")
+
+        def make_spec(locations: list[str]) -> ModuleSpec:
+            spec = ModuleSpec(
+                "homr",
+                loader=None,
+                origin=str(pkg_root / "__init__.py"),
+                is_package=True,
+            )
+            spec.submodule_search_locations = locations
+            return spec
+
+        monkeypatch.setattr(
+            "acessilia_toolbox.providers.music_omr.importlib.metadata.version",
+            lambda _name: "0.7.0",
+        )
+        adapter = HomrProvider(
+            descriptor(id="homr", version="0.1.0", transport="in_process", endpoint=None)
+        )
+
+        # 1. Symlinked subdirectory alongside regular checkpoint -> unknown (not partial hash).
+        ext_dir = tmp_path / "external_weights"
+        ext_dir.mkdir()
+        (ext_dir / "decoder.onnx").write_bytes(b"checkpoint-b")
+        linked_dir = pkg_root / "linked_sub"
+        linked_dir.symlink_to(ext_dir, target_is_directory=True)
+        monkeypatch.setattr(
+            "acessilia_toolbox.providers.music_omr.importlib.util.find_spec",
+            lambda name: make_spec([str(pkg_root)]) if name == "homr" else None,
+        )
+        assert adapter.versions()["homr.model"] == "unknown"
+        linked_dir.unlink()
+
+        # 2. Inaccessible / missing second package root -> unknown (not partial hash of first).
+        missing_root = tmp_path / "missing_root"
+        monkeypatch.setattr(
+            "acessilia_toolbox.providers.music_omr.importlib.util.find_spec",
+            lambda name: make_spec([str(pkg_root), str(missing_root)]) if name == "homr" else None,
+        )
+        assert adapter.versions()["homr.model"] == "unknown"
+
+        # 3. os.walk enumeration error (via onerror) -> unknown and executor bypasses cache.
+        monkeypatch.setattr(
+            "acessilia_toolbox.providers.music_omr.importlib.util.find_spec",
+            lambda name: make_spec([str(pkg_root)]) if name == "homr" else None,
+        )
+        real_walk = os.walk
+
+        def failing_walk(top: Any, *args: Any, **kwargs: Any):
+            onerror = kwargs.get("onerror")
+            yield from real_walk(top, *args, **kwargs)
+            if onerror is not None:
+                onerror(PermissionError("unreadable subdirectory"))
+
+        monkeypatch.setattr(mod.os, "walk", failing_walk)
+        assert adapter.versions()["homr.model"] == "unknown"
+
+        engine_mod = ModuleType("homr.main")
+
+        def run(image_path: str) -> str:
+            score = Path(image_path).with_suffix(".musicxml")
+            score.write_text(MUSICXML, encoding="utf-8")
+            return str(score)
+
+        monkeypatch.setattr(engine_mod, "run", run, raising=False)
+        monkeypatch.setitem(sys.modules, "homr", ModuleType("homr"))
+        monkeypatch.setitem(sys.modules, "homr.main", engine_mod)
+
+        class MemCache:
+            def __init__(self) -> None:
+                self.gets: list[str] = []
+                self.puts: list[str] = []
+
+            def get(self, key: str) -> Any | None:
+                self.gets.append(key)
+                return None
+
+            def put(self, key: str, value: Any) -> None:
+                self.puts.append(key)
+
+        root = Path(__file__).resolve().parents[2]
+        cache = MemCache()
+        executor = CapabilityExecutor(
+            CapabilityRegistry.from_directory(root / "capabilities"),
+            ProviderRegistry([adapter.descriptor]),
+            lambda _: adapter,
+            cache=cache,  # type: ignore[arg-type]
+        )
+        res = executor.execute(
+            "music.omr", b"score-png", filename="score.png", media_type="image/png"
+        )
+        assert cache.gets == []
+        assert cache.puts == []
+        assert res.provenance.cache_key is None
+        assert res.provenance.model_versions["homr.model"] == "unknown"
+
+        # 4. Atomic replacement preserving size & mtime_ns invalidates memoized hash via inode.
+        monkeypatch.setattr(mod.os, "walk", real_walk)
+        mod._HOMR_HASH_CACHE.clear()
+        orig_stat = weight_file.stat()
+        digest_before = adapter.versions()["homr.model"]
+        assert digest_before.startswith("sha256:")
+
+        replacement = pkg_root / "encoder.onnx.tmp"
+        replacement.write_bytes(b"checkpoint-z")  # exact same byte length (12 bytes)
+        os.utime(replacement, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+        replacement.replace(weight_file)
+        digest_after = adapter.versions()["homr.model"]
+        assert digest_after.startswith("sha256:")
+        assert digest_after != digest_before
+
 
 class TestMusicScoreCheck:
     def test_valid_xml(self) -> None:

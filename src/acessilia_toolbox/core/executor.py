@@ -104,7 +104,9 @@ class CapabilityExecutor:
                 descriptor=dispatch.descriptor,
                 expected_version=prepared.queried_version,
                 expected_model_versions=prepared.versions,
-                enforce_version_match=prepared.uses_reported_probe,
+                enforce_version_match=(
+                    prepared.uses_reported_probe or prepared.version_trust == "fixed"
+                ),
             )
             if cached is not None:
                 ensure_not_cancelled(operation)

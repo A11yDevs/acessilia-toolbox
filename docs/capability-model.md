@@ -159,9 +159,12 @@ executor, artifact store or cache.
   (installed distribution metadata) and `homr.model` (memoized SHA-256
   digest of local checkpoints inside the installed `homr` package root, or
   `unknown`/`unavailable` without starting inference or downloading
-  weights). Any unreadable or symlinked weight file aborts to `unknown` so
-  a partial digest is never published, and an unverified engine or model
-  identity bypasses cache reuse and writes.
+  weights). Directory scanning is a conservative local approximation
+  (`homr` exposes no static checkpoint manifest API): any inaccessible
+  package root, enumeration error, symlinked subdirectory or weight file,
+  or mid-read file mutation aborts to `unknown` so a partial digest is
+  never published, and an unverified engine or model identity bypasses
+  cache reuse and writes.
   All registered adapters declare an explicit `version_policy` (`fixed`,
   `verified`, or `declared`) so the executor never guesses reliability from
   arbitrary strings.
@@ -186,13 +189,21 @@ executor, artifact store or cache.
       and reports `MATHML_TO_LATEX_VERSION` independently of the remote
       sidecar. For `piper-tts`, synthesis response headers
       (`X-Piper-Version`, `X-Piper-Engine`) are authoritative post-execution
-      evidence over any prior probe.
+      evidence compared canonically against `/version`'s `piper` and
+      `engine` fields while `effective_options` binds the resolved voice and
+      language into the cache key. For `rapidocr-orient`, direct
+      `image.page.orient` executions probe `/version` live (uncached) before
+      and after inference, while optional `auto_rotate` preprocessing retains
+      TTL-memoized `versions()` so transient `/version` outages do not churn
+      primary extractor caches.
     - `declared`: explicit operational policy for adapters whose backend
       interface exposes no verifiable runtime digest (`qwen3-vl-8b` /
       OpenAI-compatible VLM weights pinned by operator config, `pymupdf-pdf`,
       and `dataset-*`). Declared versions are explicitly tagged in the cache
       key (`version_trust="declared"`) and never silently presented as live
-      remote verification.
+      remote verification; surfacing `version_trust` in the public
+      `ExecutionProvenance` schema remains tracked in `#210` for Core/SDK
+      coordination.
   - **Pre- and post-execution enforcement:** when a reliable version is
     obtained, the executor checks it against all manifest constraints for
     that provider before reading the cache and again after execution before

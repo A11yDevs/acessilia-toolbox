@@ -213,17 +213,21 @@ class DoclingProvider:
             return {}
         if not isinstance(data, dict):
             return {}
-        return {
-            str(key): value.strip()
-            for key, value in data.items()
-            if isinstance(value, str) and value.strip()
-        }
+        versions: dict[str, str] = {}
+        for key, value in data.items():
+            key_str = str(key)
+            if isinstance(value, str) and value.strip():
+                versions[key_str] = value.strip()
+            elif key_str in COMPONENT_KEYS:
+                versions[key_str] = "unknown"
+        return versions
 
 
 def _pick_version(versions: dict[str, str], fallback: str) -> str:
     for key in VERSION_KEYS:
-        if versions.get(key):
-            return versions[key]
+        val = versions.get(key)
+        if val and val != "unknown":
+            return val
     return fallback
 
 

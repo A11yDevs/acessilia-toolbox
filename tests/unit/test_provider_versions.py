@@ -700,6 +700,8 @@ def test_rapidocr_orient_stale_refresh_failure_is_unverified_and_bypasses_cache(
         "version": "1.0.0",
         "engine_version": "1.3.0",
     }
+    # Warm legacy versions() cache (as optional auto_rotate preprocessing does).
+    assert adapter.versions()["provider"] == "1.3.0"
 
     # Expire TTL and fail refresh: legacy versions() keeps last good, reported_versions() is None.
     now[0] += ro_mod.VERSION_TTL_SECONDS + 1.0
@@ -1035,3 +1037,343 @@ def test_bindings_are_per_capability_id_and_cross_version_constraints_both_apply
     # Static catalogue checks every manifest version against the single descriptor.
     violations = catalogue_violations(CapabilityRegistry([v1, v2]), registry)
     assert violations == ["example.cap@2 requires remote-a 2.0.0+, configured 1.0.0"]
+
+
+def test_piper_real_sidecar_format_caches_and_detects_engine_voice_and_version_drift(
+    tmp_path: Path,
+) -> None:
+    """R1: real /version payload + /synthesize headers cache stably and detect drift."""
+    import io
+    import wave
+
+    import httpx
+
+    from acessilia_toolbox.core.errors import ProviderExecutionError
+    from acessilia_toolbox.core.executor import CapabilityExecutor
+    from acessilia_toolbox.providers.piper_tts_provider import PiperTtsProvider
+    from acessilia_toolbox.providers.storage import FilesystemArtifactStore
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(22050)
+        wf.writeframes(b"\x00\x00" * 100)
+    wav_bytes = buf.getvalue()
+
+    posts = 0
+    state: dict[str, object] = {
+        "server_version": "1.2.0",
+        "piper": "1.3.0",
+        "engine": "piper-onnx",
+        "default_voice": "pt_BR-faber-medium",
+        "header_version": "1.3.0",
+        "header_engine": "piper-onnx",
+        "fail_version": False,
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal posts
+        if request.url.path == "/version":
+            if state["fail_version"]:
+                return httpx.Response(503)
+            return httpx.Response(
+                200,
+                json={
+                    "version": state["server_version"],
+                    "piper": state["piper"],
+                    "engine": state["engine"],
+                    "default_voice": state["default_voice"],
+                },
+            )
+        posts += 1
+        return httpx.Response(
+            200,
+            content=wav_bytes,
+            headers={
+                "X-Piper-Version": state["header_version"],
+                "X-Piper-Engine": state["header_engine"],
+                "content-type": "audio/wav",
+            },
+        )
+
+    def make_executor(
+        cache: _TrackingCache, store: FilesystemArtifactStore, default_voice: str
+    ) -> CapabilityExecutor:
+        desc = providers().get("piper-tts").model_copy(
+            update={
+                "endpoint": "http://piper-tts:5012",
+                "config": {"default_voice": default_voice, "default_language": "pt-BR"},
+            }
+        )
+
+        def build(d: ProviderDescriptor) -> PiperTtsProvider:
+            adapter = PiperTtsProvider(d)
+            adapter._client = lambda timeout=None: httpx.Client(  # type: ignore[method-assign]
+                transport=httpx.MockTransport(handler), base_url=adapter.base_url
+            )
+            return adapter
+
+        return CapabilityExecutor(
+            capabilities(),
+            ProviderRegistry([desc]),
+            build,
+            cache=cache,  # type: ignore[arg-type]
+            store=store,
+        )
+
+    cache = _TrackingCache()
+    store = FilesystemArtifactStore(tmp_path / "artifacts")
+    executor = make_executor(cache, store, "pt_BR-faber-medium")
+
+    # 1. Stable real sidecar (server 1.2.0 != piper 1.3.0 + default_voice) caches & hits!
+    first = executor.execute(
+        "audio.synthesize", b"Ola", filename="a.txt", media_type="text/plain",
+        provider_id="piper-tts",
+    )
+    second = executor.execute(
+        "audio.synthesize", b"Ola", filename="a.txt", media_type="text/plain",
+        provider_id="piper-tts",
+    )
+    assert posts == 1
+    assert first.provenance.cache_hit is False
+    assert second.provenance.cache_hit is True
+    assert second.provenance.cache_key == first.provenance.cache_key
+    assert first.provenance.provider_version == "1.3.0"
+    assert first.provenance.model_versions == {"piper": "1.3.0", "engine": "piper-onnx"}
+
+    # 2. Effective default_voice change in descriptor config yields a distinct cache key.
+    alt_voice_exec = make_executor(cache, store, "pt_BR-edresson-low")
+    alt_voice = alt_voice_exec.execute(
+        "audio.synthesize", b"Ola", filename="a.txt", media_type="text/plain",
+        provider_id="piper-tts",
+    )
+    assert posts == 2
+    assert alt_voice.provenance.cache_hit is False
+    assert alt_voice.provenance.cache_key != first.provenance.cache_key
+
+    # 3. Engine drift in X-Piper-Engine skips cache write under pre-execution key.
+    puts_before = len(cache.puts)
+    state["header_engine"] = "piper-cuda"
+    drifted = executor.execute(
+        "audio.synthesize", b"Novo texto", filename="b.txt", media_type="text/plain",
+        provider_id="piper-tts",
+    )
+    assert drifted.provenance.cache_key is None
+    assert drifted.provenance.model_versions == {"piper": "1.3.0", "engine": "piper-cuda"}
+    assert len(cache.puts) == puts_before
+    state["header_engine"] = "piper-onnx"
+
+    # 4. Incompatible downgrade header (1.1.0 < 1.2+) returns 502 and does not cache.
+    state["header_version"] = "1.1.0"
+    with pytest.raises(ProviderExecutionError):
+        executor.execute(
+            "audio.synthesize", b"Outro texto", filename="c.txt", media_type="text/plain",
+            provider_id="piper-tts",
+        )
+    assert len(cache.puts) == puts_before
+    state["header_version"] = "1.3.0"
+
+    # 5. Unavailable /version bypasses cache read & write, while recording synthesis header.
+    gets_before = len(cache.gets)
+    state["fail_version"] = True
+    offline_probe = executor.execute(
+        "audio.synthesize", b"Ola", filename="a.txt", media_type="text/plain",
+        provider_id="piper-tts",
+    )
+    assert len(cache.gets) == gets_before
+    assert len(cache.puts) == puts_before
+    assert offline_probe.provenance.cache_key is None
+    assert offline_probe.provenance.provider_version == "1.3.0"
+
+
+def test_rapidocr_direct_execution_observes_live_changes_within_ttl_and_concurrent_refresh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R2: direct image.page.orient never reuses stale TTL cache or concurrent refresh data."""
+    import httpx
+
+    from acessilia_toolbox.core.errors import ProviderExecutionError
+    from acessilia_toolbox.core.executor import CapabilityExecutor
+    from acessilia_toolbox.core.fingerprint import fingerprint_parameters
+    from acessilia_toolbox.providers import rapidocr_orient as ro_mod
+    from acessilia_toolbox.providers.rapidocr_orient import RapidOcrOrientProvider
+
+    ro_mod._VERSION_CACHE.clear()
+    ro_mod._VERSION_REFRESHING.clear()
+    monkeypatch.setattr(ro_mod, "monotonic", lambda: 100.0)
+
+    desc = ProviderDescriptor(
+        id="rapidocr-orient",
+        version="1.0",
+        transport="http",
+        endpoint="http://rapidocr-orient:5006",
+        capabilities=["image.page.orient"],
+    )
+    orient_calls = 0
+    version_queue: list[str] = []
+    current_version = ["1.3.0"]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal orient_calls
+        if request.url.path == "/version":
+            ver = version_queue.pop(0) if version_queue else current_version[0]
+            return httpx.Response(200, json={"version": "1.0.0", "engine_version": ver})
+        orient_calls += 1
+        return httpx.Response(
+            200, json={"angle": 0, "confidence": 0.99, "stage": "upright", "auto_rotated": False}
+        )
+
+    def build(d: ProviderDescriptor) -> RapidOcrOrientProvider:
+        adapter = RapidOcrOrientProvider(d)
+        adapter._client = lambda timeout=None: httpx.Client(  # type: ignore[method-assign]
+            transport=httpx.MockTransport(handler), base_url=adapter.base_url
+        )
+        return adapter
+
+    cache = _TrackingCache()
+    executor = CapabilityExecutor(
+        capabilities(), ProviderRegistry([desc]), build, cache=cache  # type: ignore[arg-type]
+    )
+
+    # Seed legacy TTL cache with 1.3.0 AND simulate an in-flight concurrent refresh.
+    cache_key_tuple = (
+        desc.id,
+        (desc.endpoint or "").rstrip("/"),
+        desc.version,
+        fingerprint_parameters(desc.config),
+    )
+    ro_mod._VERSION_CACHE[cache_key_tuple] = (
+        100.0 + ro_mod.VERSION_TTL_SECONDS,
+        {"version": "1.0.0", "engine_version": "1.3.0"},
+    )
+    ro_mod._VERSION_REFRESHING.add(cache_key_tuple)
+
+    try:
+        # 1. Service A (1.3.0) runs and caches; second call is a cache hit.
+        first = executor.execute(
+            "image.page.orient", b"\x89PNG\r\n\x1a\n", filename="p.png", media_type="image/png",
+            provider_id="rapidocr-orient",
+        )
+        second = executor.execute(
+            "image.page.orient", b"\x89PNG\r\n\x1a\n", filename="p.png", media_type="image/png",
+            provider_id="rapidocr-orient",
+        )
+        assert orient_calls == 1
+        assert first.provenance.provider_version == "1.3.0"
+        assert second.provenance.cache_hit is True
+
+        # 2. Within TTL (same clock!) and while _VERSION_REFRESHING is held, service switches to B.
+        current_version[0] = "1.4.0"
+        after_upgrade = executor.execute(
+            "image.page.orient", b"\x89PNG\r\n\x1a\n", filename="p.png", media_type="image/png",
+            provider_id="rapidocr-orient",
+        )
+        assert orient_calls == 2
+        assert after_upgrade.provenance.cache_hit is False
+        assert after_upgrade.provenance.provider_version == "1.4.0"
+        assert after_upgrade.provenance.cache_key != first.provenance.cache_key
+
+        # 3. Mid-flight upgrade (pre=1.4.0, post=1.5.0) with no_cache=True records 1.5.0, no write.
+        puts_before = len(cache.puts)
+        version_queue[:] = ["1.4.0", "1.5.0"]
+        mid_flight = executor.execute(
+            "image.page.orient", b"\x89PNG\r\n\x1a\n", filename="p.png", media_type="image/png",
+            provider_id="rapidocr-orient", no_cache=True,
+        )
+        assert mid_flight.provenance.provider_version == "1.5.0"
+        assert mid_flight.provenance.cache_key is None
+        assert len(cache.puts) == puts_before
+
+        # 4. Downgrade below 1.0+ constraint within TTL is refused (502), never serves cached hit.
+        current_version[0] = "0.9.0"
+        with pytest.raises(ProviderExecutionError) as excinfo:
+            executor.execute(
+                "image.page.orient", b"\x89PNG\r\n\x1a\n", filename="p.png", media_type="image/png",
+                provider_id="rapidocr-orient",
+            )
+        assert excinfo.value.details["reported_version"] == "0.9.0"
+    finally:
+        ro_mod._VERSION_CACHE.clear()
+        ro_mod._VERSION_REFRESHING.clear()
+
+
+def test_verified_policy_without_probe_fails_closed_and_malformed_components_bypass_cache() -> None:
+    """R4 & R6: verified policy without probe fails closed; malformed components are not dropped."""
+    from acessilia_toolbox.core.dispatch import query_provider_versions
+
+    class IncompleteVerifiedAdapter:
+        version_policy = "verified"
+
+        def versions(self) -> dict[str, str]:
+            return {"provider": "1.0.0"}
+
+    probe = query_provider_versions(IncompleteVerifiedAdapter())  # type: ignore[arg-type]
+    assert probe.trust == "unavailable"
+    assert probe.verified is False
+    assert probe.cache_eligible is False
+
+    # R6: malformed component value (null) in Docling /version becomes "unknown" -> bypasses cache.
+    cache = _TrackingCache()
+    executor, _calls = _docling_executor(
+        [(200, {"docling-serve": "1.37.0", "docling": None})],
+        cache=cache,
+    )
+    res = executor.execute(
+        "document.structure.extract",
+        b"%PDF-test",
+        filename="sample.pdf",
+        media_type="application/pdf",
+        provider_id="docling",
+    )
+    assert cache.gets == []
+    assert cache.puts == []
+    assert res.provenance.cache_key is None
+    assert res.provenance.model_versions["docling"] == "unknown"
+
+
+def test_cached_entry_with_mismatched_provider_or_document_extractor_is_rejected() -> None:
+    """R7: read_cached rejects entries with mismatched provider/capability/extractor version."""
+    cache = _TrackingCache()
+    executor, calls = _docling_executor(
+        [(200, {"docling-serve": "1.37.0", "docling": "2.124.0"})],
+        cache=cache,
+    )
+    baseline = executor.execute(
+        "document.structure.extract",
+        b"%PDF-test",
+        filename="sample.pdf",
+        media_type="application/pdf",
+        provider_id="docling",
+    )
+    key = baseline.provenance.cache_key
+    assert key is not None
+    assert calls["convert"] == 1
+
+    # Divergent document.extractor.version vs provenance.provider_version -> rejected.
+    bad_doc = json.loads(json.dumps(cache.data[key]))
+    bad_doc["document"]["extractor"]["version"] = "1.20.0"
+    cache.data[key] = bad_doc
+    refreshed1 = executor.execute(
+        "document.structure.extract",
+        b"%PDF-test",
+        filename="sample.pdf",
+        media_type="application/pdf",
+        provider_id="docling",
+    )
+    assert refreshed1.provenance.cache_hit is False
+    assert calls["convert"] == 2
+
+    # Mismatched provider identity -> rejected.
+    bad_provider = json.loads(json.dumps(cache.data[key]))
+    bad_provider["provider"] = "mineru"
+    cache.data[key] = bad_provider
+    refreshed2 = executor.execute(
+        "document.structure.extract",
+        b"%PDF-test",
+        filename="sample.pdf",
+        media_type="application/pdf",
+        provider_id="docling",
+    )
+    assert refreshed2.provenance.cache_hit is False
+    assert calls["convert"] == 3

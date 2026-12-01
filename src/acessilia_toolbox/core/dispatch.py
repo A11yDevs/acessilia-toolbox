@@ -64,7 +64,12 @@ class ProviderVersionProbe:
 
     @property
     def verified(self) -> bool:
-        """Whether the version is reliable enough to enforce constraints."""
+        """Whether the version is reliable enough to enforce manifest constraints.
+
+        Note: includes explicitly declared operator-pinned policies (``declared``)
+        alongside ``fixed`` and live ``verified`` probes; callers distinguishing
+        live remote proof from operator declarations should inspect ``trust``.
+        """
         return self.trust in ("fixed", "verified", "declared")
 
     @property
@@ -130,6 +135,7 @@ def query_provider_versions(
         )
     else:
         # Unannotated test stubs or simple local adapters using versions().
+        # Registered production adapters are enforced to declare version_policy.
         trust_on_success = "fixed"
 
     try:
@@ -162,6 +168,10 @@ def query_provider_versions(
             cleaned = value.strip()
             if cleaned:
                 components[str(key)] = cleaned
+            elif uses_reported_probe:
+                components[str(key)] = "unknown"
+        elif uses_reported_probe:
+            components[str(key)] = "unknown"
     if queried is None:
         return ProviderVersionProbe(
             queried_version=None,

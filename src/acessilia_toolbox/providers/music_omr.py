@@ -16,6 +16,7 @@ import importlib.metadata
 import importlib.util
 import os
 import shutil
+import stat
 import sys
 from collections import OrderedDict
 from collections.abc import Mapping
@@ -50,7 +51,7 @@ from acessilia_toolbox.providers.http_support import format_http_error
 HOMR_ADAPTER_VERSION = "0.1.0"
 HOMR_CHECKPOINT_SUFFIXES = frozenset({".onnx", ".pth", ".pt", ".safetensors"})
 _HOMR_HASH_CACHE_LIMIT = 256
-_HOMR_HASH_CACHE: OrderedDict[tuple[str, int, int], str] = OrderedDict()
+_HOMR_HASH_CACHE: OrderedDict[tuple[str, int, int, int, int, int], str] = OrderedDict()
 _HOMR_HASH_LOCK = Lock()
 
 SCORE_MEDIA_TYPES = ("application/vnd.recordare.musicxml+xml", "application/xml")
@@ -81,46 +82,72 @@ def _homr_engine_version() -> str:
     return "unknown" if spec is not None else "unavailable"
 
 
-def _homr_checkpoint_roots() -> list[Path]:
+def _homr_checkpoint_roots() -> list[Path] | None:
     """Installed homr package directories that may hold package-local checkpoints.
 
     Only inspects roots owned by the installed ``homr`` package (never an
-    unbound descriptor path that ``homr.main.run`` does not consume).
+    unbound descriptor path that ``homr.main.run`` does not consume). Returns
+    ``None`` when any declared package root is symlinked, missing, or
+    inaccessible so callers fail conservatively to ``"unknown"`` instead of
+    publishing a partial fingerprint (#224).
     """
     candidates: list[Path] = []
     try:
         spec = importlib.util.find_spec("homr")
-    except (ImportError, ValueError):
-        spec = None
-    if spec is not None:
-        if spec.submodule_search_locations:
-            candidates.extend(Path(loc) for loc in spec.submodule_search_locations)
-        elif spec.origin:
-            candidates.append(Path(spec.origin).parent)
+    except (ImportError, ValueError, OSError):
+        return None
+    if spec is None:
+        return []
+    if spec.submodule_search_locations:
+        candidates.extend(Path(loc) for loc in spec.submodule_search_locations)
+    elif spec.origin:
+        candidates.append(Path(spec.origin).parent)
     seen: set[Path] = set()
     existing: list[Path] = []
     for candidate in candidates:
         try:
-            resolved = candidate.resolve()
+            if candidate.is_symlink():
+                return None
+            resolved = candidate.resolve(strict=True)
+            if not resolved.is_dir():
+                return None
         except OSError:
-            continue
-        if resolved not in seen and resolved.is_dir():
+            return None
+        if resolved not in seen:
             seen.add(resolved)
             existing.append(resolved)
     return existing
 
 
+def _stat_fingerprint_token(st: os.stat_result) -> tuple[int, int, int, int, int]:
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
 def _memoized_file_fingerprint(file_path: Path) -> str:
-    """SHA-256 of ``file_path``, memoized by ``(resolved_path, size, mtime_ns)``."""
-    stat = file_path.stat()
-    key = (str(file_path.resolve()), stat.st_size, stat.st_mtime_ns)
+    """SHA-256 of ``file_path``, memoized by path, device/inode, size, mtime, and ctime.
+
+    Re-stats before and after hashing so mid-read replacement never caches or
+    publishes a torn digest.
+    """
+    stat_before = file_path.lstat()
+    if stat.S_ISLNK(stat_before.st_mode) or not stat.S_ISREG(stat_before.st_mode):
+        raise OSError(f"checkpoint path is not a regular file: {file_path}")
+    resolved = str(file_path.resolve(strict=True))
+    token_before = _stat_fingerprint_token(stat_before)
+    key = (resolved, *token_before)
     with _HOMR_HASH_LOCK:
         cached = _HOMR_HASH_CACHE.get(key)
         if cached is not None:
             _HOMR_HASH_CACHE.move_to_end(key)
             return cached
     with file_path.open("rb") as handle:
+        opened = os.fstat(handle.fileno())
+        if (opened.st_dev, opened.st_ino) != (stat_before.st_dev, stat_before.st_ino):
+            raise OSError(f"checkpoint file replaced before read: {file_path}")
         digest = fingerprint_stream(handle)
+    stat_after = file_path.lstat()
+    if _stat_fingerprint_token(stat_after) != token_before:
+        raise OSError(f"checkpoint file mutated during hashing: {file_path}")
     with _HOMR_HASH_LOCK:
         _HOMR_HASH_CACHE[key] = digest
         _HOMR_HASH_CACHE.move_to_end(key)
@@ -132,25 +159,42 @@ def _memoized_file_fingerprint(file_path: Path) -> str:
 def _homr_model_identity(engine_version: str) -> str:
     """Fingerprint already-present local homr checkpoints without downloading.
 
-    Walks installed ``homr`` package roots without following directory symlinks.
-    Any unreadable weight file aborts immediately and returns ``"unknown"`` so a
-    partial digest is never published as a complete model identity (#224).
+    Directory scanning of installed ``homr`` package roots is a conservative
+    local approximation (``homr`` exposes no static checkpoint manifest API
+    without importing or running the model). Any root access error,
+    ``os.walk`` enumeration error, symlinked subdirectory or weight file, or
+    unreadable/mutated checkpoint aborts immediately and returns ``"unknown"``
+    so a partial digest is never published as complete (#224).
     """
     entries: list[list[str]] = []
     roots = _homr_checkpoint_roots()
+    if roots is None:
+        return "unknown"
+
+    def _abort_walk(exc: OSError) -> None:
+        raise exc
+
     for root_index, root in enumerate(roots):
         matched: list[tuple[str, Path]] = []
-        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-            dirnames.sort()
-            for filename in sorted(filenames):
-                file_path = Path(dirpath) / filename
-                if file_path.suffix.lower() not in HOMR_CHECKPOINT_SUFFIXES:
-                    continue
-                if file_path.is_symlink():
-                    # Do not follow symlinks or emit an incomplete digest.
-                    return "unknown"
-                rel = file_path.relative_to(root).as_posix()
-                matched.append((rel, file_path))
+        try:
+            for dirpath, dirnames, filenames in os.walk(
+                root, followlinks=False, onerror=_abort_walk
+            ):
+                dirnames.sort()
+                for dirname in dirnames:
+                    if (Path(dirpath) / dirname).is_symlink():
+                        return "unknown"
+                for filename in sorted(filenames):
+                    file_path = Path(dirpath) / filename
+                    if file_path.suffix.lower() not in HOMR_CHECKPOINT_SUFFIXES:
+                        continue
+                    if file_path.is_symlink():
+                        # Do not follow symlinks or emit an incomplete digest.
+                        return "unknown"
+                    rel = file_path.relative_to(root).as_posix()
+                    matched.append((rel, file_path))
+        except OSError:
+            return "unknown"
         for rel, file_path in matched:
             try:
                 digest = _memoized_file_fingerprint(file_path)

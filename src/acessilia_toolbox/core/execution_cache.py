@@ -72,9 +72,25 @@ def _cached_identity_matches(
     enforce_version_match: bool,
 ) -> bool:
     """Reject cached entries whose recorded provenance disagrees with current identity."""
+    if descriptor is not None and (
+        restored.provider != descriptor.id or restored.provenance.provider != descriptor.id
+    ):
+        return False
+    if manifest is not None and (
+        restored.capability != f"{manifest.id}@{manifest.version}"
+        or restored.provenance.capability != manifest.id
+        or restored.provenance.capability_version != manifest.version
+    ):
+        return False
     restored_version = normalize_version_value(restored.provenance.provider_version)
     if restored_version is None:
         return False
+    if isinstance(restored.document, Mapping):
+        extractor = restored.document.get("extractor")
+        if isinstance(extractor, Mapping) and "version" in extractor:
+            doc_version = normalize_version_value(extractor.get("version"))
+            if doc_version != restored_version:
+                return False
     if has_unverified_components(restored.provenance.model_versions):
         return False
     if manifest is not None and descriptor is not None:

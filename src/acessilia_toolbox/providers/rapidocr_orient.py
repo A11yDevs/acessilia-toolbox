@@ -6,7 +6,7 @@ import logging
 from collections import OrderedDict
 from collections.abc import Mapping
 from datetime import UTC, datetime
-from threading import Lock
+from threading import Lock, local
 from time import monotonic, perf_counter
 from typing import Any, BinaryIO
 
@@ -35,7 +35,7 @@ VERSION_TTL_SECONDS = 30.0
 VERSION_RETRY_SECONDS = 5.0
 _VERSION_CACHE_LIMIT = 128
 _VERSION_CACHE: OrderedDict[
-    tuple[str, str, str, str], tuple[float, dict[str, str], bool]
+    tuple[str, str, str, str], tuple[float, dict[str, str]]
 ] = OrderedDict()
 _VERSION_REFRESHING: set[tuple[str, str, str, str]] = set()
 _VERSION_LOCK = Lock()
@@ -50,6 +50,7 @@ class RapidOcrOrientProvider:
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
         self.base_url = (descriptor.endpoint or "").rstrip("/")
+        self._probe_state = local()
 
     def _client(self, timeout: float | None = None) -> httpx.Client:
         return httpx.Client(
@@ -68,10 +69,26 @@ class RapidOcrOrientProvider:
     ) -> ExtractionResult:
         started_at = datetime.now(UTC)
         started_clock = perf_counter()
+        direct_probe = bool(getattr(self._probe_state, "direct_probe", False))
+        self._probe_state.direct_probe = False
 
         with self._client() as client:
-            raw = self._orient(client, payload, filename, media_type, parameters)
-        reported_versions, probe_fresh = self._reported_versions_with_freshness()
+            raw, response_versions = self._orient(
+                client, payload, filename, media_type, parameters
+            )
+            if response_versions.get("engine_version") or response_versions.get("version"):
+                reported_versions = response_versions
+                probe_live = True
+            elif direct_probe:
+                live = self._live_server_versions(client)
+                reported_versions = live or {}
+                probe_live = live is not None
+            else:
+                # Optional auto_rotate preprocessing (or direct adapter calls
+                # without reported_versions()) keeps the TTL-memoized lookup and
+                # never presents cached metadata as live execution evidence.
+                reported_versions = self._reported_versions()
+                probe_live = False
 
         completed_at = datetime.now(UTC)
         duration_ms = int((perf_counter() - started_clock) * 1000)
@@ -100,7 +117,7 @@ class RapidOcrOrientProvider:
         # server build is a weaker fallback when the engine cannot report one.
         live_version = (
             reported_versions.get("engine_version") or reported_versions.get("version") or ""
-            if probe_fresh
+            if probe_live
             else ""
         )
         version = live_version or (
@@ -123,7 +140,7 @@ class RapidOcrOrientProvider:
             duration_ms=duration_ms,
             version=version,
             version_verified=bool(live_version),
-            reported_components=dict(reported_versions) if probe_fresh else {},
+            reported_components=dict(reported_versions) if probe_live else {},
             configuration=configuration,
         )
 
@@ -134,7 +151,7 @@ class RapidOcrOrientProvider:
         filename: str,
         media_type: str,
         parameters: Mapping[str, Any] | None,
-    ) -> dict[str, Any]:
+    ) -> tuple[dict[str, Any], dict[str, str]]:
         params = dict(parameters or {})
         return_image = bool(params.get("return_image", False))
         files = {
@@ -177,12 +194,38 @@ class RapidOcrOrientProvider:
                 f"RapidOCR orientation returned {type(result).__name__}; expected a JSON object",
                 provider=self.descriptor.id,
             )
-        return result
+        response_versions: dict[str, str] = {}
+        header_version = (response.headers.get("X-RapidOCR-Version") or "").strip()
+        header_engine = (response.headers.get("X-RapidOCR-Engine-Version") or "").strip()
+        if header_version:
+            response_versions["version"] = header_version
+        if header_engine:
+            response_versions["engine_version"] = header_engine
+        return result, response_versions
+
+    def _live_server_versions(
+        self, client: httpx.Client | None = None
+    ) -> dict[str, str] | None:
+        """Query /version directly without consulting or poisoning _VERSION_CACHE."""
+        try:
+            if client is not None:
+                return self._server_versions(client)
+            with self._client(timeout=5.0) as probe_client:
+                return self._server_versions(probe_client)
+        except Exception:
+            LOG.debug("rapidocr-orient live version probe failed", exc_info=True)
+            return None
 
     def reported_versions(self) -> dict[str, str] | None:
-        """Return fresh live /version identity, or None on failed/empty probe (#210)."""
-        reported, probe_fresh = self._reported_versions_with_freshness()
-        if not probe_fresh:
+        """Query live /version for direct image.page.orient execution (#210).
+
+        Never reads TTL-memoized ``_VERSION_CACHE`` or ``_VERSION_REFRESHING``
+        so upgrades, downgrades, or concurrent refreshes within the 30 s window
+        are observed immediately instead of reusing stale identity.
+        """
+        self._probe_state.direct_probe = True
+        reported = self._live_server_versions()
+        if reported is None:
             return None
         server_version = reported.get("engine_version") or reported.get("version") or ""
         if not server_version:
@@ -205,15 +248,11 @@ class RapidOcrOrientProvider:
         }
 
     def _reported_versions(self) -> dict[str, str]:
-        reported, _fresh = self._reported_versions_with_freshness()
-        return reported
+        """TTL-memoized lookup retained for optional auto_rotate preprocessing.
 
-    def _reported_versions_with_freshness(self) -> tuple[dict[str, str], bool]:
-        """Memoize across adapters; track whether the latest probe succeeded.
-
-        Failed refreshes retain the last good identity for legacy ``versions()``
-        callers, while marking ``fresh=False`` so ``reported_versions()`` never
-        presents stale-after-failure or configured fallback as live evidence.
+        Failed refreshes retain the last good identity for ``versions()``
+        callers so transient /version outages do not churn primary extractor
+        cache keys; direct ``image.page.orient`` execution uses live probes.
         """
         key = (
             self.descriptor.id, self.base_url, self.descriptor.version,
@@ -225,7 +264,7 @@ class RapidOcrOrientProvider:
                 monotonic() < previous[0] or key in _VERSION_REFRESHING
             ):
                 _VERSION_CACHE.move_to_end(key)
-                return dict(previous[1]), previous[2]
+                return dict(previous[1])
             _VERSION_REFRESHING.add(key)
         try:
             try:
@@ -241,16 +280,15 @@ class RapidOcrOrientProvider:
             # A server answering without version fields is a valid answer, not
             # a failure: it keeps the full TTL instead of retrying every 5 s.
             ttl = VERSION_TTL_SECONDS
-            fresh = reported is not None
             if reported is None:
                 current = _VERSION_CACHE.get(key, previous)
                 reported = dict(current[1]) if current is not None else {}
                 ttl = VERSION_RETRY_SECONDS
-            _VERSION_CACHE[key] = (monotonic() + ttl, dict(reported), fresh)
+            _VERSION_CACHE[key] = (monotonic() + ttl, dict(reported))
             _VERSION_CACHE.move_to_end(key)
             while len(_VERSION_CACHE) > _VERSION_CACHE_LIMIT:
                 _VERSION_CACHE.popitem(last=False)
-            return dict(reported), fresh
+            return dict(reported)
 
     def _server_versions(self, client: httpx.Client) -> dict[str, str]:
         """Version fields the server reports, filtered to artifact identity.
