@@ -109,6 +109,13 @@ class ProviderExecutionError(ToolboxError):
     http_status = 502
 
 
+class ProviderOutputInvalidError(ToolboxError):
+    """The normalized provider output violates its declared contract."""
+
+    code = "provider_output_invalid"
+    http_status = 502
+
+
 class DatasetNotFoundError(ToolboxError):
     """The requested dataset does not exist."""
 

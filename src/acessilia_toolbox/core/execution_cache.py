@@ -8,7 +8,7 @@ write errors; unexpected programming and control exceptions propagate unchanged.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from pydantic import ValidationError
@@ -44,6 +44,7 @@ def read_cached(
     expected_version: str | None = None,
     expected_model_versions: Mapping[str, str] | None = None,
     enforce_version_match: bool = False,
+    validate_document: Callable[[CapabilityResult], Any] | None = None,
 ) -> CapabilityResult | None:
     """Return a servable cached result, or ``None`` to execute the provider."""
     cached = cache.get(cache_key)
@@ -63,6 +64,10 @@ def read_cached(
         enforce_version_match=enforce_version_match,
     ):
         return None
+    # Check the restored document before storage recovery can hide it or rerun
+    # the provider. Enforce refuses explicitly and leaves the old entry intact.
+    if validate_document is not None:
+        restored = restored.model_copy(update={"document": validate_document(restored)})
     return _servable_cached(restored, store=store, allow_inline_json=allow_inline_json)
 
 
