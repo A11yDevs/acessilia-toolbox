@@ -152,6 +152,8 @@ flowchart LR
       Executor --> Store
       Executor --> Cache
     end
+    External[External services: Edge TTS, GitHub, Hugging Face]
+    Executor -->|Edge TTS / datasets| External
     subgraph ModelHost[Model host]
       Gateway[Gateway process with VLM limiter]
       Llama[llama-server process]
@@ -165,7 +167,9 @@ flowchart LR
 
 **Text alternative:** A capability request enters the full API, whose executor
 calls an adapter and either a provider process or an in-process implementation.
-The executor accesses artifact storage and an optional cache. Chat requests use
+The executor accesses artifact storage and an optional cache. In-process
+adapters may still call external services: `edge-tts` reaches Microsoft's cloud
+service, and dataset adapters reach GitHub or Hugging Face. Chat requests use
 the API's asynchronous VLM relay. In the central-gateway configuration, both
 VLM capability calls and chat calls reach a separate gateway process on the
 model host, which calls llama-server. Production and staging have independent
@@ -177,8 +181,10 @@ through that gateway's provider limiter.
 - [Full API factory](../src/acessilia_toolbox/api/app.py): catalogue, executor,
   artifact store, optional cache, REST routes and VLM routes.
 - [Gateway factory](../src/acessilia_toolbox/api/gateway_app.py): liveness and
-  authenticated VLM chat/health routes only. It has no capability executor,
-  artifact store, execution cache or job queue; it does not expose `/v1/ready`.
+  VLM chat/health routes only. VLM routes are authenticated by default;
+  `TOOLBOX_ALLOW_UNAUTHENTICATED=1` is the explicit local-development opt-out,
+  and `/v1/health` is public. It has no capability executor, artifact store,
+  execution cache or job queue; it does not expose `/v1/ready`.
 - **Capability path:** REST request → executor → adapter → provider.
   Synchronous work runs in the request's threadpool call, through
   [run_blocking](../src/acessilia_toolbox/api/blocking.py) where stream/slot
@@ -195,11 +201,11 @@ operation identities would be independent in additional processes.
 
 | Resource | Scope and behavior | Source |
 |---|---|---|
-| `TOOLBOX_MAX_CONCURRENT_EXECUTIONS` | Default 4, minimum 1, per full API process. Admits owner executions and artifact uploads; exhaustion returns 503 without waiting. Does not limit chat, CLI or MCP. Identical named retries join asynchronously without another provider slot, after verifying their supplied input. | [app.py](../src/acessilia_toolbox/api/app.py), [rest.py](../src/acessilia_toolbox/api/rest.py) |
+| `TOOLBOX_MAX_CONCURRENT_EXECUTIONS` | Default 4, minimum 1, per full API process. Admits owner requests on `POST /v1/capabilities/{id}:execute` and `POST /v1/artifacts`; exhaustion returns 503 without waiting. Dedicated `/v1/datasets/*` routes, VLM chat, CLI and MCP are outside this admission limit. Dedicated dataset routes also bypass the named-operation registry. Identical named retries join asynchronously without another provider slot, after verifying their supplied input. | [app.py](../src/acessilia_toolbox/api/app.py), [rest.py](../src/acessilia_toolbox/api/rest.py) |
 | Threadpool | Runs synchronous provider/storage work, including HTTP waits. The admission semaphore does not configure its size. Multipart parsing/spooling and retry input preparation are not a host memory budget. | [blocking.py](../src/acessilia_toolbox/api/blocking.py), [rest.py](../src/acessilia_toolbox/api/rest.py) |
 | VLM `max_concurrency` | One semaphore per provider id in a process, shared by its adapter instances and chat routes. Different providers, processes and replicas have independent semaphores. Chat slot waits use `slot_wait_seconds`; synchronous capability calls wait on the semaphore without that acquisition deadline. | [openai_vlm.py](../src/acessilia_toolbox/providers/openai_vlm.py), [vlm_gateway.py](../src/acessilia_toolbox/api/vlm_gateway.py) |
 | Central gateway | Coordinates environments only when all their model traffic uses the same gateway process and provider id. Adding another gateway creates another local limiter. | [gateway runbook](../deploy/vlm-gateway/README.md) |
-| Operation registry | Process-local named execution/retry/cancellation state. It is neither a durable queue nor distributed idempotency; route a retry or cancellation to its owner process. Terminal retention, waiters and preparation budgets remain #182. | [operations.py](../src/acessilia_toolbox/core/operations.py) |
+| Operation registry | Process-local named execution/retry/cancellation state. It is neither a durable queue nor distributed idempotency; route a retry or cancellation to its owner process. Dedicated `/v1/datasets/*` routes bypass this registry. Terminal retention, waiters and preparation budgets remain #182. | [operations.py](../src/acessilia_toolbox/core/operations.py) |
 | Host resources | No aggregate host RAM/VRAM budget is enforced by these semaphores. Container limits are another layer; adding replicas increases aggregate concurrency. | [production Compose](../docker-compose.production.yml), [production deployment](production-deployment.md) |
 
 ### Provider ids and real processes
@@ -215,15 +221,16 @@ Deployments may override endpoints. Group ids by the configured endpoint:
 | PDF/UA render sidecar | `pandoc-pdf-ua` and `pandoc-docx` share its endpoint. |
 | Central VLM gateway and llama-server | `qwen3-vl-8b` capability calls and the chat relay use the configured gateway; the gateway owns its connection to the model server. |
 | Independent sidecars | PP-FormulaNet, RapidLaTeXOCR, RapidOCR orientation, math-speech, veraPDF, Piper, optional Audiveris/Nougat and TeleOCR when configured have their own endpoints/processes. |
-| In-process adapters | PyMuPDF, media inspection, text-batch and pure normalization adapters. `homr` is optional and runs in-process. Dataset adapters reach remote GitHub/Hugging Face services. `math-speech` also performs reverse conversion locally, despite its HTTP transport descriptor. |
+| In-process adapters | `pymupdf-pdf`, `pure-media-inspect`, text/normalization adapters (`docstruct-repetition`, `docstruct-text`, `pure-text`, `pure-code`, `pure-chem`, `pure-accessibility`), optional `homr`, and dataset adapters (`dataset-github`, `dataset-huggingface`) run in the API process. `edge-tts` is also in-process but calls Microsoft's cloud service; its conditional four-worker executor is a separate thread pool when an event loop is already running. `math-speech` also performs reverse conversion locally, despite its HTTP transport descriptor. |
 | Infrastructure | MinIO/S3 stores artifacts; optional Valkey/Redis stores execution/provider caches. Neither is a queue worker. |
 
 **Configured device examples:** staging selects Docling's CPU image and the
 CPU MinerU build; production defaults `MINERU_DEVICE_MODE` to `cpu`
 ([staging Compose](../docker-compose.staging.yml),
 [production Compose](../docker-compose.production.yml)). PP-FormulaNet is
-[fixed to CPU](../docker/pp-formulanet/server.py). Optional Nougat's image still
-contains host-dependent CUDA selection
+[fixed to CPU](../docker/pp-formulanet/server.py). Optional Nougat's image
+installs CPU-only PyTorch; its `torch.cuda.is_available()` branch is legacy and
+inactive in that image
 ([Dockerfile](../docker/nougat-cpu.Dockerfile)). A uniform explicit device
 contract, GPU overrides and provenance are #148; they are not implemented by
 the topology diagram.
@@ -261,10 +268,15 @@ its upstream connection and releases its slot on disconnect/cancellation
 
 Named REST operations support cooperative cancellation at executor/publication
 checkpoints. They cannot forcibly stop an already-running synchronous provider
-call. Request cleanup waits for blocking work to release owned streams and
-slots; shared artifacts/cache values are not deleted because of cancellation.
-This is distinct from the chat relay's immediate upstream connection cleanup
-and from durable job cancellation. See [API operations](api.md) and
+call. Dedicated `/v1/datasets/*` routes are not named operations and do not join
+retries or support cancellation through this registry. Request cleanup waits for
+blocking work to release owned streams and slots; shared artifacts/cache values
+are not deleted because of cancellation. A capability thread waiting for VLM
+capacity keeps its admission slot until that blocking call returns, even after
+the caller disconnects; without an acquisition deadline, a saturated VLM can
+delay unrelated capabilities (#244). This is distinct from the chat relay's
+immediate upstream connection cleanup and from durable job cancellation. See
+[API operations](api.md) and
 [operations.py](../src/acessilia_toolbox/core/operations.py).
 
 ### Replicas and shared infrastructure
@@ -290,7 +302,9 @@ usable cache configuration the executor uses `NullCache`.
 Neither a shared cache nor extra replicas distribute local semaphores,
 operation identities or in-flight execution deduplication. Artifact ids do not
 imply availability in an independent deployment
-([production deployment](production-deployment.md)).
+([Core ADR-0013](https://github.com/A11yDevs/acessilia/blob/develop/docs/adr/0013-source-files-for-independent-toolboxes.md));
+the [production deployment](production-deployment.md) runbook covers storage
+operations.
 
 See also the [API](api.md), [architecture diagrams](uml/architecture.md),
 [production runbook](production-deployment.md) and

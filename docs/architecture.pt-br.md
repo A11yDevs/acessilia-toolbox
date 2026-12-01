@@ -71,8 +71,8 @@ de leitura, sem dependências próprias. O builder usa seus ASTs de tabelas.
   custos. `obligations` permanece vazio e sem marca `deprecated`, pois o schema
   1.1.0 foi publicado com esse campo.
 - **Invariantes documentais vêm do docstruct.** Páginas, elementos, proveniência
-  e caixas são validados por `docstruct.manifest`. O teste
-  `test_structured_document_contract.py` compara o schema publicado com
+  e caixas são verificados pelo validador do modelo contra `docstruct.manifest`.
+  O teste `test_structured_document_contract.py` compara o schema publicado com
   `docstruct.manifest.field_specs`. Desde docstruct 0.5.4, isso também rejeita
   ids duplicados na mesma página, referências a páginas ausentes quando há
   descritores de páginas e divergências entre pai e referência de origem.
@@ -132,6 +132,8 @@ flowchart LR
       Executor --> Store
       Executor --> Cache
     end
+    External[Serviços externos: Edge TTS, GitHub, Hugging Face]
+    Executor -->|Edge TTS / datasets| External
     subgraph ModelHost[Host do modelo]
       Gateway[Processo gateway com limitador VLM]
       Llama[Processo llama-server]
@@ -145,7 +147,9 @@ flowchart LR
 
 **Alternativa textual:** Uma requisição de capacidade entra na API completa.
 O executor chama um adapter e um processo de provider ou uma implementação
-local, acessando o storage e o cache opcional. Chats usam o relay VLM
+local, acessando o storage e o cache opcional. Adapters locais ainda podem
+chamar serviços externos: `edge-tts` acessa o serviço de nuvem da Microsoft, e
+adapters de datasets acessam GitHub ou Hugging Face. Chats usam o relay VLM
 assíncrono. Na configuração com gateway central, capacidades VLM e chats
 alcançam um gateway separado no host do modelo, que chama o llama-server.
 Produção e homologação têm APIs e limites locais independentes. Compartilhar
@@ -157,8 +161,10 @@ naquele processo.
 - [Factory da API completa](../src/acessilia_toolbox/api/app.py): catálogo,
   executor, storage, cache opcional, rotas REST e VLM.
 - [Factory do gateway](../src/acessilia_toolbox/api/gateway_app.py): liveness
-  e rotas autenticadas de chat e saúde VLM. Não possui executor de capacidades,
-  storage, cache de execução ou fila de jobs; não expõe `/v1/ready`.
+  e rotas de chat e saúde VLM. As rotas VLM são autenticadas por padrão;
+  `TOOLBOX_ALLOW_UNAUTHENTICATED=1` é a opção explícita de desenvolvimento local,
+  e `/v1/health` é público. Não possui executor de capacidades, storage, cache
+  de execução ou fila de jobs; não expõe `/v1/ready`.
 - **Caminho de capacidade:** REST → executor → adapter → provider. O trabalho
   síncrono roda no threadpool da requisição, usando
   [run_blocking](../src/acessilia_toolbox/api/blocking.py) quando a posse de
@@ -175,11 +181,11 @@ e identidades de operação independentes.
 
 | Recurso | Escopo e comportamento | Fonte |
 |---|---|---|
-| `TOOLBOX_MAX_CONCURRENT_EXECUTIONS` | Padrão 4, mínimo 1, por processo da API completa. Admite execuções proprietárias e uploads; responde 503 sem espera quando esgotado. Não limita chat, CLI ou MCP. Repetições nomeadas idênticas aguardam assincronamente, sem outro slot, após verificar o conteúdo fornecido. | [app.py](../src/acessilia_toolbox/api/app.py), [rest.py](../src/acessilia_toolbox/api/rest.py) |
+| `TOOLBOX_MAX_CONCURRENT_EXECUTIONS` | Padrão 4, mínimo 1, por processo da API completa. Admite requisições donas em `POST /v1/capabilities/{id}:execute` e `POST /v1/artifacts`; responde 503 sem espera quando esgotado. Rotas dedicadas `/v1/datasets/*`, chat VLM, CLI e MCP ficam fora deste limite de admissão. As rotas dedicadas de datasets também não participam do registro de operações nomeadas. Repetições nomeadas idênticas aguardam assincronamente, sem outro slot, após verificar o conteúdo fornecido. | [app.py](../src/acessilia_toolbox/api/app.py), [rest.py](../src/acessilia_toolbox/api/rest.py) |
 | Threadpool | Executa trabalho síncrono de providers e storage, incluindo esperas HTTP. O semáforo de admissão não define seu tamanho. Parsing/spooling multipart e preparação de entradas repetidas não constituem um orçamento de memória do host. | [blocking.py](../src/acessilia_toolbox/api/blocking.py), [rest.py](../src/acessilia_toolbox/api/rest.py) |
 | VLM `max_concurrency` | Um semáforo por id de provider no processo, compartilhado por adapters e chats. Providers, processos e réplicas distintos têm semáforos independentes. Chat usa `slot_wait_seconds`; capacidades síncronas aguardam o semáforo sem esse prazo de aquisição. | [openai_vlm.py](../src/acessilia_toolbox/providers/openai_vlm.py), [vlm_gateway.py](../src/acessilia_toolbox/api/vlm_gateway.py) |
 | Gateway central | Coordena ambientes somente quando todo o tráfego de modelo usa o mesmo processo e id de provider. Outro gateway cria outro limitador local. | [Runbook do gateway](../deploy/vlm-gateway/README.md) |
-| Registro de operações | Estado local de execução, repetição e cancelamento nomeados. Não é fila durável nem idempotência distribuída. Repetições e cancelamentos precisam chegar ao processo proprietário. Retenção, aguardantes e orçamentos de preparação continuam em #182. | [operations.py](../src/acessilia_toolbox/core/operations.py) |
+| Registro de operações | Estado local de execução, repetição e cancelamento nomeados. Não é fila durável nem idempotência distribuída. Repetições e cancelamentos precisam chegar ao processo dono da operação. Rotas dedicadas `/v1/datasets/*` não passam por esse registro. Retenção, aguardantes e orçamentos de preparação continuam em #182. | [operations.py](../src/acessilia_toolbox/core/operations.py) |
 | Recursos do host | Os semáforos não impõem orçamento agregado de RAM/VRAM. Limites de contêiner são outra camada; réplicas aumentam a concorrência agregada. | [Compose de produção](../docker-compose.production.yml), [Deployment de produção](production-deployment.md) |
 
 ### Ids de provider e processos reais
@@ -195,7 +201,7 @@ Deployments podem substituir endpoints. Agrupe ids pelo endpoint configurado:
 | Sidecar de renderização PDF/UA | `pandoc-pdf-ua` e `pandoc-docx` compartilham o endpoint. |
 | Gateway VLM central e llama-server | Capacidades `qwen3-vl-8b` e chats usam o gateway configurado; o gateway mantém a conexão com o servidor do modelo. |
 | Sidecars independentes | PP-FormulaNet, RapidLaTeXOCR, orientação RapidOCR, math-speech, veraPDF, Piper, Audiveris/Nougat opcionais e TeleOCR quando configurado têm endpoints/processos próprios. |
-| Adapters locais | PyMuPDF, inspeção de mídia, lotes de texto e normalizadores puros. `homr` é opcional e roda no processo. Adapters de datasets acessam GitHub/Hugging Face remotos. `math-speech` também faz conversão reversa local, embora seu descriptor declare transporte HTTP. |
+| Adapters locais | `pymupdf-pdf`, `pure-media-inspect`, adapters de texto/normalização (`docstruct-repetition`, `docstruct-text`, `pure-text`, `pure-code`, `pure-chem`, `pure-accessibility`), `homr` opcional e adapters de datasets (`dataset-github`, `dataset-huggingface`) rodam no processo da API. `edge-tts` também é local, mas chama o serviço de nuvem da Microsoft; seu executor condicional de quatro workers é um pool de threads separado quando já existe um event loop em execução. `math-speech` também faz conversão reversa localmente, embora seu descriptor declare transporte HTTP. |
 | Infraestrutura | MinIO/S3 guarda artefatos; Valkey/Redis opcional guarda caches de execução/providers. Nenhum é worker de fila. |
 
 **Exemplos de dispositivos configurados:** homologação seleciona a imagem
@@ -203,7 +209,8 @@ CPU do Docling e o build CPU do MinerU; produção usa `cpu` como padrão de
 `MINERU_DEVICE_MODE` ([Compose de homologação](../docker-compose.staging.yml),
 [Compose de produção](../docker-compose.production.yml)). PP-FormulaNet está
 [fixado em CPU](../docker/pp-formulanet/server.py). A imagem opcional do Nougat
-ainda contém seleção CUDA dependente do host
+instala PyTorch somente CPU; o ramo `torch.cuda.is_available()` é legado e
+inativo nessa imagem
 ([Dockerfile](../docker/nougat-cpu.Dockerfile)). Contrato uniforme de dispositivo,
 overrides GPU e proveniência são #148; o diagrama não os implementa.
 
@@ -240,10 +247,15 @@ conexão upstream e libera o slot quando há desconexão ou cancelamento
 
 Operações REST nomeadas têm cancelamento cooperativo nos checkpoints do
 executor e da publicação. Não conseguem interromper à força uma chamada
-síncrona de provider já em andamento. A limpeza espera o trabalho bloqueante
-liberar streams e slots; o cancelamento não apaga artefatos ou caches
-compartilhados. Isso difere da limpeza imediata da conexão upstream do chat
-e de cancelamento durável de jobs. Veja a [API](api.md) e
+síncrona de provider já em andamento. Rotas dedicadas `/v1/datasets/*` não são
+operações nomeadas e não participam de retries nem do cancelamento por esse
+registro. A limpeza espera o trabalho bloqueante liberar streams e slots; o
+cancelamento não apaga artefatos ou caches compartilhados. Uma thread de
+capacidade aguardando vaga VLM mantém seu slot de admissão até a chamada
+bloqueante retornar, mesmo após a desconexão do chamador; sem prazo de
+aquisição, um VLM saturado pode atrasar capacidades não relacionadas (#244).
+Isso difere da limpeza imediata da conexão upstream do chat e de cancelamento
+durável de jobs. Veja a [API](api.md) e
 [operations.py](../src/acessilia_toolbox/core/operations.py).
 
 ### Réplicas e infraestrutura compartilhada
@@ -270,7 +282,8 @@ Sem configuração de cache utilizável, o executor usa `NullCache`.
 Cache compartilhado e réplicas não distribuem semáforos, identidades de operação
 ou deduplicação de execuções em andamento. Um id de artefato não implica
 disponibilidade em deployment independente
-([Deployment de produção](production-deployment.md)).
+([ADR-0013 do Core](https://github.com/A11yDevs/acessilia/blob/develop/docs/adr/0013-source-files-for-independent-toolboxes.md));
+o [runbook de produção](production-deployment.md) cobre a operação do storage.
 
 Veja também [API](api.md), [diagramas](uml/architecture.md),
 [runbook de produção](production-deployment.md) e
