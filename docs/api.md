@@ -507,6 +507,22 @@ Errors should be machine-readable and distinguish:
 
 Errors must not leak credentials or sensitive provider internals.
 
+### Provider output contracts
+
+The executor checks normalized fresh and restored cached documents against the
+manifest's output schema. `TOOLBOX_OUTPUT_VALIDATION=observe` is the initial
+deployment default; `enforce` refuses invalid output with
+`502 provider_output_invalid` before artifact/cache writes or return. This is a
+provider-output contract violation, distinct from invalid request input and
+availability. Deploy the coordinated SDK mapping before enabling enforce; it
+does not retry, fail over or resend input for this code.
+
+Authenticated `GET /v1/diagnostics/output-validation` exposes safe process-local
+validation counters and the active mode. Missing/broken schemas use
+`500 configuration_error`; outputs that cannot be serialized retain an internal
+500 in observe. See [output validation and rollout](output-validation.md) for
+cache behavior, OCR compatibility, exemptions and diagnostic privacy.
+
 ### Artifact writes: `POST /v1/artifacts`
 
 Expected filesystem write failures (permissions, read-only storage, exhausted

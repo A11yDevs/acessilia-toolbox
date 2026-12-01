@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 from io import BytesIO
 
 import pytest
+from tests.fixtures.documents import published_document
 from tests.unit.test_executor import MANIFEST
 
 from acessilia_toolbox.core.capability import CapabilityManifest, CapabilityRegistry
@@ -26,7 +27,7 @@ class Adapter:
         self.seen = payload
         now = datetime.now(UTC)
         return ExtractionResult(
-            document={"ok": True},
+            document=published_document(),
             backend="fake",
             started_at=now,
             completed_at=now,

@@ -240,10 +240,12 @@ def test_orientation_cache_provenance_is_bound_to_original_source(second_source)
         )
 
     def extract(capability, payload, **kw):
+        from tests.fixtures.documents import published_document
+
         extracted_payloads.append(payload)
         now = datetime.now(UTC)
         return ExtractionResult(
-            document={"text": payload.decode()},
+            document=published_document(),
             backend="test",
             started_at=now,
             completed_at=now,

@@ -199,6 +199,25 @@ class ErrorResponse(BaseModel):
     details: dict[str, Any] = Field(default_factory=dict)
 
 
+class OutputValidationPoint(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    capability: str
+    provider: str
+    schema_ref: str = Field(alias="schema")
+    source: Literal["fresh", "cache"]
+    outcome: Literal["valid", "invalid", "exempt", "schema_error"]
+    count: int = Field(ge=0)
+
+
+class OutputValidationSnapshot(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["observe", "enforce"]
+    metric: Literal["toolbox_output_validation_total"]
+    points: list[OutputValidationPoint]
+
+
 class OpenAiError(BaseModel):
     message: str
     type: str

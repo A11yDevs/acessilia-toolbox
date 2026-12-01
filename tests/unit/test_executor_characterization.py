@@ -16,6 +16,7 @@ from typing import Any, BinaryIO
 from unittest.mock import Mock
 
 import pytest
+from tests.fixtures.documents import FakeDocument
 from tests.unit.test_executor import MANIFEST, PAYLOAD, PDF, StubProvider
 
 from acessilia_toolbox.core.artifact import ArtifactRef
@@ -28,6 +29,7 @@ from acessilia_toolbox.core.errors import (
 from acessilia_toolbox.core.executor import CapabilityExecutor
 from acessilia_toolbox.core.normalization.extraction import BinaryOutput, ExtractionResult
 from acessilia_toolbox.core.operations import Operation
+from acessilia_toolbox.core.output_validation import OutputValidator
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
 from acessilia_toolbox.providers.storage import FilesystemArtifactStore
 
@@ -187,7 +189,7 @@ def test_preparation_precedes_bounded_materialization_and_cache_lookup(monkeypat
         def execute(self, capability_id: str, payload: bytes, **kwargs: Any) -> ExtractionResult:
             now = datetime.now(UTC)
             return ExtractionResult(
-                document={"ok": True},
+                document={"latex": "x"},
                 backend="docling",
                 started_at=now,
                 completed_at=now,
@@ -204,7 +206,9 @@ def test_preparation_precedes_bounded_materialization_and_cache_lookup(monkeypat
             events.append(("cache.get", None))
             return super().get(key)
 
-    executor = executor_for(manifest_for(), Provider(), cache=Cache())
+    executor = executor_for(
+        manifest_for(output={"schema": "artifact/latex@1"}), Provider(), cache=Cache(),
+    )
 
     execute(executor, payload=RecordingStream(b"%PDF-1"))
 
@@ -238,7 +242,7 @@ class VersionRecordingProvider:
         self.payloads.append(payload)
         now = datetime.now(UTC)
         return ExtractionResult(
-            document={"ok": True},
+            document=FakeDocument(),
             backend=self.descriptor.id,
             started_at=now,
             completed_at=now,
@@ -286,7 +290,7 @@ def test_cache_uses_the_probed_version_while_provenance_uses_the_result_version(
             self.calls += 1
             now = datetime.now(UTC)
             return ExtractionResult(
-                document={"ok": True},
+                document=FakeDocument(),
                 backend="docling",
                 started_at=now,
                 completed_at=now,
@@ -340,12 +344,16 @@ def test_dict_and_list_documents_bypass_the_manifest_builder(
                 version="1.0",
             )
 
+    (tmp_path / "characterization@1.json").write_text(
+        '{"$schema":"http://json-schema.org/draft-07/schema#","type":["object","array"]}',
+    )
     executor = executor_for(
-        manifest_for(),
+        manifest_for(output={"schema": "artifact/characterization@1"}),
         Provider(descriptor),
         descriptor=descriptor,
         store=FilesystemArtifactStore(tmp_path),
     )
+    executor.output_validation = OutputValidator(schemas_dir=tmp_path)
 
     result = execute(executor)
 
@@ -453,7 +461,7 @@ def test_auto_orientation_runs_before_the_cache_lookup() -> None:
         def execute(self, capability_id: str, payload: bytes, **kwargs: Any) -> ExtractionResult:
             now = datetime.now(UTC)
             return ExtractionResult(
-                document={"ok": True},
+                document=FakeDocument(),
                 backend=extractor_descriptor.id,
                 started_at=now,
                 completed_at=now,
