@@ -390,6 +390,11 @@ identical retry needs no additional execution slot. Preparation refusals, such a
 exhausted capacity or invalid parameters, release the id. Attached retries can
 receive the preparation refusal; after release, a later request can become a new
 owner and needs an execution slot. Cancellation still wins.
+Preparation and joins have separate process-local admission budgets; exceeding
+one returns `503 provider_unavailable` without changing an existing owner.
+Terminal replay is limited by entry count, serialized bytes and TTL. An oversized
+response succeeds for the owner and already-attached retries but is not retained
+by id. After eviction, expiry or restart, a retry can execute again.
 Identifiers are 1–200 log-safe characters and require each other
 (`operation_id` requires `task_id`). See [operation request identity](operation-identity.md)
 for canonicalization, lifecycle and resource limits.

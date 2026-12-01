@@ -84,7 +84,7 @@ def create_app(
         cache=app.state.cache,
         store=app.state.store,
     )
-    app.state.operations = OperationRegistry()
+    app.state.operations = OperationRegistry.from_env()
 
     @app.exception_handler(ToolboxError)
     async def _toolbox_error(_: Request, error: ToolboxError) -> JSONResponse:

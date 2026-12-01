@@ -16,6 +16,7 @@ toolbox.
 | [api.md](api.md)                                     | REST and MCP interface principles                                   |
 | [operation-identity.md](operation-identity.md)       | Request binding, retry joining and preparation failures             |
 | [operation-identity.pt-br.md](operation-identity.pt-br.md) | Operation request identity (Brazilian Portuguese)              |
+| [operation-budget-measurements.md](operation-budget-measurements.md) | Local retention, waiter and retry preparation measurements |
 | [artifacts.md](artifacts.md)                         | Artifact references, object storage, hashing, and cache             |
 | [tools.md](tools.md)                                 | Candidate capabilities and providers                                |
 | [rapidocr-orient.md](rapidocr-orient.md)             | Page orientation provider (English)                                 |

@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from acessilia_toolbox.core.operations import OPERATION_ENV_DEFAULTS
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "sync_env.py"
 EXAMPLE_PATH = REPO_ROOT / ".env.example"
@@ -196,8 +198,8 @@ def test_repository_example_has_no_duplicates(sync_env):
     assert sync_env.duplicated_keys(EXAMPLE_PATH.read_text(encoding="utf-8")) == []
 
 
-def test_every_setting_is_declared_in_the_example(sync_env):
-    read: set[str] = set()
+def _undeclared_settings(sync_env, example: str) -> set[str]:
+    read = set(OPERATION_ENV_DEFAULTS)
     for path in (REPO_ROOT / "src").rglob("*.py"):
         read |= set(
             re.findall(
@@ -208,9 +210,20 @@ def test_every_setting_is_declared_in_the_example(sync_env):
     read |= set(
         re.findall(r"\$\{([A-Z][A-Z0-9_]+)", PROVIDERS_CONFIG_PATH.read_text(encoding="utf-8"))
     )
-    declared = set(sync_env.declared_keys(EXAMPLE_PATH.read_text(encoding="utf-8")))
+    declared = set(sync_env.declared_keys(example))
 
-    assert read - declared - UNDOCUMENTED_SETTINGS == set()
+    return read - declared - UNDOCUMENTED_SETTINGS
+
+
+def test_every_setting_is_declared_in_the_example(sync_env):
+    assert _undeclared_settings(sync_env, EXAMPLE_PATH.read_text(encoding="utf-8")) == set()
+
+
+@pytest.mark.parametrize("setting", OPERATION_ENV_DEFAULTS)
+def test_guard_detects_each_missing_operation_setting(sync_env, setting: str) -> None:
+    example = EXAMPLE_PATH.read_text(encoding="utf-8")
+    missing = re.sub(rf"(?m)^#?{setting}=.*\n", "", example)
+    assert _undeclared_settings(sync_env, missing) == {setting}
 
 
 def test_script_runs_as_a_command(tmp_path):
