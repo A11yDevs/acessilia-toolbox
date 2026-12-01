@@ -58,6 +58,7 @@ class DoclingOcrProvider:
     """Calls docling-serve with OCR enabled and returns recognized text."""
 
     supports_streaming_input = True
+    version_policy = "verified"
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
@@ -87,6 +88,7 @@ class DoclingOcrProvider:
             versions = self._server_versions(client)
 
         reported_version = _pick_version(versions, "")
+        components = _components(versions)
         completed_at = datetime.now(UTC)
         return ExtractionResult(
             document=ocr_result,
@@ -96,13 +98,14 @@ class DoclingOcrProvider:
             duration_ms=round((perf_counter() - started_clock) * 1000),
             version=reported_version or self.descriptor.version,
             version_verified=bool(reported_version),
+            reported_components=components if reported_version else {},
             configuration={
                 "extractor": "docling-serve",
                 "base_url": self.base_url,
                 "capability": capability_id,
                 "force_ocr": force_ocr,
                 "ocr_lang": ocr_lang,
-                "component_versions": _components(versions),
+                "component_versions": components,
                 **params,
                 "docling_ocr_lang": docling_lang,
             },
@@ -233,7 +236,11 @@ class DoclingOcrProvider:
             return {}
         if not isinstance(data, dict):
             return {}
-        return {str(key): str(value) for key, value in data.items()}
+        return {
+            str(key): value.strip()
+            for key, value in data.items()
+            if isinstance(value, str) and value.strip()
+        }
 
     def _extract_ocr(self, raw: dict[str, Any], *, language: str) -> dict[str, Any]:
         """Extract OCR text items from docling-serve response.

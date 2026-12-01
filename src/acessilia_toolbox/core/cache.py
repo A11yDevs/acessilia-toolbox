@@ -26,6 +26,7 @@ def compute_cache_key(
     language: str = "",
     preprocessing: Mapping[str, object] | None = None,
     provider_options: Mapping[str, object] | None = None,
+    version_trust: str | None = None,
 ) -> str:
     """Derive a stable key from the full execution context.
 
@@ -33,7 +34,9 @@ def compute_cache_key(
     ordering is part of the request's meaning. Optional preprocessing binds
     the key to the orientation provider and decision as well as its output.
     Optional provider_options binds the key to effective adapter options
-    merged from descriptor configuration and request parameters.
+    merged from descriptor configuration and request parameters. Optional
+    version_trust separates verified runtime entries from legacy unverified
+    cache keys (#210).
     """
     context: dict[str, object] = {
         "schema_version": 2,
@@ -50,5 +53,7 @@ def compute_cache_key(
         context["preprocessing"] = dict(preprocessing)
     if provider_options:
         context["provider_options"] = dict(provider_options)
+    if version_trust is not None:
+        context["version_trust"] = version_trust
     material = canonical_json(context)
     return fingerprint_bytes(material.encode("utf-8"))

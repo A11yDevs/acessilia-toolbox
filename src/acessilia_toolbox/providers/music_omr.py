@@ -14,12 +14,15 @@ from __future__ import annotations
 
 import importlib.metadata
 import importlib.util
+import os
 import shutil
 import sys
+from collections import OrderedDict
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Lock
 from time import perf_counter
 from typing import Any, BinaryIO
 
@@ -46,6 +49,9 @@ from acessilia_toolbox.providers.http_support import format_http_error
 # Adapter implementation identity, independent of the optional homr engine.
 HOMR_ADAPTER_VERSION = "0.1.0"
 HOMR_CHECKPOINT_SUFFIXES = frozenset({".onnx", ".pth", ".pt", ".safetensors"})
+_HOMR_HASH_CACHE_LIMIT = 256
+_HOMR_HASH_CACHE: OrderedDict[tuple[str, int, int], str] = OrderedDict()
+_HOMR_HASH_LOCK = Lock()
 
 SCORE_MEDIA_TYPES = ("application/vnd.recordare.musicxml+xml", "application/xml")
 
@@ -75,12 +81,13 @@ def _homr_engine_version() -> str:
     return "unknown" if spec is not None else "unavailable"
 
 
-def _homr_checkpoint_dirs(descriptor: ProviderDescriptor) -> list[Path]:
-    """Candidate local directories that may already hold homr model weights."""
+def _homr_checkpoint_roots() -> list[Path]:
+    """Installed homr package directories that may hold package-local checkpoints.
+
+    Only inspects roots owned by the installed ``homr`` package (never an
+    unbound descriptor path that ``homr.main.run`` does not consume).
+    """
     candidates: list[Path] = []
-    configured = descriptor.config.get("checkpoint_dir")
-    if isinstance(configured, (str, Path)) and str(configured).strip():
-        candidates.append(Path(configured))
     try:
         spec = importlib.util.find_spec("homr")
     except (ImportError, ValueError):
@@ -103,34 +110,54 @@ def _homr_checkpoint_dirs(descriptor: ProviderDescriptor) -> list[Path]:
     return existing
 
 
-def _homr_model_identity(descriptor: ProviderDescriptor, engine_version: str) -> str:
+def _memoized_file_fingerprint(file_path: Path) -> str:
+    """SHA-256 of ``file_path``, memoized by ``(resolved_path, size, mtime_ns)``."""
+    stat = file_path.stat()
+    key = (str(file_path.resolve()), stat.st_size, stat.st_mtime_ns)
+    with _HOMR_HASH_LOCK:
+        cached = _HOMR_HASH_CACHE.get(key)
+        if cached is not None:
+            _HOMR_HASH_CACHE.move_to_end(key)
+            return cached
+    with file_path.open("rb") as handle:
+        digest = fingerprint_stream(handle)
+    with _HOMR_HASH_LOCK:
+        _HOMR_HASH_CACHE[key] = digest
+        _HOMR_HASH_CACHE.move_to_end(key)
+        while len(_HOMR_HASH_CACHE) > _HOMR_HASH_CACHE_LIMIT:
+            _HOMR_HASH_CACHE.popitem(last=False)
+    return digest
+
+
+def _homr_model_identity(engine_version: str) -> str:
     """Fingerprint already-present local homr checkpoints without downloading.
 
-    A configured descriptor never proves the checkpoint identity: when no local
-    weight files or static module checkpoint metadata are present, reports
-    ``"unavailable"`` (engine absent) or ``"unknown"`` (engine present without
-    verifiable local weights).
+    Walks installed ``homr`` package roots without following directory symlinks.
+    Any unreadable weight file aborts immediately and returns ``"unknown"`` so a
+    partial digest is never published as a complete model identity (#224).
     """
     entries: list[list[str]] = []
-    for root in _homr_checkpoint_dirs(descriptor):
-        try:
-            files = sorted(
-                path
-                for path in root.rglob("*")
-                if path.is_file() and path.suffix.lower() in HOMR_CHECKPOINT_SUFFIXES
-            )
-        except OSError:
-            continue
-        for file_path in files:
-            try:
+    roots = _homr_checkpoint_roots()
+    for root_index, root in enumerate(roots):
+        matched: list[tuple[str, Path]] = []
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            dirnames.sort()
+            for filename in sorted(filenames):
+                file_path = Path(dirpath) / filename
+                if file_path.suffix.lower() not in HOMR_CHECKPOINT_SUFFIXES:
+                    continue
+                if file_path.is_symlink():
+                    # Do not follow symlinks or emit an incomplete digest.
+                    return "unknown"
                 rel = file_path.relative_to(root).as_posix()
-                with file_path.open("rb") as handle:
-                    digest = fingerprint_stream(handle)
+                matched.append((rel, file_path))
+        for rel, file_path in matched:
+            try:
+                digest = _memoized_file_fingerprint(file_path)
             except OSError:
-                continue
-            entries.append([rel, digest])
-        if entries:
-            break
+                return "unknown"
+            prefix = f"{root_index}:" if len(roots) > 1 else ""
+            entries.append([f"{prefix}{rel}", digest])
     if entries:
         return fingerprint_bytes(canonical_json(entries).encode("utf-8"))
     loaded = sys.modules.get("homr")
@@ -155,6 +182,7 @@ class HomrProvider:
     """
 
     implemented_version = HOMR_ADAPTER_VERSION
+    version_policy = "fixed"
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         require_implemented_version(descriptor, self.implemented_version)
@@ -193,7 +221,11 @@ class HomrProvider:
 
         score = self._run_homr(payload, filename, output_format)
         engine_version = _homr_engine_version()
-        model_identity = _homr_model_identity(self.descriptor, engine_version)
+        model_identity = _homr_model_identity(engine_version)
+        components = {
+            "homr.engine": engine_version,
+            "homr.model": model_identity,
+        }
         completed_at = datetime.now(UTC)
         return ExtractionResult(
             document=score,
@@ -202,13 +234,11 @@ class HomrProvider:
             completed_at=completed_at,
             duration_ms=round((perf_counter() - started_clock) * 1000),
             version=HOMR_ADAPTER_VERSION,
+            reported_components=components,
             configuration={
                 "capability": capability_id,
                 "output_format": output_format,
-                "component_versions": {
-                    "homr.engine": engine_version,
-                    "homr.model": model_identity,
-                },
+                "component_versions": dict(components),
                 **params,
             },
         )
@@ -262,7 +292,7 @@ class HomrProvider:
         return {
             "provider": HOMR_ADAPTER_VERSION,
             "homr.engine": engine_version,
-            "homr.model": _homr_model_identity(self.descriptor, engine_version),
+            "homr.model": _homr_model_identity(engine_version),
         }
 
     def health(self) -> ProviderHealth:
@@ -295,6 +325,7 @@ class AudiverisProvider:
     """Calls the audiveris-serve sidecar (POST /convert multipart)."""
 
     supports_streaming_input = True
+    version_policy = "verified"
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
@@ -414,7 +445,7 @@ class AudiverisProvider:
             return None
         if isinstance(data, dict):
             version = data.get("version") or data.get("audiveris")
-            return str(version) if version else None
+            return version.strip() if isinstance(version, str) and version.strip() else None
         return None
 
 

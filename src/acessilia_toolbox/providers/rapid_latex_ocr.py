@@ -33,6 +33,7 @@ class RapidLatexOcrProvider:
     """
 
     supports_streaming_input = True
+    version_policy = "verified"
 
     #: Identity reported in the extraction and in error messages.
     backend: ClassVar[str] = "rapid-latex-ocr"
@@ -83,6 +84,7 @@ class RapidLatexOcrProvider:
             duration_ms=round((perf_counter() - started_clock) * 1000),
             version=server_version,
             version_verified=bool(reported_version),
+            reported_components=dict(versions) if reported_version else {},
             configuration={
                 "extractor": self.backend,
                 "base_url": self.base_url,
@@ -182,4 +184,8 @@ class RapidLatexOcrProvider:
             return {}
         if not isinstance(data, dict):
             return {}
-        return {str(key): str(value) for key, value in data.items()}
+        return {
+            str(key): value.strip()
+            for key, value in data.items()
+            if isinstance(value, str) and value.strip()
+        }

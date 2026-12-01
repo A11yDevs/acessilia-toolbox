@@ -39,6 +39,7 @@ class DoclingMathProvider:
     """Calls docling-serve and extracts LaTeX from formula groups."""
 
     supports_streaming_input = True
+    version_policy = "verified"
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
@@ -63,6 +64,7 @@ class DoclingMathProvider:
 
         completed_at = datetime.now(UTC)
         reported_version = _pick_version(versions, "")
+        components = _components(versions)
         return ExtractionResult(
             document=document,
             backend="docling",
@@ -71,11 +73,12 @@ class DoclingMathProvider:
             duration_ms=round((perf_counter() - started_clock) * 1000),
             version=reported_version or self.descriptor.version,
             version_verified=bool(reported_version),
+            reported_components=components if reported_version else {},
             configuration={
                 "extractor": "docling-serve",
                 "base_url": self.base_url,
                 "capability": capability_id,
-                "component_versions": _components(versions),
+                "component_versions": components,
                 **notes,
                 **dict(parameters or {}),
             },
@@ -172,7 +175,11 @@ class DoclingMathProvider:
             return {}
         if not isinstance(data, dict):
             return {}
-        return {str(key): str(value) for key, value in data.items()}
+        return {
+            str(key): value.strip()
+            for key, value in data.items()
+            if isinstance(value, str) and value.strip()
+        }
 
     def _extract_formulas(self, raw: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         """Build an artifact/latex@1 document from the docling-serve response.

@@ -233,6 +233,29 @@ def test_docling_configuration_reports_merged_effective_options() -> None:
     assert overridden.configuration["do_formula_enrichment"] is True
     assert overridden.configuration["do_table_structure"] is True
 
+    # Explicit None in request parameters falls back cleanly to descriptor config.
+    null_fallback = adapter.execute(
+        "document.structure.extract",
+        b"%PDF-test",
+        filename="sample.pdf",
+        media_type="application/pdf",
+        parameters={"table_mode": None, "do_formula_enrichment": None},
+    )
+    assert null_fallback.configuration["table_mode"] == "accurate"
+    assert null_fallback.configuration["do_formula_enrichment"] is False
+
+    # Non-boolean flag values fail with InvalidInputError rather than silently coercing.
+    from acessilia_toolbox.core.errors import InvalidInputError
+
+    with pytest.raises(InvalidInputError, match="do_formula_enrichment"):
+        adapter.execute(
+            "document.structure.extract",
+            b"%PDF-test",
+            filename="sample.pdf",
+            media_type="application/pdf",
+            parameters={"do_formula_enrichment": "yes"},
+        )
+
 
 def test_docling_descriptor_config_changes_executor_cache_key() -> None:
     from pathlib import Path

@@ -32,7 +32,11 @@ from acessilia_toolbox.core.operations import Operation, ensure_not_cancelled
 from acessilia_toolbox.core.provider import ProviderRegistry
 from acessilia_toolbox.core.request_validation import validate_input
 from acessilia_toolbox.core.result_builder import CapabilityResult, build_result
-from acessilia_toolbox.core.version_constraints import verify_runtime_version
+from acessilia_toolbox.core.version_constraints import (
+    has_unverified_components,
+    normalize_version_value,
+    verify_runtime_version,
+)
 
 LOG = EXECUTOR_LOGGER
 
@@ -90,12 +94,17 @@ class CapabilityExecutor:
             language=language,
         )
 
-        if manifest.execution.cacheable and not no_cache and prepared.version_verified:
+        if manifest.execution.cacheable and not no_cache and prepared.cache_eligible:
             cached = read_cached(
                 self._cache,
                 prepared.cache_key,
                 store=self._store,
                 allow_inline_json=not manifest.output.by_reference,
+                manifest=manifest,
+                descriptor=dispatch.descriptor,
+                expected_version=prepared.queried_version,
+                expected_model_versions=prepared.versions,
+                enforce_version_match=prepared.uses_reported_probe,
             )
             if cached is not None:
                 ensure_not_cancelled(operation)
@@ -114,13 +123,13 @@ class CapabilityExecutor:
         # must not be normalized, stored, cached or returned.
         ensure_not_cancelled(operation)
 
-        reported_version = str(extraction.version).strip() if extraction.version else ""
-        reported_verified = (
-            bool(getattr(extraction, "version_verified", True))
-            and bool(reported_version)
-            and reported_version.lower() != "unknown"
+        reported_version = (
+            normalize_version_value(extraction.version)
+            if getattr(extraction, "version_verified", True)
+            else None
         )
-        if reported_verified:
+        reported_verified = reported_version is not None
+        if reported_version is not None:
             verify_runtime_version(
                 manifest,
                 dispatch.descriptor,
@@ -130,21 +139,45 @@ class CapabilityExecutor:
         version_changed = (
             prepared.uses_reported_probe
             and prepared.queried_version is not None
-            and reported_verified
+            and reported_version is not None
             and reported_version != prepared.queried_version
         )
+        raw_post_components = getattr(extraction, "reported_components", None)
+        post_provider_components = (
+            dict(raw_post_components)
+            if isinstance(raw_post_components, Mapping)
+            else dict(prepared.provider_components)
+        )
+        components_changed = (
+            isinstance(raw_post_components, Mapping)
+            and post_provider_components != prepared.provider_components
+        )
+        components_unverified = has_unverified_components(post_provider_components)
         if version_changed:
             LOG.warning(
                 "provider %s version changed between pre-execution query (%s) "
                 "and execution result (%s); skipping cache write",
                 dispatch.descriptor.id,
                 prepared.queried_version,
-                extraction.version,
+                reported_version,
+            )
+        if components_changed:
+            LOG.warning(
+                "provider %s component versions changed between pre-execution query "
+                "(%s) and execution result (%s); skipping cache write",
+                dispatch.descriptor.id,
+                prepared.provider_components,
+                post_provider_components,
             )
         cache_write_allowed = (
-            prepared.version_verified and reported_verified and not version_changed
+            prepared.cache_eligible
+            and reported_verified
+            and not version_changed
+            and not components_changed
+            and not components_unverified
         )
         result_cache_key = prepared.cache_key if cache_write_allowed else None
+        result_versions = {**post_provider_components, **prepared.normalization_components}
 
         result = build_result(
             store=self._store,
@@ -156,7 +189,7 @@ class CapabilityExecutor:
             language=language,
             input_fingerprint=prepared.input_fingerprint,
             parameters=parameters,
-            versions=prepared.versions,
+            versions=result_versions,
             orientation=prepared.orientation,
             cache_key=result_cache_key,
             operation=operation,

@@ -29,6 +29,7 @@ class NougatProvider:
     """Calls a Nougat service over HTTP and returns an extraction result."""
 
     supports_streaming_input = True
+    version_policy = "verified"
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
@@ -142,8 +143,9 @@ class NougatProvider:
             if response.status_code == 200:
                 data = response.json()
                 if isinstance(data, dict):
-                    return str(data.get("version") or data.get("nougat_version") or "")
-                return str(data)
+                    raw = data.get("version") or data.get("nougat_version")
+                    return raw.strip() if isinstance(raw, str) and raw.strip() else ""
+                return data.strip() if isinstance(data, str) and data.strip() else ""
         except Exception:
             pass
         return ""

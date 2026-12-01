@@ -20,6 +20,11 @@ from acessilia_toolbox.core.provider import (
     VersionedProviderAdapter,
     VersionedStreamingProviderAdapter,
 )
+from acessilia_toolbox.core.version_constraints import (
+    VersionTrust,
+    has_unverified_components,
+    normalize_version_value,
+)
 
 AdapterFactory = Callable[[ProviderDescriptor], ProviderAdapter]
 
@@ -47,15 +52,29 @@ def resolve_provider(
 class ProviderVersionProbe:
     """Result of querying a provider's runtime version before execution.
 
-    Distinguishes a verified queried version from an unavailable or unknown
-    probe so the executor never treats a configured descriptor version as
-    proof of a remote service's live version (#210).
+    Explicitly separates fixed local adapter identities, verified live probes,
+    explicitly declared operator-pinned versions (e.g. OpenAI-compatible VLM
+    weights), and unavailable/unknown probes (#210).
     """
 
     queried_version: str | None
     components: dict[str, str]
-    verified: bool
+    trust: VersionTrust
     uses_reported_probe: bool = False
+
+    @property
+    def verified(self) -> bool:
+        """Whether the version is reliable enough to enforce constraints."""
+        return self.trust in ("fixed", "verified", "declared")
+
+    @property
+    def cache_eligible(self) -> bool:
+        """Whether pre-execution identity is complete and safe for cache reuse."""
+        return (
+            self.queried_version is not None
+            and self.trust in ("fixed", "verified", "declared")
+            and not has_unverified_components(self.components)
+        )
 
 
 def provider_versions(adapter: ProviderAdapter) -> dict[str, str]:
@@ -66,44 +85,94 @@ def provider_versions(adapter: ProviderAdapter) -> dict[str, str]:
         return {}
 
 
-def query_provider_versions(adapter: ProviderAdapter) -> ProviderVersionProbe:
-    """Query pre-execution provider versions while tracking probe reliability.
+def _invoke_reported_versions(
+    reported_fn: Callable[..., Any],
+    capability_id: str | None,
+    parameters: Mapping[str, Any] | None,
+) -> Any:
+    try:
+        return reported_fn(capability_id=capability_id, parameters=parameters)
+    except TypeError:
+        return reported_fn()
 
-    Remote HTTP adapters that implement ``reported_versions()`` return
-    ``None`` when their live version endpoint fails, reusing the single
-    existing version query without adding extra probes.
+
+def query_provider_versions(
+    adapter: ProviderAdapter,
+    *,
+    capability_id: str | None = None,
+    parameters: Mapping[str, Any] | None = None,
+) -> ProviderVersionProbe:
+    """Query pre-execution provider versions with explicit reliability tracking.
+
+    Adapters declare their reliability via ``version_policy`` (``"fixed"``,
+    ``"verified"``, or ``"declared"``) and/or implement ``reported_versions()``
+    which returns ``None`` when their live version endpoint fails. Reuses the
+    single existing version query without adding startup or extra probes.
     """
     reported_fn = getattr(adapter, "reported_versions", None)
     uses_reported_probe = callable(reported_fn)
+    declared_policy = getattr(adapter, "version_policy", None)
+    has_fixed_version = isinstance(getattr(adapter, "implemented_version", None), str)
+
+    if uses_reported_probe:
+        trust_on_success: VersionTrust = "verified"
+    elif declared_policy == "declared":
+        trust_on_success = "declared"
+    elif declared_policy == "fixed" or has_fixed_version:
+        trust_on_success = "fixed"
+    elif declared_policy == "verified":
+        # Adapter declared verified policy without implementing reported_versions().
+        return ProviderVersionProbe(
+            queried_version=None,
+            components={},
+            trust="unavailable",
+            uses_reported_probe=False,
+        )
+    else:
+        # Unannotated test stubs or simple local adapters using versions().
+        trust_on_success = "fixed"
+
     try:
-        raw = reported_fn() if callable(reported_fn) else adapter.versions()
+        raw = (
+            _invoke_reported_versions(reported_fn, capability_id, parameters)
+            if callable(reported_fn)
+            else adapter.versions()
+        )
     except Exception:
         return ProviderVersionProbe(
             queried_version=None,
             components={},
-            verified=False,
+            trust="unavailable",
             uses_reported_probe=uses_reported_probe,
         )
     if not isinstance(raw, Mapping):
         return ProviderVersionProbe(
             queried_version=None,
             components={},
-            verified=False,
+            trust="unavailable",
             uses_reported_probe=uses_reported_probe,
         )
-    components = {str(k): str(v) for k, v in raw.items()}
-    queried = components.pop("provider", "").strip()
-    if not queried or queried.lower() == "unknown":
+    raw_provider = raw.get("provider")
+    queried = normalize_version_value(raw_provider)
+    components: dict[str, str] = {}
+    for key, value in raw.items():
+        if key == "provider":
+            continue
+        if isinstance(value, str):
+            cleaned = value.strip()
+            if cleaned:
+                components[str(key)] = cleaned
+    if queried is None:
         return ProviderVersionProbe(
             queried_version=None,
             components=components,
-            verified=False,
+            trust="unavailable",
             uses_reported_probe=uses_reported_probe,
         )
     return ProviderVersionProbe(
         queried_version=queried,
         components=components,
-        verified=True,
+        trust=trust_on_success,
         uses_reported_probe=uses_reported_probe,
     )
 

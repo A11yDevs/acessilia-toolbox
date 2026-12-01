@@ -308,10 +308,11 @@ def test_the_mcp_server_refuses_an_inconsistent_configuration(tmp_path, monkeypa
 
 
 def _docling_executor(
-    version_sequence: list[tuple[int, dict[str, str] | None]],
+    version_sequence: list[tuple[int, dict[str, object] | None]],
     *,
     configured_version: str = "1.37.0",
     cache: object | None = None,
+    store: object | None = None,
 ):
     import httpx
     from tests.unit.test_docling_provider import DOCUMENT
@@ -346,6 +347,7 @@ def _docling_executor(
         ProviderRegistry([desc]),
         lambda _: adapter,
         cache=cache,  # type: ignore[arg-type]
+        store=store,  # type: ignore[arg-type]
     )
     return executor, calls
 
@@ -444,10 +446,17 @@ def test_runtime_compatible_version_change_between_query_and_execution_skips_cac
     assert cache.puts == []
 
 
-def test_runtime_unavailable_version_probe_bypasses_cache_and_reports_unknown() -> None:
-    """#210: unavailable probe never presents configured descriptor version as proof."""
+def test_runtime_unavailable_version_probe_bypasses_cache_and_reports_unknown(
+    tmp_path: Path,
+) -> None:
+    """P1-02 / #210: envelope, normalized document and stored JSON artifact all report unknown."""
+    from acessilia_toolbox.providers.storage import FilesystemArtifactStore
+
     cache = _TrackingCache()
-    executor, calls = _docling_executor([(500, None), (500, None)], cache=cache)
+    store = FilesystemArtifactStore(tmp_path / "artifacts")
+    executor, calls = _docling_executor(
+        [(500, None), (500, None)], cache=cache, store=store
+    )
 
     result = executor.execute(
         "document.structure.extract",
@@ -462,6 +471,536 @@ def test_runtime_unavailable_version_probe_bypasses_cache_and_reports_unknown() 
     assert cache.puts == []
     assert result.provenance.provider_version == "unknown"
     assert result.provenance.cache_key is None
+    assert result.document["extractor"]["version"] == "unknown"
+    stored_bytes = store.get(result.artifacts[0].artifact_id)
+    stored_doc = json.loads(stored_bytes.decode("utf-8"))
+    assert stored_doc["extractor"]["version"] == "unknown"
+
+
+def test_runtime_stable_verified_remote_version_reuses_cache() -> None:
+    """Stable verified Docling version hits cache on second execution."""
+    cache = _TrackingCache()
+    executor, calls = _docling_executor(
+        [(200, {"docling-serve": "1.37.0", "docling": "2.124.0"})],
+        cache=cache,
+    )
+
+    first = executor.execute(
+        "document.structure.extract",
+        b"%PDF-test",
+        filename="sample.pdf",
+        media_type="application/pdf",
+        provider_id="docling",
+    )
+    second = executor.execute(
+        "document.structure.extract",
+        b"%PDF-test",
+        filename="sample.pdf",
+        media_type="application/pdf",
+        provider_id="docling",
+    )
+    assert first.provenance.cache_hit is False
+    assert second.provenance.cache_hit is True
+    assert second.provenance.cache_key == first.provenance.cache_key
+    assert calls["convert"] == 1
+
+
+def test_runtime_verified_pre_probe_with_missing_post_probe_returns_unknown_without_caching(
+) -> None:
+    cache = _TrackingCache()
+    executor, calls = _docling_executor(
+        [(200, {"docling-serve": "1.37.0"}), (500, None)],
+        cache=cache,
+    )
+
+    result = executor.execute(
+        "document.structure.extract",
+        b"%PDF-test",
+        filename="sample.pdf",
+        media_type="application/pdf",
+        provider_id="docling",
+    )
+    assert calls["convert"] == 1
+    assert result.provenance.provider_version == "unknown"
+    assert result.document["extractor"]["version"] == "unknown"
+    assert result.provenance.cache_key is None
+    assert cache.puts == []
+
+
+def test_runtime_docling_component_change_with_same_main_version_skips_cache() -> None:
+    """P1-03: same main version 1.37.0, but underlying docling component drifted."""
+    cache = _TrackingCache()
+    executor, calls = _docling_executor(
+        [
+            (200, {"docling-serve": "1.37.0", "docling": "2.124.0"}),
+            (200, {"docling-serve": "1.37.0", "docling": "2.125.0"}),
+        ],
+        cache=cache,
+    )
+
+    result = executor.execute(
+        "document.structure.extract",
+        b"%PDF-test",
+        filename="sample.pdf",
+        media_type="application/pdf",
+        provider_id="docling",
+    )
+    assert calls["convert"] == 1
+    assert result.provenance.provider_version == "1.37.0"
+    assert result.provenance.model_versions["docling"] == "2.125.0"
+    assert result.provenance.cache_key is None
+    assert cache.puts == []
+
+
+def test_every_registered_adapter_declares_an_explicit_version_policy() -> None:
+    """P1-01: no registered adapter can silently fall through fail-open."""
+    from acessilia_toolbox.providers.dataset import DatasetAdapter
+
+    for provider_id, factory in ADAPTERS.items():
+        target = factory if isinstance(factory, type) else DatasetAdapter
+        policy = getattr(target, "version_policy", None)
+        has_fixed = isinstance(getattr(target, "implemented_version", None), str)
+        assert policy in ("fixed", "verified", "declared") or has_fixed, provider_id
+        if policy == "verified":
+            assert callable(getattr(target, "reported_versions", None)), provider_id
+
+
+def test_openai_vlm_uses_explicit_declared_version_policy() -> None:
+    from acessilia_toolbox.core.dispatch import query_provider_versions
+    from acessilia_toolbox.providers.openai_vlm import OpenAiCompatibleVlmProvider
+
+    desc = ProviderDescriptor(
+        id="qwen3-vl-8b",
+        version="qwen3-vl-8b-q4",
+        transport="http",
+        endpoint="http://vlm:8000/v1",
+        capabilities=["document.ocr.page"],
+        config={"model": "qwen3-vl-8b"},
+    )
+    probe = query_provider_versions(OpenAiCompatibleVlmProvider(desc))
+    assert probe.trust == "declared"
+    assert probe.queried_version == "qwen3-vl-8b-q4"
+    assert probe.cache_eligible is True
+
+
+def test_teleocr_missing_version_is_unverified_and_revision_change_skips_cache() -> None:
+    """P1-01 & P1-03: missing version is unverified; model_revision drift skips cache."""
+    import httpx
+
+    from acessilia_toolbox.core.executor import CapabilityExecutor
+    from acessilia_toolbox.providers.teleocr import TeleOCRProvider
+
+    desc = ProviderDescriptor(
+        id="teleocr",
+        version="1.2b",
+        transport="http",
+        endpoint="http://teleocr:5015",
+        capabilities=["document.structure.extract"],
+    )
+    predict_body = {
+        "size": [100, 100],
+        "infer_size": [100, 100],
+        "blocks": [],
+    }
+
+    # Case 1: /version has model_revision but omits version -> unverified, unknown provenance.
+    def missing_version_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/version":
+            return httpx.Response(200, json={"model_revision": "rev-1"})
+        return httpx.Response(200, json=predict_body)
+
+    adapter1 = TeleOCRProvider(desc)
+    adapter1._client = lambda timeout=None: httpx.Client(  # type: ignore[method-assign]
+        transport=httpx.MockTransport(missing_version_handler), base_url=adapter1.base_url
+    )
+    cache1 = _TrackingCache()
+    exec1 = CapabilityExecutor(
+        capabilities(), ProviderRegistry([desc]), lambda _: adapter1, cache=cache1  # type: ignore[arg-type]
+    )
+    res1 = exec1.execute(
+        "document.structure.extract",
+        b"\x89PNG\r\n\x1a\n",
+        filename="page.png",
+        media_type="image/png",
+        provider_id="teleocr",
+    )
+    assert res1.provenance.provider_version == "unknown"
+    assert res1.document["extractor"]["version"] == "unknown"
+    assert cache1.gets == []
+    assert cache1.puts == []
+
+    # Case 2: model_revision changes between pre-probe and execution -> skips cache write.
+    revs = iter(["rev-1", "rev-2"])
+
+    def drift_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/version":
+            return httpx.Response(
+                200, json={"version": "1.2b", "model_revision": next(revs, "rev-2")}
+            )
+        return httpx.Response(200, json=predict_body)
+
+    adapter2 = TeleOCRProvider(desc)
+    adapter2._client = lambda timeout=None: httpx.Client(  # type: ignore[method-assign]
+        transport=httpx.MockTransport(drift_handler), base_url=adapter2.base_url
+    )
+    cache2 = _TrackingCache()
+    exec2 = CapabilityExecutor(
+        capabilities(), ProviderRegistry([desc]), lambda _: adapter2, cache=cache2  # type: ignore[arg-type]
+    )
+    res2 = exec2.execute(
+        "document.structure.extract",
+        b"\x89PNG\r\n\x1a\n",
+        filename="page.png",
+        media_type="image/png",
+        provider_id="teleocr",
+    )
+    assert res2.provenance.provider_version == "1.2b"
+    assert res2.provenance.model_versions["model_revision"] == "rev-2"
+    assert res2.provenance.cache_key is None
+    assert cache2.puts == []
+
+
+def test_rapidocr_orient_stale_refresh_failure_is_unverified_and_bypasses_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P1-01: RapidOCR stale-after-failure refresh is not treated as verified live evidence."""
+    import httpx
+
+    from acessilia_toolbox.core.executor import CapabilityExecutor
+    from acessilia_toolbox.providers import rapidocr_orient as ro_mod
+    from acessilia_toolbox.providers.rapidocr_orient import RapidOcrOrientProvider
+
+    ro_mod._VERSION_CACHE.clear()
+    now = [100.0]
+    monkeypatch.setattr(ro_mod, "monotonic", lambda: now[0])
+    desc = ProviderDescriptor(
+        id="rapidocr-orient",
+        version="1.0",
+        transport="http",
+        endpoint="http://rapidocr-orient:5006",
+        capabilities=["image.page.orient"],
+    )
+    fail_version = [False]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/version":
+            if fail_version[0]:
+                return httpx.Response(500)
+            return httpx.Response(200, json={"version": "1.0.0", "engine_version": "1.3.0"})
+        return httpx.Response(
+            200, json={"angle": 0, "confidence": 0.99, "stage": "upright", "auto_rotated": False}
+        )
+
+    adapter = RapidOcrOrientProvider(desc)
+    adapter._client = lambda timeout=None: httpx.Client(  # type: ignore[method-assign]
+        transport=httpx.MockTransport(handler), base_url=adapter.base_url
+    )
+    assert adapter.reported_versions() == {
+        "provider": "1.3.0",
+        "version": "1.0.0",
+        "engine_version": "1.3.0",
+    }
+
+    # Expire TTL and fail refresh: legacy versions() keeps last good, reported_versions() is None.
+    now[0] += ro_mod.VERSION_TTL_SECONDS + 1.0
+    fail_version[0] = True
+    assert adapter.reported_versions() is None
+    assert adapter.versions()["provider"] == "1.3.0"
+
+    cache = _TrackingCache()
+    executor = CapabilityExecutor(
+        capabilities(), ProviderRegistry([desc]), lambda _: adapter, cache=cache  # type: ignore[arg-type]
+    )
+    res = executor.execute(
+        "image.page.orient",
+        b"\x89PNG\r\n\x1a\n",
+        filename="page.png",
+        media_type="image/png",
+        provider_id="rapidocr-orient",
+    )
+    assert cache.gets == []
+    assert cache.puts == []
+    assert res.provenance.provider_version == "unknown"
+    ro_mod._VERSION_CACHE.clear()
+
+
+def test_edge_tts_without_version_is_unverified_and_reports_unknown(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """P1-01: edge-tts lacking __version__ must not publish configured version as verified."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from acessilia_toolbox.core.executor import CapabilityExecutor
+    from acessilia_toolbox.providers.edge_tts_provider import EdgeTtsProvider
+    from acessilia_toolbox.providers.storage import FilesystemArtifactStore
+
+    fake_edge = ModuleType("edge_tts")
+    mock_comm = MagicMock()
+    mock_inst = MagicMock()
+
+    async def fake_save(output_path: str) -> None:
+        Path(output_path).write_bytes(b"ID3_MP3")
+
+    mock_inst.save = AsyncMock(side_effect=fake_save)
+    mock_comm.return_value = mock_inst
+    monkeypatch.setattr(fake_edge, "Communicate", mock_comm, raising=False)
+    monkeypatch.setitem(sys.modules, "edge_tts", fake_edge)
+
+    desc = providers().get("edge-tts")
+    cache = _TrackingCache()
+    store = FilesystemArtifactStore(tmp_path / "artifacts")
+    executor = CapabilityExecutor(
+        capabilities(),
+        ProviderRegistry([desc]),
+        lambda d: EdgeTtsProvider(d),
+        cache=cache,  # type: ignore[arg-type]
+        store=store,
+    )
+    res = executor.execute(
+        "audio.synthesize",
+        b"Hello world",
+        filename="speech.txt",
+        media_type="text/plain",
+        provider_id="edge-tts",
+    )
+    assert cache.gets == []
+    assert cache.puts == []
+    assert res.provenance.provider_version == "unknown"
+    assert res.provenance.cache_key is None
+
+
+def test_piper_uses_synthesis_header_version_and_refreshes_reused_adapter(
+    tmp_path: Path,
+) -> None:
+    """P1-05: X-Piper-Version header overrides pre-probe; reused adapter refreshes /version."""
+    import io
+    import wave
+
+    import httpx
+
+    from acessilia_toolbox.core.errors import ProviderExecutionError
+    from acessilia_toolbox.core.executor import CapabilityExecutor
+    from acessilia_toolbox.providers.piper_tts_provider import PiperTtsProvider
+    from acessilia_toolbox.providers.storage import FilesystemArtifactStore
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(22050)
+        wf.writeframes(b"\x00\x00" * 100)
+    wav_bytes = buf.getvalue()
+
+    state = {"probe": "1.3.0", "header": "1.1.0"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/version":
+            return httpx.Response(200, json={"version": state["probe"], "piper": state["probe"]})
+        return httpx.Response(
+            200,
+            content=wav_bytes,
+            headers={"X-Piper-Version": state["header"], "content-type": "audio/wav"},
+        )
+
+    desc = providers().get("piper-tts").model_copy(update={"endpoint": "http://piper-tts:5012"})
+    adapter = PiperTtsProvider(desc)
+    adapter._client = lambda timeout=None: httpx.Client(  # type: ignore[method-assign]
+        transport=httpx.MockTransport(handler), base_url=adapter.base_url
+    )
+    cache = _TrackingCache()
+    store = FilesystemArtifactStore(tmp_path / "artifacts")
+    executor = CapabilityExecutor(
+        capabilities(),
+        ProviderRegistry([desc]),
+        lambda _: adapter,
+        cache=cache,  # type: ignore[arg-type]
+        store=store,
+    )
+
+    # 1. /version=1.3.0, synthesis header=1.1.0 (< 1.2+) -> 502, no cache write.
+    with pytest.raises(ProviderExecutionError) as excinfo:
+        executor.execute(
+            "audio.synthesize", b"Ola", filename="a.txt", media_type="text/plain",
+            provider_id="piper-tts",
+        )
+    assert excinfo.value.details["reported_version"] == "1.1.0"
+    assert cache.puts == []
+
+    # 2. /version=1.3.0, synthesis header=1.4.0 -> succeeds, records 1.4.0, no cache write.
+    state["header"] = "1.4.0"
+    upgraded = executor.execute(
+        "audio.synthesize", b"Ola", filename="a.txt", media_type="text/plain",
+        provider_id="piper-tts",
+    )
+    assert upgraded.provenance.provider_version == "1.4.0"
+    assert upgraded.provenance.cache_key is None
+    assert cache.puts == []
+
+    # 3. /version=1.3.0, synthesis header=1.3.0 -> caches and reuses on second call.
+    state["header"] = "1.3.0"
+    first_ok = executor.execute(
+        "audio.synthesize", b"Ola", filename="a.txt", media_type="text/plain",
+        provider_id="piper-tts",
+    )
+    second_ok = executor.execute(
+        "audio.synthesize", b"Ola", filename="a.txt", media_type="text/plain",
+        provider_id="piper-tts",
+    )
+    assert first_ok.provenance.cache_hit is False
+    assert second_ok.provenance.cache_hit is True
+    assert second_ok.provenance.cache_key == first_ok.provenance.cache_key
+
+    # 4. Same reused adapter observes /version changing to 1.4.0 on next call.
+    state["probe"] = "1.4.0"
+    state["header"] = "1.4.0"
+    after_upgrade = executor.execute(
+        "audio.synthesize", b"Ola", filename="a.txt", media_type="text/plain",
+        provider_id="piper-tts",
+    )
+    assert after_upgrade.provenance.cache_hit is False
+    assert after_upgrade.provenance.provider_version == "1.4.0"
+    assert after_upgrade.provenance.cache_key != first_ok.provenance.cache_key
+
+
+def test_legacy_cache_entry_with_mismatched_or_unverified_version_is_not_restored() -> None:
+    """P1-07: seeded legacy/mismatched cache entries are rejected and replaced."""
+    cache = _TrackingCache()
+    executor, calls = _docling_executor(
+        [(200, {"docling-serve": "1.37.0", "docling": "2.124.0"})],
+        cache=cache,
+    )
+    baseline = executor.execute(
+        "document.structure.extract",
+        b"%PDF-test",
+        filename="sample.pdf",
+        media_type="application/pdf",
+        provider_id="docling",
+    )
+    assert calls["convert"] == 1
+    key = baseline.provenance.cache_key
+    assert key is not None
+
+    # Tamper stored entry to simulate legacy entry produced by incompatible 1.20.0 under 1.37.0 key.
+    bad_entry = json.loads(json.dumps(cache.data[key]))
+    bad_entry["provenance"]["provider_version"] = "1.20.0"
+    cache.data[key] = bad_entry
+    refreshed = executor.execute(
+        "document.structure.extract",
+        b"%PDF-test",
+        filename="sample.pdf",
+        media_type="application/pdf",
+        provider_id="docling",
+    )
+    assert refreshed.provenance.cache_hit is False
+    assert refreshed.provenance.provider_version == "1.37.0"
+    assert calls["convert"] == 2
+
+    # Tamper stored entry with unverified component version -> also rejected.
+    bad_comp = json.loads(json.dumps(cache.data[key]))
+    bad_comp["provenance"]["model_versions"]["docling"] = "unknown"
+    cache.data[key] = bad_comp
+    refreshed_again = executor.execute(
+        "document.structure.extract",
+        b"%PDF-test",
+        filename="sample.pdf",
+        media_type="application/pdf",
+        provider_id="docling",
+    )
+    assert refreshed_again.provenance.cache_hit is False
+    assert calls["convert"] == 3
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (None, None),
+        ("", None),
+        ("   ", None),
+        ("unknown", None),
+        ("UNKNOWN", None),
+        ("unavailable", None),
+        ("none", None),
+        (123, None),
+        (True, None),
+        (["1.0.0"], None),
+        ({"v": "1.0.0"}, None),
+        ("  1.37.0  ", "1.37.0"),
+    ],
+)
+def test_normalize_version_value_rejects_sentinels_and_non_strings(
+    raw: object, expected: str | None
+) -> None:
+    """P2-02: only clean non-sentinel string versions count as version evidence."""
+    from acessilia_toolbox.core.version_constraints import normalize_version_value
+
+    assert normalize_version_value(raw) == expected
+
+
+def test_malformed_runtime_constraint_raises_configuration_error() -> None:
+    from acessilia_toolbox.core.version_constraints import verify_runtime_version
+
+    manifest = CapabilityManifest.model_validate(
+        {
+            "id": "example.cap",
+            "version": 1,
+            "description": "v1",
+            "input": {"schema": "artifact/document@1"},
+            "output": {"schema": "artifact/structured-document@1"},
+            "providers": [{"id": "remote-a", "version": ">=1.0"}],
+        }
+    )
+    desc = ProviderDescriptor(id="remote-a", version="1.0.0", capabilities=["example.cap"])
+    with pytest.raises(ConfigurationError, match="malformed version"):
+        verify_runtime_version(manifest, desc, "1.0.0", stage="pre_execution_query")
+
+
+def test_math_speech_local_mathml_to_latex_caches_without_sidecar() -> None:
+    """P2-04: in-process mathml-to-latex works and caches even when sidecar is unreachable."""
+    import httpx
+
+    from acessilia_toolbox.core.executor import CapabilityExecutor
+    from acessilia_toolbox.providers.math_speech import (
+        MATHML_TO_LATEX_VERSION,
+        MathSpeechProvider,
+    )
+
+    def offline(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("sidecar down", request=request)
+
+    desc = providers().get("math-speech").model_copy(
+        update={"endpoint": "http://math-speech:5009"}
+    )
+    adapter = MathSpeechProvider(desc)
+    adapter._client = lambda timeout=None: httpx.Client(  # type: ignore[method-assign]
+        transport=httpx.MockTransport(offline), base_url=adapter.base_url
+    )
+    cache = _TrackingCache()
+    executor = CapabilityExecutor(
+        capabilities(),
+        ProviderRegistry([desc]),
+        lambda _: adapter,
+        cache=cache,  # type: ignore[arg-type]
+    )
+    mathml = b'<math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>'
+    first = executor.execute(
+        "math.convert",
+        mathml,
+        filename="expr.txt",
+        media_type="text/plain",
+        parameters={"direction": "mathml-to-latex"},
+    )
+    second = executor.execute(
+        "math.convert",
+        mathml,
+        filename="expr.txt",
+        media_type="text/plain",
+        parameters={"direction": "mathml-to-latex"},
+    )
+    assert first.provenance.provider_version == MATHML_TO_LATEX_VERSION
+    assert first.provenance.model_versions["mathml_to_latex"] == MATHML_TO_LATEX_VERSION
+    assert first.provenance.cache_hit is False
+    assert second.provenance.cache_hit is True
+    assert second.provenance.cache_key == first.provenance.cache_key
 
 
 def test_bindings_are_per_capability_id_and_cross_version_constraints_both_apply() -> None:

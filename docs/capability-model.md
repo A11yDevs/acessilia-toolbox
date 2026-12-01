@@ -156,36 +156,73 @@ executor, artifact store or cache.
   These identify adapter implementations; `HOMR_ADAPTER_VERSION` (`0.1.0`)
   stays distinct from the optional `homr` engine/model identity (#224),
   which `HomrProvider.versions()` reports separately under `homr.engine`
-  (installed distribution metadata) and `homr.model` (digest of
-  already-present local checkpoints, or `unknown`/`unavailable` without
-  starting inference or downloading weights) so provenance and cache keys
-  track engine/checkpoint changes honestly.
-  `docling-chem` and `audiveris` query their remote services for execution,
-  probes and health; remote runtime verification is enforced by the
-  executor (#210).
+  (installed distribution metadata) and `homr.model` (memoized SHA-256
+  digest of local checkpoints inside the installed `homr` package root, or
+  `unknown`/`unavailable` without starting inference or downloading
+  weights). Any unreadable or symlinked weight file aborts to `unknown` so
+  a partial digest is never published, and an unverified engine or model
+  identity bypasses cache reuse and writes.
+  All registered adapters declare an explicit `version_policy` (`fixed`,
+  `verified`, or `declared`) so the executor never guesses reliability from
+  arbitrary strings.
   All providers remain available; lifecycle/deprecation decisions remain #108.
   Follow the [deployment migration checklist](production-deployment.md#fixed-adapter-identity-migration)
   before promoting an image with this policy, including externally mounted files.
-- **Runtime version verification (remote providers, #210).**
+- **Runtime version verification and reliability policies (#210).**
   The executor distinguishes three identities: the **declared** version in
   `providers-config.yaml`, the **queried** version read from the adapter's
   existing version probe before cache lookup, and the **reported** version
   returned by the execution result. Startup never requires remote sidecars
   to be reachable and adds no new probes.
-  - When a remote adapter returns a verified queried version, the executor
-    checks it against the manifest's provider constraint before reading the
-    cache and refuses execution with `ProviderExecutionError` (`502`) when
-    it violates the constraint.
-  - After execution, a verified reported version is checked against the
-    same constraint before caching or returning. If a remote provider's
-    verified version changes between pre-execution query and execution
-    result, the incompatible downgrade is refused and a compatible change
-    skips writing under the pre-execution cache key.
-  - When a remote version probe is unavailable or returns `unknown`, the
-    Toolbox never presents the configured descriptor version as proof of
-    the live service: cache reads and writes are bypassed, and
-    `ExecutionProvenance.provider_version` records `unknown` unless
-    execution itself returned a verified version.
+  - **Reliability classes:**
+    - `fixed`: in-process adapters with `implemented_version` (`pure-*`,
+      `docstruct-*`, `homr`).
+    - `verified`: adapters that probe a live remote service or installed
+      runtime via `reported_versions()` (`docling*`, `mineru*`, `audiveris`,
+      `nougat`, `math-speech`, `pandoc-pdf-ua`, `pandoc-docx`, `verapdf`,
+      `rapid-latex-ocr`, `pp-formulanet`, `teleocr`, `rapidocr-orient`,
+      `edge-tts`, `piper-tts`). For `math.convert` with
+      `direction=mathml-to-latex`, `MathSpeechProvider` runs in-process
+      and reports `MATHML_TO_LATEX_VERSION` independently of the remote
+      sidecar. For `piper-tts`, synthesis response headers
+      (`X-Piper-Version`, `X-Piper-Engine`) are authoritative post-execution
+      evidence over any prior probe.
+    - `declared`: explicit operational policy for adapters whose backend
+      interface exposes no verifiable runtime digest (`qwen3-vl-8b` /
+      OpenAI-compatible VLM weights pinned by operator config, `pymupdf-pdf`,
+      and `dataset-*`). Declared versions are explicitly tagged in the cache
+      key (`version_trust="declared"`) and never silently presented as live
+      remote verification.
+  - **Pre- and post-execution enforcement:** when a reliable version is
+    obtained, the executor checks it against all manifest constraints for
+    that provider before reading the cache and again after execution before
+    caching or returning, refusing violations with `ProviderExecutionError`
+    (`502`) and malformed programmatic constraints with `ConfigurationError`.
+  - **Mid-flight version or component drift:** if a remote provider's
+    version or any adapter's reported component/model versions (e.g.,
+    Docling packages, TeleOCR `model_revision`, `homr` checkpoints, or
+    Piper headers) change between pre-execution query and execution result,
+    incompatible versions are refused and compatible changes skip writing
+    under the pre-execution cache key while recording the post-execution
+    component versions in `ExecutionProvenance.model_versions`.
+  - **Unavailable or unknown probes:** when a live probe fails, returns
+    stale-after-failure data (e.g., `rapidocr-orient`), or yields a blank,
+    non-string, or sentinel (`unknown`/`unavailable`/`none`) value, cache
+    reads and writes are bypassed and both `ExecutionProvenance.provider_version`
+    and normalized `document.extractor.version` (including the stored JSON
+    artifact) record `unknown` rather than presenting `descriptor.version`
+    as proof. Note that during a sidecar outage this intentionally turns
+    potential cache hits into live provider errors (`503`) rather than
+    serving unverified cached results.
+  - **Cache domain separation and rolling-deployment limits:** cache keys
+    include `version_trust` (and `provider_options` for Docling/MinerU),
+    isolating new verified entries from legacy pre-#210 entries (leaving old
+    entries orphaned on upgrade), and `read_cached()` validates restored
+    provenance versions and component versions before serving a hit. For
+    sidecars queried via a separate `/version` endpoint after inference
+    (such as Docling), consistency under rolling deployments or load
+    balancers remains best effort until endpoints attach version metadata
+    directly to inference responses.
 - **Unregistered and undeclared providers.**
   - A binding whose provider is not registered, such as an optional sidecar that is off, is not checked.
   - A registered provider that implements a capability its manifest does not declare stays executable and listed, by design (`providers` versus `declared_providers`). No constraint applies to it.

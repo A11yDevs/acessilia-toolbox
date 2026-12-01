@@ -197,7 +197,14 @@ def _semaphore(provider_id: str, size: int) -> threading.BoundedSemaphore:
 
 
 class OpenAiCompatibleVlmProvider:
-    """Calls a vision-language model over the OpenAI chat-completions API."""
+    """Calls a vision-language model over the OpenAI chat-completions API.
+
+    The OpenAI chat interface exposes no verifiable weights digest; operators
+    pin the served model weights in ``descriptor.version`` (explicit
+    ``version_policy = "declared"``).
+    """
+
+    version_policy = "declared"
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor

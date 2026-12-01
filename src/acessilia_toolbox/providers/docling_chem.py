@@ -40,6 +40,7 @@ class DoclingChemProvider:
     """Chemistry recognition via docling-serve VLM pipeline."""
 
     supports_streaming_input = True
+    version_policy = "verified"
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
@@ -182,7 +183,11 @@ class DoclingChemProvider:
             return {}
         if not isinstance(data, dict):
             return {}
-        return {str(key): str(value) for key, value in data.items()}
+        return {
+            str(key): value.strip()
+            for key, value in data.items()
+            if isinstance(value, str) and value.strip()
+        }
 
     def _pick(self, versions: dict[str, str]) -> str | None:
         for key in VERSION_KEYS:

@@ -57,6 +57,7 @@ class PiperTtsProvider:
     # Text decoding needs bytes; the executor owns bounded materialization.
     supports_streaming_input = False
     backend: ClassVar[str] = "piper-tts"
+    version_policy: ClassVar[str] = "verified"
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
@@ -115,12 +116,13 @@ class PiperTtsProvider:
                 form_data[opt_key] = str(params[opt_key])
 
         with self._client() as client:
-            wav_bytes = self._synthesize(client, form_data)
-            toolchain = self._server_versions(client)
+            wav_bytes, synthesis_versions = self._synthesize(client, form_data)
+            live_versions = synthesis_versions or self._fetch_server_versions(client)
 
         completed_at = datetime.now(UTC)
         duration_ms = round((perf_counter() - started_clock) * 1000)
         duration_seconds = _compute_wav_duration(wav_bytes)
+        toolchain = dict(live_versions) if live_versions else {"version": self.descriptor.version}
 
         document: dict[str, Any] = {
             "artifact_id": fingerprint_bytes(wav_bytes),
@@ -143,8 +145,8 @@ class PiperTtsProvider:
         )
 
         reported_version = (
-            self._version_cache.get("piper") or self._version_cache.get("version")
-            if self._version_cache
+            live_versions.get("piper") or live_versions.get("version")
+            if live_versions
             else None
         )
         return ExtractionResult(
@@ -153,8 +155,9 @@ class PiperTtsProvider:
             started_at=started_at,
             completed_at=completed_at,
             duration_ms=duration_ms,
-            version=reported_version or toolchain.get("piper") or self.descriptor.version,
+            version=reported_version or self.descriptor.version,
             version_verified=bool(reported_version),
+            reported_components=dict(live_versions) if live_versions else {},
             configuration={
                 "capability": capability_id,
                 "voice": voice,
@@ -164,7 +167,9 @@ class PiperTtsProvider:
             outputs=(binary_output,),
         )
 
-    def _synthesize(self, client: httpx.Client, data: dict[str, Any]) -> bytes:
+    def _synthesize(
+        self, client: httpx.Client, data: dict[str, Any]
+    ) -> tuple[bytes, dict[str, str] | None]:
         try:
             response = client.post(SYNTHESIZE_PATH, data=data)
         except httpx.TimeoutException as exc:
@@ -197,41 +202,56 @@ class PiperTtsProvider:
                 provider=self.descriptor.id,
             )
 
-        piper_v = response.headers.get("X-Piper-Version")
-        piper_eng = response.headers.get("X-Piper-Engine")
-        if piper_v and self._version_cache is None:
-            self._version_cache = {
-                "version": piper_v,
-                "piper": piper_v,
-                "engine": piper_eng or "piper-onnx",
-            }
+        piper_v = (response.headers.get("X-Piper-Version") or "").strip()
+        piper_eng = (response.headers.get("X-Piper-Engine") or "").strip()
+        synthesis_versions: dict[str, str] | None = None
+        if piper_v:
+            synthesis_versions = {"version": piper_v, "piper": piper_v}
+            if piper_eng:
+                synthesis_versions["engine"] = piper_eng
+            self._version_cache = dict(synthesis_versions)
 
-        return response.content
+        return response.content, synthesis_versions
+
+    def _fetch_server_versions(self, client: httpx.Client) -> dict[str, str] | None:
+        """Query /version directly without reusing stale cached metadata."""
+        try:
+            resp = client.get(VERSION_PATH, timeout=5.0)
+            if resp.is_success:
+                data = resp.json()
+                if isinstance(data, dict):
+                    cleaned = {
+                        str(k): v.strip()
+                        for k, v in data.items()
+                        if isinstance(v, str) and v.strip()
+                    }
+                    if cleaned.get("piper") or cleaned.get("version"):
+                        self._version_cache = dict(cleaned)
+                        return cleaned
+        except Exception:
+            pass
+        return None
 
     def _server_versions(self, client: httpx.Client | None = None) -> dict[str, str]:
         if self._version_cache is not None:
             return self._version_cache
 
         if client is not None:
-            try:
-                resp = client.get(VERSION_PATH, timeout=5.0)
-                if resp.is_success:
-                    self._version_cache = {str(k): str(v) for k, v in resp.json().items()}
-                    return self._version_cache
-            except Exception:
-                pass
+            live = self._fetch_server_versions(client)
+            if live is not None:
+                return live
         return {"version": self.descriptor.version}
 
     def reported_versions(self) -> dict[str, str] | None:
-        if self._version_cache is None:
-            with self._client(timeout=5.0) as client:
-                self._server_versions(client)
-        if not self._version_cache:
+        """Query live /version freshly without trusting prior cached metadata (#210)."""
+        with self._client(timeout=5.0) as client:
+            live = self._fetch_server_versions(client)
+        if not live:
             return None
-        version = self._version_cache.get("piper") or self._version_cache.get("version")
+        version = live.get("piper") or live.get("version")
         if not version:
             return None
-        return {"provider": version, **self._version_cache}
+        return {"provider": version, **live}
 
     def versions(self) -> dict[str, str]:
         if self._version_cache is not None:

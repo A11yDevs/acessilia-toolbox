@@ -53,8 +53,15 @@ STYLES = ("ClearSpeak", "SimpleSpeak")
 VERBOSITIES = ("Terse", "Medium", "Verbose")
 
 
+# Local pure-Python mathml-to-latex mapper identity, independent of the
+# out-of-process math-speech sidecar (#210).
+MATHML_TO_LATEX_VERSION = "1.0.0"
+
+
 class MathSpeechProvider:
     """Calls the math-speech sidecar to convert and speak formulas."""
+
+    version_policy = "verified"
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
@@ -81,6 +88,8 @@ class MathSpeechProvider:
         started_at = datetime.now(UTC)
         started_clock = perf_counter()
         version_verified = True
+        reported_components: dict[str, str] = {}
+        reported_version = ""
         if capability_id == "math.convert":
             direction = _choice(params, "direction", DIRECTIONS, "latex-to-mathml")
             configuration: dict[str, Any] = {"direction": direction}
@@ -94,12 +103,15 @@ class MathSpeechProvider:
                     "mathml": expression,
                     "direction": direction,
                 }
-                toolchain: dict[str, str] = {}
+                reported_version = MATHML_TO_LATEX_VERSION
+                reported_components = {"mathml_to_latex": MATHML_TO_LATEX_VERSION}
             else:
                 with self._client() as client:
                     answer = self._post(client, CONVERT_PATH, {"latex": expression})
                     toolchain = self._server_versions(client)
-                version_verified = bool(toolchain.get("version"))
+                reported_version = toolchain.get("version", "")
+                version_verified = bool(reported_version)
+                reported_components = dict(toolchain) if version_verified else {}
                 document = {
                     "latex": expression,
                     "mathml": _field(answer, "mathml", self.descriptor.id),
@@ -118,7 +130,9 @@ class MathSpeechProvider:
                 }
                 answer = self._post(client, SPEAK_PATH, body)
                 toolchain = self._server_versions(client)
-            version_verified = bool(toolchain.get("version"))
+            reported_version = toolchain.get("version", "")
+            version_verified = bool(reported_version)
+            reported_components = dict(toolchain) if version_verified else {}
             document = {
                 "latex": expression,
                 "verbalized": _field(answer, "speech", self.descriptor.id),
@@ -137,8 +151,9 @@ class MathSpeechProvider:
             started_at=started_at,
             completed_at=completed_at,
             duration_ms=int((perf_counter() - started_clock) * 1000),
-            version=toolchain.get("version") or self.descriptor.version,
+            version=reported_version or self.descriptor.version,
             version_verified=version_verified,
+            reported_components=reported_components,
             configuration={
                 "provider": self.descriptor.id,
                 "capability": capability_id,
@@ -200,7 +215,21 @@ class MathSpeechProvider:
             )
         return data
 
-    def reported_versions(self) -> dict[str, str] | None:
+    def reported_versions(
+        self,
+        *,
+        capability_id: str | None = None,
+        parameters: Mapping[str, Any] | None = None,
+    ) -> dict[str, str] | None:
+        if (
+            capability_id == "math.convert"
+            and (parameters or {}).get("direction") == "mathml-to-latex"
+        ):
+            # Local pure-Python mapper: does not depend on the remote sidecar.
+            return {
+                "provider": MATHML_TO_LATEX_VERSION,
+                "mathml_to_latex": MATHML_TO_LATEX_VERSION,
+            }
         try:
             with self._client(timeout=5.0) as client:
                 reported = self._server_versions(client)
@@ -225,7 +254,11 @@ class MathSpeechProvider:
             return {}
         if not isinstance(data, dict):
             return {}
-        return {k: str(v) for k, v in data.items() if k in VERSION_KEYS}
+        return {
+            k: v.strip()
+            for k, v in data.items()
+            if k in VERSION_KEYS and isinstance(v, str) and v.strip()
+        }
 
     def health(self) -> ProviderHealth:
         checked_at = datetime.now(UTC)

@@ -36,6 +36,7 @@ class PandocSidecarProvider:
     """Calls one render route of the Pandoc sidecar."""
 
     supports_streaming_input = True
+    version_policy = "verified"
 
     #: Human name of the output, used in error messages.
     LABEL: ClassVar[str]
@@ -98,6 +99,7 @@ class PandocSidecarProvider:
             duration_ms=duration_ms,
             version=reported_version or self.descriptor.version,
             version_verified=bool(reported_version),
+            reported_components=dict(toolchain) if reported_version else {},
             configuration={"provider": self.descriptor.id, "lang": lang},
             outputs=(BinaryOutput(content, self.MEDIA_TYPE, f"{stem}.{self.SUFFIX}"),),
         )
@@ -176,7 +178,11 @@ class PandocSidecarProvider:
         data = response.json()
         if not isinstance(data, dict):
             return {}
-        return {k: str(v) for k, v in data.items() if k in self.VERSION_KEYS}
+        return {
+            k: v.strip()
+            for k, v in data.items()
+            if k in self.VERSION_KEYS and isinstance(v, str) and v.strip()
+        }
 
     def health(self) -> ProviderHealth:
         checked_at = datetime.now(UTC)

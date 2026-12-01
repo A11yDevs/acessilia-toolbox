@@ -229,6 +229,7 @@ class TestHomrProvider:
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         import importlib.metadata
+        from importlib.machinery import ModuleSpec
 
         # Ensure probing never imports homr or downloads weights.
         self._with_homr(monkeypatch, available=False)
@@ -252,38 +253,80 @@ class TestHomrProvider:
             "homr.model": "unavailable",
         }
 
-        # Installed distribution without local checkpoints reports unknown model honestly.
+        # An unbound descriptor config checkpoint_dir must not fabricate a model digest.
+        fake_dir = tmp_path / "unbound-ckpts"
+        fake_dir.mkdir()
+        (fake_dir / "fake.onnx").write_bytes(b"unused")
         monkeypatch.setattr(
             "acessilia_toolbox.providers.music_omr.importlib.metadata.version",
             lambda name: "0.7.0" if name == "homr" else missing(name),
         )
-        empty_ckpt_dir = tmp_path / "empty-ckpts"
-        empty_ckpt_dir.mkdir()
-        no_ckpt = HomrProvider(
-            descriptor(id="homr", version="0.1.0", config={"checkpoint_dir": str(empty_ckpt_dir)})
+        unbound = HomrProvider(
+            descriptor(id="homr", version="0.1.0", config={"checkpoint_dir": str(fake_dir)})
         )
-        assert no_ckpt.versions() == {
+        assert unbound.versions() == {
             "provider": "0.1.0",
             "homr.engine": "0.7.0",
             "homr.model": "unknown",
         }
 
-        # Local checkpoint files yield a deterministic sha256 fingerprint.
-        ckpt_dir = tmp_path / "ckpts"
-        ckpt_dir.mkdir()
-        (ckpt_dir / "transformer.onnx").write_bytes(b"weights-v1")
-        with_ckpt = HomrProvider(
-            descriptor(id="homr", version="0.1.0", config={"checkpoint_dir": str(ckpt_dir)})
+        # Real installed homr package root with checkpoints yields a memoized sha256 digest.
+        pkg_root = tmp_path / "homr_pkg"
+        pkg_root.mkdir()
+        weight_file = pkg_root / "transformer.onnx"
+        weight_file.write_bytes(b"weights-v1")
+        spec = ModuleSpec(
+            "homr",
+            loader=None,
+            origin=str(pkg_root / "__init__.py"),
+            is_package=True,
         )
-        probed = with_ckpt.versions()
-        assert probed["provider"] == "0.1.0"
-        assert probed["homr.engine"] == "0.7.0"
-        assert probed["homr.model"].startswith("sha256:")
+        spec.submodule_search_locations = [str(pkg_root)]
+        monkeypatch.setattr(
+            "acessilia_toolbox.providers.music_omr.importlib.util.find_spec",
+            lambda name: spec if name == "homr" else None,
+        )
+        hash_calls = 0
+        from acessilia_toolbox.providers import music_omr as mod
+
+        real_fingerprint_stream = mod.fingerprint_stream
+
+        def counting_stream(handle: Any) -> str:
+            nonlocal hash_calls
+            hash_calls += 1
+            return real_fingerprint_stream(handle)
+
+        monkeypatch.setattr(mod, "fingerprint_stream", counting_stream)
+        with_ckpt = HomrProvider(descriptor(id="homr", version="0.1.0"))
+        probed_first = with_ckpt.versions()
+        probed_second = with_ckpt.versions()
+        assert probed_first == probed_second
+        assert probed_first["provider"] == "0.1.0"
+        assert probed_first["homr.engine"] == "0.7.0"
+        assert probed_first["homr.model"].startswith("sha256:")
+        assert hash_calls == 1
         assert "homr" not in sys.modules
 
-    def test_homr_engine_and_model_identities_govern_cache_key_and_reuse(
+        # Symlinked checkpoint aborts honestly to unknown rather than emitting a partial digest.
+        target = tmp_path / "external.onnx"
+        target.write_bytes(b"external-weights")
+        symlink = pkg_root / "linked.onnx"
+        symlink.symlink_to(target)
+        assert with_ckpt.versions()["homr.model"] == "unknown"
+        symlink.unlink()
+
+        # Unreadable checkpoint file aborts honestly to unknown (never partial digest).
+        def fail_hash(_path: Path) -> str:
+            raise OSError("permission denied")
+
+        monkeypatch.setattr(mod, "_memoized_file_fingerprint", fail_hash)
+        assert with_ckpt.versions()["homr.model"] == "unknown"
+
+    def test_homr_engine_and_model_identities_govern_cache_key_reuse_and_drift(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
+        from importlib.machinery import ModuleSpec
+
         from acessilia_toolbox.core.capability import CapabilityRegistry
         from acessilia_toolbox.core.executor import CapabilityExecutor
         from acessilia_toolbox.core.provider import ProviderRegistry
@@ -291,12 +334,27 @@ class TestHomrProvider:
         root = Path(__file__).resolve().parents[2]
         caps = CapabilityRegistry.from_directory(root / "capabilities")
 
+        pkg_root = tmp_path / "homr_pkg"
+        pkg_root.mkdir()
+        weight_file = pkg_root / "encoder.onnx"
+        weight_file.write_bytes(b"checkpoint-a")
+        spec = ModuleSpec(
+            "homr",
+            loader=None,
+            origin=str(pkg_root / "__init__.py"),
+            is_package=True,
+        )
+        spec.submodule_search_locations = [str(pkg_root)]
+
         calls = 0
+        mutate_weights_mid_run = False
         engine_mod = ModuleType("homr.main")
 
         def run(image_path: str) -> str:
             nonlocal calls
             calls += 1
+            if mutate_weights_mid_run:
+                weight_file.write_bytes(b"checkpoint-downloaded-mid-run")
             image = Path(image_path)
             score = image.with_suffix(".musicxml")
             score.write_text(MUSICXML, encoding="utf-8")
@@ -307,13 +365,8 @@ class TestHomrProvider:
         monkeypatch.setitem(sys.modules, "homr.main", engine_mod)
         monkeypatch.setattr(
             "acessilia_toolbox.providers.music_omr.importlib.util.find_spec",
-            lambda _name: None,
+            lambda name: spec if name == "homr" else None,
         )
-
-        ckpt_dir = tmp_path / "homr-models"
-        ckpt_dir.mkdir()
-        weight_file = ckpt_dir / "encoder.onnx"
-        weight_file.write_bytes(b"checkpoint-a")
 
         state = {"version": "0.7.0"}
         monkeypatch.setattr(
@@ -324,11 +377,15 @@ class TestHomrProvider:
         class MemCache:
             def __init__(self) -> None:
                 self.data: dict[str, Any] = {}
+                self.gets: list[str] = []
+                self.puts: list[str] = []
 
             def get(self, key: str) -> Any | None:
+                self.gets.append(key)
                 return self.data.get(key)
 
             def put(self, key: str, value: Any) -> None:
+                self.puts.append(key)
                 self.data[key] = value
 
         desc = descriptor(
@@ -336,7 +393,6 @@ class TestHomrProvider:
             version="0.1.0",
             transport="in_process",
             endpoint=None,
-            config={"checkpoint_dir": str(ckpt_dir)},
         )
         cache = MemCache()
         executor = CapabilityExecutor(
@@ -369,18 +425,33 @@ class TestHomrProvider:
         assert after_engine_upgrade.provenance.model_versions["homr.engine"] == "0.8.0"
         assert calls == 2
 
-        # Checkpoint update yields another distinct cache key.
-        weight_file.write_bytes(b"checkpoint-b")
-        after_model_upgrade = executor.execute(
+        # Mid-run checkpoint change skips cache write under old key and records new digest (P1-03).
+        puts_before = len(cache.puts)
+        mutate_weights_mid_run = True
+        state["version"] = "0.9.0"
+        mid_run_changed = executor.execute(
             "music.omr", b"score-png", filename="score.png", media_type="image/png"
         )
-        assert after_model_upgrade.provenance.cache_hit is False
-        assert after_model_upgrade.provenance.cache_key != after_engine_upgrade.provenance.cache_key
+        mutate_weights_mid_run = False
+        assert len(cache.puts) == puts_before
+        assert mid_run_changed.provenance.cache_key is None
         assert (
-            after_model_upgrade.provenance.model_versions["homr.model"]
+            mid_run_changed.provenance.model_versions["homr.model"]
             != after_engine_upgrade.provenance.model_versions["homr.model"]
         )
         assert calls == 3
+
+        # Unverified model identity (no checkpoints) bypasses cache read and write (P1-04).
+        weight_file.unlink()
+        gets_before = len(cache.gets)
+        puts_before = len(cache.puts)
+        unverified_run = executor.execute(
+            "music.omr", b"score-png", filename="score.png", media_type="image/png"
+        )
+        assert len(cache.gets) == gets_before
+        assert len(cache.puts) == puts_before
+        assert unverified_run.provenance.cache_key is None
+        assert unverified_run.provenance.model_versions["homr.model"] == "unknown"
 
 
 class TestMusicScoreCheck:
