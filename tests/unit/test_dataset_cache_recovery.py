@@ -127,7 +127,7 @@ def test_mirrored_reference_expiry_fetches_fresh_content(tmp_path, monkeypatch, 
 @pytest.mark.parametrize(
     "operation", ["list", "describe", "list_splits", "list_items", "get_item", "get_artifact"]
 )
-def test_dataset_owned_cache_is_not_shadowed_by_execution_cache(operation):
+def test_dataset_queries_bypass_the_executor_cache(operation):
     from pathlib import Path
 
     from acessilia_toolbox.core.capability import CapabilityRegistry

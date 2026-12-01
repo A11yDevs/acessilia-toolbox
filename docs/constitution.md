@@ -3,12 +3,16 @@
 ## Identity
 
 **Name:** Acessilia Toolbox  
-**Purpose:** Stateless, composable exposure of deterministic
+**Purpose:** Stateless, composable exposure of versioned operational
 capabilities to agentic systems.  
 **Primary interfaces:** REST and MCP.  
 **Planning interoperability:** PDDL capability semantics.
 
 ## Objective
+
+Operational interfaces are predictable and versioned; their outputs need not
+be deterministic. Each capability publishes its output determinism separately
+from idempotency and permission to cache successful results.
 
 Provide a small, replaceable boundary between agentic intelligence and
 deterministic infrastructure. Heavy or specialized services must be
