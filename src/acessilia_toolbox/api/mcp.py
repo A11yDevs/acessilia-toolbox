@@ -7,7 +7,7 @@ capabilities through the same contract that REST serves.
 from __future__ import annotations
 
 import json
-import os
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -24,26 +24,61 @@ from acessilia_toolbox.core.parameters import decode_json_object, validate_param
 from acessilia_toolbox.core.pddl import domain_fragment, predicates_list
 from acessilia_toolbox.core.provider import ProviderRegistry
 
+LOG = logging.getLogger(__name__)
+
 TOOLBOX_PREFIX = "acessilia://"
 TOOL_CAPABILITY_PREFIX = "document.structure.extract"
 MCP_ERROR_META_KEY = "io.github.a11ydevs/error"
 
+# Upstream and server-side error codes whose ``exc.message`` may contain raw
+# transport diagnostics, internal endpoints or upstream response snippets.
+# The MCP boundary replaces them with fixed public messages while logging the
+# original exception internally.
+_FIXED_PUBLIC_MESSAGES: dict[str, str] = {
+    "configuration_error": "server configuration error",
+    "dataset_provider_error": "dataset provider request failed",
+    "internal_error": "internal server error",
+    "provider_execution_failed": "provider execution failed",
+    "provider_timeout": "provider request timed out",
+    "provider_unavailable": "provider temporarily unavailable",
+}
+
+
+def public_error_message(exc: ToolboxError) -> str:
+    """Return the MCP-public message for a ``ToolboxError``.
+
+    Policy:
+    - Upstream/internal error codes listed in ``_FIXED_PUBLIC_MESSAGES`` use
+      fixed, sanitized public wording because provider adapters may include raw
+      transport or response diagnostics in ``exc.message``; the original
+      exception is logged internally.
+    - Caller-facing domain errors (invalid input, unknown tool/capability,
+      binding/selection errors, not-found resources) preserve ``exc.message``.
+    - ``exc.details`` and chained causes are never serialized to MCP callers.
+    """
+    fixed = _FIXED_PUBLIC_MESSAGES.get(exc.code)
+    if fixed is not None:
+        LOG.warning("MCP %s error: %s", exc.code, exc.message)
+        return fixed
+    return exc.message
+
 
 def format_tool_error(exc: ToolboxError) -> dict[str, Any]:
-    """Format a controlled MCP tool error without exposing internal details.
+    """Format a controlled MCP tool error using the shared public-message policy.
 
     Preserves the existing ``Error: <message>`` text content while adding
-    ``isError: True`` and ``_meta["io.github.a11ydevs/error"]`` aligned with
-    proposed ADR-0027. Deliberately omits ``exc.details`` and chained causes so
-    sensitive provider or registry metadata cannot leak.
+    ``isError: True`` and ``_meta["io.github.a11ydevs/error"]`` as an
+    incremental step toward proposed ADR-0027 (without claiming full HTTP MCP
+    or JSON-content parity). Never includes ``exc.details`` or chained causes.
     """
+    message = public_error_message(exc)
     return {
         "isError": True,
-        "content": [{"type": "text", "text": f"Error: {exc.message}"}],
+        "content": [{"type": "text", "text": f"Error: {message}"}],
         "_meta": {
             MCP_ERROR_META_KEY: {
                 "code": exc.code,
-                "message": exc.message,
+                "message": message,
             }
         },
     }
@@ -188,21 +223,12 @@ class ToolboxMCPServer:
             if not isinstance(no_cache, bool):
                 raise InvalidInputError("no_cache must be a boolean")
             parameters = _parse_parameters(raw_params)
-            if not os.path.exists(file_path):
-                return [
-                    {
-                        "isError": True,
-                        "content": [{"type": "text", "text": f"File not found: {file_path}"}],
-                        "_meta": {
-                            MCP_ERROR_META_KEY: {
-                                "code": "invalid_input",
-                                "message": "file not found",
-                            }
-                        },
-                    }
-                ]
+            if not file_path:
+                raise InvalidInputError("file path is required")
             try:
                 payload = Path(file_path).read_bytes()
+            except FileNotFoundError as exc:
+                raise InvalidInputError(f"file not found: {file_path}") from exc
             except OSError as exc:
                 raise InvalidInputError("file could not be read") from exc
             result = self._executor.execute(

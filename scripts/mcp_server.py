@@ -15,6 +15,7 @@ Usage:
 from __future__ import annotations
 
 import json
+import logging
 import sys
 from pathlib import Path
 from typing import Any
@@ -22,9 +23,18 @@ from typing import Any
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from acessilia_toolbox.api.mcp import ToolboxMCPServer, format_tool_error  # noqa: E402
+from acessilia_toolbox.api.mcp import (  # noqa: E402
+    TOOLBOX_PREFIX,
+    ToolboxMCPServer,
+    format_tool_error,
+    public_error_message,
+)
 from acessilia_toolbox.catalogue import load_catalogue  # noqa: E402
-from acessilia_toolbox.core.errors import InvalidInputError, ToolboxError  # noqa: E402
+from acessilia_toolbox.core.errors import (  # noqa: E402
+    CapabilityNotFoundError,
+    InvalidInputError,
+    ToolboxError,
+)
 from acessilia_toolbox.core.executor import CapabilityExecutor  # noqa: E402
 from acessilia_toolbox.core.parameters import (  # noqa: E402
     MAX_PARAMETER_DEPTH,
@@ -32,8 +42,11 @@ from acessilia_toolbox.core.parameters import (  # noqa: E402
 )
 from acessilia_toolbox.providers import create_adapter  # noqa: E402
 
+LOG = logging.getLogger(__name__)
+
 CAPABILITIES_DIR = PROJECT_ROOT / "capabilities"
 PROVIDERS_CONFIG = PROJECT_ROOT / "providers-config.yaml"
+CAPABILITY_RESOURCE_PREFIX = f"{TOOLBOX_PREFIX}planning/capabilities/"
 
 
 def _build_server() -> ToolboxMCPServer:
@@ -91,6 +104,9 @@ def _handle_request(server: ToolboxMCPServer, request: dict[str, Any]) -> dict[s
                 "id": req_id,
                 "result": format_tool_error(exc),
             }
+        # Forward the documented MCP 2024-11-05 tool-result fields emitted by
+        # ToolboxMCPServer (content, optional isError and _meta). Error results
+        # intentionally omit structuredContent per proposed ADR-0027.
         item = result[0] if result else {"content": []}
         payload: dict[str, Any] = {"content": item.get("content", [])}
         if item.get("isError"):
@@ -115,7 +131,7 @@ def _handle_request(server: ToolboxMCPServer, request: dict[str, Any]) -> dict[s
         try:
             content = server.read_resource(uri)
         except ToolboxError as exc:
-            return _resource_error(exc, req_id)
+            return _resource_error(exc, req_id, uri=uri)
         mime = (
             "application/vnd.pddl+text"
             if uri.startswith("acessilia://planning/")
@@ -145,12 +161,30 @@ def _rpc_error(
     return {"jsonrpc": "2.0", "id": req_id, "error": error}
 
 
-def _resource_error(exc: ToolboxError, req_id: Any) -> dict[str, Any]:
-    """Map a ToolboxError from resources/read to a sanitized JSON-RPC error."""
-    # MCP reserves -32002 for missing resources; other domain/provider failures
-    # use the generic JSON-RPC server error code -32000 with the Toolbox code.
-    code = -32002 if exc.http_status == 404 else -32000
-    return _rpc_error(code, exc.message, req_id, data={"code": exc.code})
+def _resource_error(exc: ToolboxError, req_id: Any, *, uri: str) -> dict[str, Any]:
+    """Map a ToolboxError from resources/read to a sanitized JSON-RPC error.
+
+    Only an unknown capability planning URI maps to MCP ``-32002`` (resource
+    not found under protocol revision ``2024-11-05``). Operational failures
+    while generating content for an existing resource (including 404 errors
+    from a downstream provider while building ``acessilia://datasets``) map to
+    ``-32000`` so clients do not mistake a transient/domain error for an
+    absent MCP resource.
+    """
+    is_missing_capability_resource = isinstance(exc, CapabilityNotFoundError) and uri.startswith(
+        CAPABILITY_RESOURCE_PREFIX
+    )
+    code = -32002 if is_missing_capability_resource else -32000
+    return _rpc_error(code, public_error_message(exc), req_id, data={"code": exc.code})
+
+
+def _valid_request_id(request: dict[str, Any]) -> Any:
+    req_id = request.get("id")
+    if isinstance(req_id, bool) or (
+        req_id is not None and not isinstance(req_id, (str, int, float))
+    ):
+        return None
+    return req_id
 
 
 def _decode_request(line: str) -> dict[str, Any]:
@@ -172,7 +206,15 @@ def main_stdio() -> None:
             code = -32600 if exc.details.get("reason") == "object" else -32700
             response = _rpc_error(code, "Invalid Request" if code == -32600 else "Parse error")
         else:
-            response = _handle_request(server, request)
+            try:
+                response = _handle_request(server, request)
+            except Exception:
+                # Per-request containment at the stdio transport boundary: log
+                # the unexpected traceback (stderr) and return sanitized -32603
+                # instead of killing the server process. Direct Python callers
+                # of ToolboxMCPServer still receive the raw exception.
+                LOG.exception("unexpected error handling MCP stdio request")
+                response = _rpc_error(-32603, "Internal error", _valid_request_id(request))
         sys.stdout.write(json.dumps(response) + "\n")
         sys.stdout.flush()
 
@@ -231,7 +273,10 @@ def main_interactive() -> None:
                 content = server.read_resource(uri)
                 print(content[:2000])
             except ToolboxError as exc:
-                print(f"Error ({exc.code}): {exc.message}")
+                print(f"Error ({exc.code}): {public_error_message(exc)}")
+            except Exception:
+                LOG.exception("unexpected error reading MCP resource interactively")
+                print("Internal error (see stderr logs)")
         elif cmd.startswith("call "):
             parts = cmd[5:].split(" ", 1)
             if len(parts) < 2:
@@ -246,7 +291,11 @@ def main_interactive() -> None:
             try:
                 result = server.call_tool(tool_name, args)
             except ToolboxError as exc:
-                print(f"Error ({exc.code}): {exc.message}")
+                print(f"Error ({exc.code}): {public_error_message(exc)}")
+                continue
+            except Exception:
+                LOG.exception("unexpected error calling MCP tool interactively")
+                print("Internal error (see stderr logs)")
                 continue
             for item in result:
                 for content in item.get("content", []):

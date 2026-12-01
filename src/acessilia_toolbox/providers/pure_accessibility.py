@@ -8,13 +8,13 @@ and missing language annotation for code blocks.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from time import perf_counter
 from typing import Any
 
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
+from acessilia_toolbox.core.payload import decode_json_object
 from acessilia_toolbox.core.provider import (
     ProviderDescriptor,
     ProviderHealth,
@@ -180,7 +180,7 @@ class PureAccessibilityProvider:
         started_clock = perf_counter()
 
         params = dict(parameters or {})
-        document = json.loads(payload.decode("utf-8", errors="replace"))
+        document = decode_json_object(payload, capability=capability_id)
         result = _analyze_accessibility(document)
 
         completed_at = datetime.now(UTC)

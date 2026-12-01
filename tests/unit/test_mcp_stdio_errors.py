@@ -1,37 +1,68 @@
-"""Controlled MCP stdio, interactive and direct errors for #228 and #242."""
+"""Controlled MCP stdio, interactive, direct and adapter errors for #228 and #242."""
 
 from __future__ import annotations
 
 import io
 import json
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from scripts import mcp_server
-from tests.fixtures.parameters import recording_mcp
+from tests.fixtures.parameters import exchange_stdio, recording_mcp
 
 from acessilia_toolbox.api.mcp import MCP_ERROR_META_KEY, ToolboxMCPServer
 from acessilia_toolbox.core.capability import CapabilityRegistry
 from acessilia_toolbox.core.errors import (
     CapabilityNotFoundError,
+    DatasetNotFoundError,
+    InvalidInputError,
+    ProviderExecutionError,
+    ProviderNotFoundError,
     ProviderUnavailableError,
 )
+from acessilia_toolbox.core.executor import CapabilityExecutor
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
+from acessilia_toolbox.providers import create_adapter
+from acessilia_toolbox.providers.pymupdf_pdf import PyMuPDFProvider
+from acessilia_toolbox.providers.storage import FilesystemArtifactStore
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _exchange(
-    monkeypatch: pytest.MonkeyPatch, lines: list[str], server: ToolboxMCPServer
-) -> list[dict[str, Any]]:
-    monkeypatch.setattr(mcp_server, "_build_server", lambda: server)
-    monkeypatch.setattr(mcp_server.sys, "stdin", io.StringIO("\n".join(lines) + "\n"))
-    output = io.StringIO()
-    monkeypatch.setattr(mcp_server.sys, "stdout", output)
-    mcp_server.main_stdio()
-    return [json.loads(line) for line in output.getvalue().splitlines()]
+def _real_local_mcp_server(store_root: Path | None = None) -> ToolboxMCPServer:
+    """Real CapabilityExecutor + real in-process adapters, with no network."""
+    capabilities = CapabilityRegistry.from_directory(ROOT / "capabilities")
+    providers = ProviderRegistry(
+        [
+            ProviderDescriptor(
+                id="pymupdf-pdf",
+                version="1.24",
+                transport="in_process",
+                capabilities=["pdf.split", "pdf.render", "document.text.spans"],
+                media_types=["application/pdf", "image/png", "image/jpeg"],
+            ),
+            ProviderDescriptor(
+                id="pure-text",
+                version="1.0.0",
+                transport="in_process",
+                capabilities=["text.postprocess"],
+                media_types=["application/json"],
+            ),
+            ProviderDescriptor(
+                id="pure-accessibility",
+                version="1.0.0",
+                transport="in_process",
+                capabilities=["accessibility.mark"],
+                media_types=["application/json"],
+            ),
+        ]
+    )
+    store = FilesystemArtifactStore(store_root) if store_root is not None else None
+    executor = CapabilityExecutor(capabilities, providers, create_adapter, store=store)
+    return ToolboxMCPServer(capabilities, providers, executor)
 
 
 @pytest.mark.parametrize("req_id", [1, "req-unknown-tool", None])
@@ -49,11 +80,12 @@ def test_unknown_tool_returns_controlled_tool_error_and_continues_stdio(
     )
     follow_up = json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
 
-    first, second = _exchange(monkeypatch, [unknown, follow_up], server)
+    first, second = exchange_stdio(monkeypatch, [unknown, follow_up], server)
 
     assert first["jsonrpc"] == "2.0"
     assert first["id"] == req_id
     assert "error" not in first
+    assert "structuredContent" not in first["result"]
     assert first["result"]["isError"] is True
     assert first["result"]["content"] == [
         {"type": "text", "text": "Error: unknown MCP tool missing_tool"}
@@ -87,7 +119,7 @@ def test_unknown_capability_resource_returns_jsonrpc_error_and_continues_stdio(
     )
     follow_up = json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
 
-    first, second = _exchange(monkeypatch, [unknown, follow_up], server)
+    first, second = exchange_stdio(monkeypatch, [unknown, follow_up], server)
 
     assert first == {
         "jsonrpc": "2.0",
@@ -102,8 +134,125 @@ def test_unknown_capability_resource_returns_jsonrpc_error_and_continues_stdio(
     assert "tools" in second["result"]
 
 
-def test_resource_provider_error_is_sanitized_and_continues_stdio(
+@pytest.mark.parametrize(
+    ("tool_name", "filename", "media_type", "raw_bytes"),
+    [
+        ("pdf_split", "corrupt.pdf", "application/pdf", b"not a valid pdf"),
+        ("pdf_split", "empty.pdf", "application/pdf", b""),
+        ("pdf_render", "corrupt.pdf", "application/pdf", b"not a valid pdf"),
+        ("text_postprocess", "broken.json", "application/json", b"{not valid json"),
+        ("text_postprocess", "array.json", "application/json", b"[1, 2, 3]"),
+        ("accessibility_mark", "broken.json", "application/json", b"{not valid json"),
+        ("accessibility_mark", "array.json", "application/json", b"[1, 2, 3]"),
+    ],
+)
+def test_real_adapters_normalize_invalid_inputs_and_keep_stdio_serving(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    tool_name: str,
+    filename: str,
+    media_type: str,
+    raw_bytes: bytes,
+) -> None:
+    server = _real_local_mcp_server(tmp_path / "artifacts")
+    bad_file = tmp_path / filename
+    bad_file.write_bytes(raw_bytes)
+
+    bad_req = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": "bad-input-1",
+            "method": "tools/call",
+            "params": {
+                "name": tool_name,
+                "arguments": {"file": str(bad_file), "media_type": media_type},
+            },
+        }
+    )
+    follow_up = json.dumps({"jsonrpc": "2.0", "id": "list-2", "method": "tools/list"})
+
+    first, second = exchange_stdio(monkeypatch, [bad_req, follow_up], server)
+
+    assert first["id"] == "bad-input-1"
+    assert "error" not in first
+    assert first["result"]["isError"] is True
+    assert first["result"]["_meta"][MCP_ERROR_META_KEY]["code"] == "invalid_input"
+    assert first["result"]["content"][0]["text"].startswith("Error:")
+    assert second["id"] == "list-2"
+    assert any(tool["name"] == tool_name for tool in second["result"]["tools"])
+
+
+@pytest.mark.parametrize("capability", ["pdf.split", "pdf.render"])
+@pytest.mark.parametrize("as_stream", [False, True], ids=["bytes", "stream"])
+def test_pymupdf_split_and_render_v1_normalize_corrupt_pdf_for_bytes_and_streams(
+    capability: str, as_stream: bool
+) -> None:
+    provider = PyMuPDFProvider(
+        ProviderDescriptor(
+            id="pymupdf-pdf",
+            version="1.24",
+            transport="in_process",
+            capabilities=["pdf.split", "pdf.render"],
+        )
+    )
+    payload: bytes | io.BytesIO = io.BytesIO(b"not a pdf") if as_stream else b"not a pdf"
+    with pytest.raises(InvalidInputError, match="cannot open the input as application/pdf"):
+        provider.execute(
+            capability,
+            payload,
+            filename="corrupt.pdf",
+            media_type="application/pdf",
+            capability_version=1,
+        )
+
+
+def test_missing_file_uses_shared_envelope_and_continues_stdio(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    server, calls = recording_mcp("document.export.docx")
+    missing_path = str(tmp_path / "absent.json")
+    req = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {"name": "document_export_docx", "arguments": {"file": missing_path}},
+        }
+    )
+    follow_up = json.dumps({"jsonrpc": "2.0", "id": 8, "method": "tools/list"})
+
+    first, second = exchange_stdio(monkeypatch, [req, follow_up], server)
+
+    assert first["id"] == 7
+    assert first["result"]["isError"] is True
+    assert first["result"]["content"] == [
+        {"type": "text", "text": f"Error: file not found: {missing_path}"}
+    ]
+    assert first["result"]["_meta"] == {
+        MCP_ERROR_META_KEY: {
+            "code": "invalid_input",
+            "message": f"file not found: {missing_path}",
+        }
+    }
+    assert second["id"] == 8
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("exc_factory", "expected_code"),
+    [
+        (
+            lambda: DatasetNotFoundError("unknown dataset foo"),
+            "dataset_not_found",
+        ),
+        (
+            lambda: ProviderNotFoundError("no provider implements dataset.list"),
+            "provider_not_found",
+        ),
+    ],
+)
+def test_resource_404_during_datasets_generation_maps_to_server_error_not_missing_uri(
+    monkeypatch: pytest.MonkeyPatch, exc_factory: Any, expected_code: str
 ) -> None:
     capabilities = CapabilityRegistry.from_directory(ROOT / "capabilities")
     providers = ProviderRegistry(
@@ -111,60 +260,52 @@ def test_resource_provider_error_is_sanitized_and_continues_stdio(
     )
 
     def failing_execute(*args: Any, **kwargs: Any) -> Any:
-        raise ProviderUnavailableError(
-            "dataset backend unavailable",
-            endpoint="http://internal-secret:9000",
-            token="PRIVATE_TOKEN",
-        )
+        raise exc_factory()
 
     server = ToolboxMCPServer(capabilities, providers, SimpleNamespace(execute=failing_execute))  # type: ignore[arg-type]
-    read_req = json.dumps(
+    req = json.dumps(
         {
             "jsonrpc": "2.0",
-            "id": "datasets-1",
+            "id": "datasets-404",
             "method": "resources/read",
             "params": {"uri": "acessilia://datasets"},
         }
     )
-    follow_up = json.dumps({"jsonrpc": "2.0", "id": 9, "method": "resources/list"})
+    follow_up = json.dumps({"jsonrpc": "2.0", "id": 10, "method": "tools/list"})
 
-    first, second = _exchange(monkeypatch, [read_req, follow_up], server)
+    first, second = exchange_stdio(monkeypatch, [req, follow_up], server)
 
-    assert first == {
-        "jsonrpc": "2.0",
-        "id": "datasets-1",
-        "error": {
-            "code": -32000,
-            "message": "dataset backend unavailable",
-            "data": {"code": "provider_unavailable"},
-        },
-    }
-    serialized = json.dumps(first)
-    assert "PRIVATE_TOKEN" not in serialized
-    assert "internal-secret" not in serialized
-    assert second["id"] == 9
-    assert "resources" in second["result"]
+    # -32000 (operational error), NOT -32002 (missing MCP resource URI).
+    assert first["id"] == "datasets-404"
+    assert first["error"]["code"] == -32000
+    assert first["error"]["data"] == {"code": expected_code}
+    assert second["id"] == 10
 
 
-def test_tool_provider_error_omits_sensitive_details_and_sets_is_error(
-    monkeypatch: pytest.MonkeyPatch,
+def test_upstream_error_sanitizes_secrets_in_message_details_and_cause_for_tools_and_resources(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    capabilities = CapabilityRegistry(
-        [CapabilityRegistry.from_directory(ROOT / "capabilities").get("dataset.describe")]
-    )
+    capabilities = CapabilityRegistry.from_directory(ROOT / "capabilities")
     providers = ProviderRegistry(
-        [ProviderDescriptor(id="dataset-github", capabilities=["dataset.describe"])]
+        [
+            ProviderDescriptor(
+                id="dataset-github", capabilities=["dataset.list", "dataset.describe"]
+            )
+        ]
     )
 
     def failing_execute(*args: Any, **kwargs: Any) -> Any:
-        raise ProviderUnavailableError(
-            "upstream unavailable",
-            endpoint="http://internal-secret:9000",
-            api_key="SECRET_KEY",
-        )
+        try:
+            raise ConnectionError("CAUSE_SECRET_CREDENTIAL")
+        except ConnectionError as cause:
+            raise ProviderUnavailableError(
+                "unreachable at http://internal-secret:9000 token=MESSAGE_SECRET",
+                endpoint="http://internal-secret:9000",
+                api_key="DETAILS_SECRET",
+            ) from cause
 
     server = ToolboxMCPServer(capabilities, providers, SimpleNamespace(execute=failing_execute))  # type: ignore[arg-type]
-    req = json.dumps(
+    tool_req = json.dumps(
         {
             "jsonrpc": "2.0",
             "id": 11,
@@ -172,23 +313,51 @@ def test_tool_provider_error_omits_sensitive_details_and_sets_is_error(
             "params": {"name": "dataset_describe", "arguments": {"dataset_id": "x"}},
         }
     )
-
-    [response] = _exchange(monkeypatch, [req], server)
-
-    assert response["id"] == 11
-    assert response["result"]["isError"] is True
-    assert response["result"]["content"] == [
-        {"type": "text", "text": "Error: upstream unavailable"}
-    ]
-    assert response["result"]["_meta"] == {
-        MCP_ERROR_META_KEY: {
-            "code": "provider_unavailable",
-            "message": "upstream unavailable",
+    resource_req = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "resources/read",
+            "params": {"uri": "acessilia://datasets"},
         }
+    )
+    follow_up = json.dumps({"jsonrpc": "2.0", "id": 13, "method": "tools/list"})
+
+    with caplog.at_level(logging.WARNING):
+        tool_resp, resource_resp, list_resp = exchange_stdio(
+            monkeypatch, [tool_req, resource_req, follow_up], server
+        )
+
+    assert tool_resp["id"] == 11
+    assert tool_resp["result"] == {
+        "isError": True,
+        "content": [{"type": "text", "text": "Error: provider temporarily unavailable"}],
+        "_meta": {
+            MCP_ERROR_META_KEY: {
+                "code": "provider_unavailable",
+                "message": "provider temporarily unavailable",
+            }
+        },
     }
-    serialized = json.dumps(response)
-    assert "SECRET_KEY" not in serialized
-    assert "internal-secret" not in serialized
+    assert resource_resp == {
+        "jsonrpc": "2.0",
+        "id": 12,
+        "error": {
+            "code": -32000,
+            "message": "provider temporarily unavailable",
+            "data": {"code": "provider_unavailable"},
+        },
+    }
+    assert list_resp["id"] == 13
+
+    wire = json.dumps([tool_resp, resource_resp])
+    for secret in (
+        "MESSAGE_SECRET",
+        "DETAILS_SECRET",
+        "CAUSE_SECRET_CREDENTIAL",
+        "internal-secret",
+    ):
+        assert secret not in wire
 
 
 @pytest.mark.parametrize(
@@ -209,7 +378,7 @@ def test_missing_or_empty_rpc_params_stay_distinct_from_domain_errors(
     bad = json.dumps({"jsonrpc": "2.0", "id": "shape-1", "method": method, "params": params})
     good = json.dumps({"jsonrpc": "2.0", "id": "ok-2", "method": "tools/list"})
 
-    first, second = _exchange(monkeypatch, [bad, good], server)
+    first, second = exchange_stdio(monkeypatch, [bad, good], server)
 
     assert first == {
         "jsonrpc": "2.0",
@@ -232,7 +401,7 @@ def test_unknown_non_capability_resource_preserves_existing_text_behavior(
         }
     )
 
-    [response] = _exchange(monkeypatch, [req], server)
+    [response] = exchange_stdio(monkeypatch, [req], server)
 
     assert response["id"] == 5
     assert response["result"]["contents"][0]["text"] == "Unknown resource: acessilia://unknown"
@@ -276,7 +445,9 @@ def test_file_tool_invalid_controls_and_unreadable_path_return_controlled_error(
     assert calls == []
 
 
-def test_programming_errors_are_not_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_programming_errors_propagate_on_direct_api_and_are_contained_on_stdio(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     capabilities = CapabilityRegistry(
         [CapabilityRegistry.from_directory(ROOT / "capabilities").get("dataset.describe")]
     )
@@ -285,38 +456,56 @@ def test_programming_errors_are_not_swallowed(monkeypatch: pytest.MonkeyPatch) -
     )
 
     def buggy_execute(*args: Any, **kwargs: Any) -> Any:
-        raise RuntimeError("unexpected programming bug")
+        raise RuntimeError("INTERNAL_BUG_MARKER")
 
     server = ToolboxMCPServer(capabilities, providers, SimpleNamespace(execute=buggy_execute))  # type: ignore[arg-type]
 
-    with pytest.raises(RuntimeError, match="unexpected programming bug"):
+    # Direct Python API never swallows unexpected programming bugs.
+    with pytest.raises(RuntimeError, match="INTERNAL_BUG_MARKER"):
         server.call_tool("dataset_describe", {"dataset_id": "x"})
 
-    line = json.dumps(
+    # Stdio transport logs the traceback and returns sanitized -32603 while continuing.
+    buggy_req = json.dumps(
         {
             "jsonrpc": "2.0",
-            "id": 1,
+            "id": "bug-1",
             "method": "tools/call",
             "params": {"name": "dataset_describe", "arguments": {"dataset_id": "x"}},
         }
     )
-    with pytest.raises(RuntimeError, match="unexpected programming bug"):
-        _exchange(monkeypatch, [line], server)
+    follow_up = json.dumps({"jsonrpc": "2.0", "id": "ok-2", "method": "tools/list"})
+
+    with caplog.at_level(logging.ERROR):
+        first, second = exchange_stdio(monkeypatch, [buggy_req, follow_up], server)
+
+    assert first == {
+        "jsonrpc": "2.0",
+        "id": "bug-1",
+        "error": {"code": -32603, "message": "Internal error"},
+    }
+    assert "INTERNAL_BUG_MARKER" not in json.dumps(first)
+    assert "INTERNAL_BUG_MARKER" in caplog.text
+    assert second["id"] == "ok-2"
 
 
-def test_interactive_mode_handles_unknown_tool_and_resource_and_continues(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_interactive_mode_handles_unknown_provider_and_corrupt_input_errors_and_continues(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
 ) -> None:
-    server, calls = recording_mcp("dataset.describe")
+    corrupt_pdf = tmp_path / "corrupt.pdf"
+    corrupt_pdf.write_bytes(b"not a pdf")
+    real_server = _real_local_mcp_server()
     commands = iter(
         [
             "call missing_tool {}",
             "read acessilia://planning/capabilities/missing",
-            'call dataset_describe {"parameters":{"dataset_id":"ok"}}',
+            f'call pdf_split {{"file": {json.dumps(str(corrupt_pdf))}}}',
+            "tools",
             "quit",
         ]
     )
-    monkeypatch.setattr(mcp_server, "_build_server", lambda: server)
+    monkeypatch.setattr(mcp_server, "_build_server", lambda: real_server)
     monkeypatch.setattr("builtins.input", lambda _prompt: next(commands))
 
     mcp_server.main_interactive()
@@ -324,4 +513,29 @@ def test_interactive_mode_handles_unknown_tool_and_resource_and_continues(
     out = capsys.readouterr().out
     assert "Error (capability_not_found): unknown MCP tool missing_tool" in out
     assert "Error (capability_not_found): unknown capability missing" in out
-    assert calls == [{"dataset_id": "ok"}]
+    assert "Error: cannot open the input as application/pdf" in out
+    assert "pdf_split:" in out
+
+
+def test_interactive_mode_sanitizes_provider_failure_on_datasets_resource_and_continues(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    capabilities = CapabilityRegistry.from_directory(ROOT / "capabilities")
+    providers = ProviderRegistry(
+        [ProviderDescriptor(id="dataset-github", capabilities=["dataset.list"])]
+    )
+
+    def failing_execute(*args: Any, **kwargs: Any) -> Any:
+        raise ProviderExecutionError("raw upstream body SECRET_INTERACTIVE")
+
+    server = ToolboxMCPServer(capabilities, providers, SimpleNamespace(execute=failing_execute))  # type: ignore[arg-type]
+    commands = iter(["read acessilia://datasets", "resources", "quit"])
+    monkeypatch.setattr(mcp_server, "_build_server", lambda: server)
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(commands))
+
+    mcp_server.main_interactive()
+
+    out = capsys.readouterr().out
+    assert "Error (provider_execution_failed): provider execution failed" in out
+    assert "SECRET_INTERACTIVE" not in out
+    assert "acessilia://datasets" in out

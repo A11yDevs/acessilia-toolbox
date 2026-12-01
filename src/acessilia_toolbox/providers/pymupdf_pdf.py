@@ -193,19 +193,27 @@ class PyMuPDFProvider:
 
         pages: list[dict[str, Any]] = []
         total = 0
-        with _open_document(payload, "pdf") as doc:
-            total = min(len(doc), max_pages)
-            for i in range(total):
-                page = doc[i]
-                pix = page.get_pixmap(dpi=dpi)
-                png_bytes = pix.tobytes("png")
-                pages.append({
-                    "page_number": i + 1,
-                    "width": page.rect.width,
-                    "height": page.rect.height,
-                    "image_bytes_base64": _b64encode(png_bytes),
-                    "size_bytes": len(png_bytes),
-                })
+        try:
+            with _open_document(payload, "pdf") as doc:
+                total = min(len(doc), max_pages)
+                for i in range(total):
+                    page = doc[i]
+                    pix = page.get_pixmap(dpi=dpi)
+                    png_bytes = pix.tobytes("png")
+                    pages.append({
+                        "page_number": i + 1,
+                        "width": page.rect.width,
+                        "height": page.rect.height,
+                        "image_bytes_base64": _b64encode(png_bytes),
+                        "size_bytes": len(png_bytes),
+                    })
+        except InvalidInputError:
+            raise
+        except (RuntimeError, ValueError, OSError) as error:
+            raise InvalidInputError(
+                "cannot open the input as application/pdf",
+                provider=self.descriptor.id,
+            ) from error
         return {
             "pages": pages,
             "page_count": total,
@@ -285,17 +293,25 @@ class PyMuPDFProvider:
 
         width = height = 0.0
         png_bytes = b""
-        with _open_document(payload, "pdf") as doc:
-            if page_number < 1 or page_number > len(doc):
-                raise InvalidInputError(
-                    f"page {page_number} out of range (1-{len(doc)})",
-                    provider=self.descriptor.id,
-                )
-            page = doc[page_number - 1]
-            width = page.rect.width
-            height = page.rect.height
-            pix = page.get_pixmap(dpi=dpi)
-            png_bytes = pix.tobytes("png")
+        try:
+            with _open_document(payload, "pdf") as doc:
+                if page_number < 1 or page_number > len(doc):
+                    raise InvalidInputError(
+                        f"page {page_number} out of range (1-{len(doc)})",
+                        provider=self.descriptor.id,
+                    )
+                page = doc[page_number - 1]
+                width = page.rect.width
+                height = page.rect.height
+                pix = page.get_pixmap(dpi=dpi)
+                png_bytes = pix.tobytes("png")
+        except InvalidInputError:
+            raise
+        except (RuntimeError, ValueError, OSError) as error:
+            raise InvalidInputError(
+                "cannot open the input as application/pdf",
+                provider=self.descriptor.id,
+            ) from error
         return {
             "page_number": page_number,
             "width": width,

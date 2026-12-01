@@ -365,19 +365,30 @@ and operation cleanup.
 
 This aligns parameter validation and stdio dispatch error handling only. Full
 HTTP transport, versioned tool naming, artifact-reference and complete
-structured-error parity remain proposed in
+structured-error parity (including JSON error content and retryability) remain
+proposed in
 [ADR-0027](https://github.com/A11yDevs/acessilia/blob/develop/docs/adr/0027-mcp-core-toolbox-contract.md).
 Over stdio, `ToolboxError` failures during `tools/call` (including unknown
 tools, #228) return a tool result preserving the request id with `isError: true`,
 the existing `Error:` text content, and `_meta["io.github.a11ydevs/error"]`
-(`code` and `message`, omitting internal `details`); `ToolboxError` failures
-during `resources/read` (including unknown capability planning resources, #242)
-return a JSON-RPC error (`-32002` for 404/not-found resources, `-32000` for
-other domain/provider errors) with `data.code`, and stdio continues serving
-subsequent lines. Direct Python callers of `ToolboxMCPServer.call_tool` and
+(`code` and public `message`, omitting `details` and chained causes).
+`ToolboxError` failures during `resources/read` return a JSON-RPC error with
+`data.code`: `-32002` only for an unknown capability planning URI
+(`acessilia://planning/capabilities/<id>`, #242, under MCP `2024-11-05`), and
+`-32000` for operational or downstream failures while generating an existing
+resource (including 404 provider errors on `acessilia://datasets`). For
+upstream/internal error codes (`provider_unavailable`, `provider_timeout`,
+`provider_execution_failed`, `dataset_provider_error`, `configuration_error`,
+`internal_error`), the MCP boundary replaces `exc.message` with a fixed public
+message and logs the original error internally so raw transport diagnostics do
+not leak over MCP. Unexpected non-`ToolboxError` exceptions at the stdio
+transport boundary are logged with their traceback and return a sanitized
+`-32603 Internal error` preserving the valid request id so subsequent lines
+continue to be served. Direct Python callers of `ToolboxMCPServer.call_tool` and
 `read_resource` still receive `CapabilityNotFoundError` for unknown tools or
-capability resources, and non-`ToolboxError` programming exceptions are not
-swallowed. Policy-invalid envelope taxonomy,
+capability resources, receive unexpected programming exceptions unswallowed, and
+must pass declared JSON argument types (`str` for `file`/`media_type`/`provider`,
+`bool` for `no_cache`). Policy-invalid envelope taxonomy,
 [#241](https://github.com/A11yDevs/acessilia-toolbox/issues/241), and
 request-size/work limits for future HTTP MCP ingress,
 [#243](https://github.com/A11yDevs/acessilia-toolbox/issues/243), remain
