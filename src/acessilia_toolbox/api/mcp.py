@@ -17,6 +17,7 @@ from acessilia_toolbox.core.errors import (
     CapabilityNotFoundError,
     ConfigurationError,
     InvalidInputError,
+    ToolboxError,
 )
 from acessilia_toolbox.core.executor import CapabilityExecutor
 from acessilia_toolbox.core.parameters import decode_json_object, validate_parameters
@@ -25,6 +26,27 @@ from acessilia_toolbox.core.provider import ProviderRegistry
 
 TOOLBOX_PREFIX = "acessilia://"
 TOOL_CAPABILITY_PREFIX = "document.structure.extract"
+MCP_ERROR_META_KEY = "io.github.a11ydevs/error"
+
+
+def format_tool_error(exc: ToolboxError) -> dict[str, Any]:
+    """Format a controlled MCP tool error without exposing internal details.
+
+    Preserves the existing ``Error: <message>`` text content while adding
+    ``isError: True`` and ``_meta["io.github.a11ydevs/error"]`` aligned with
+    proposed ADR-0027. Deliberately omits ``exc.details`` and chained causes so
+    sensitive provider or registry metadata cannot leak.
+    """
+    return {
+        "isError": True,
+        "content": [{"type": "text", "text": f"Error: {exc.message}"}],
+        "_meta": {
+            MCP_ERROR_META_KEY: {
+                "code": exc.code,
+                "message": exc.message,
+            }
+        },
+    }
 
 
 def _parse_parameters(value: object) -> dict[str, Any] | None:
@@ -154,19 +176,43 @@ class ToolboxMCPServer:
         media_type = arguments.get("media_type", "application/pdf")
         provider = arguments.get("provider")
         raw_params = arguments.get("parameters")
+        no_cache = arguments.get("no_cache", False)
 
         try:
+            if not isinstance(file_path, str) or "\x00" in file_path:
+                raise InvalidInputError("file must be a valid path string")
+            if not isinstance(media_type, str):
+                raise InvalidInputError("media_type must be a string")
+            if provider is not None and not isinstance(provider, str):
+                raise InvalidInputError("provider must be a string")
+            if not isinstance(no_cache, bool):
+                raise InvalidInputError("no_cache must be a boolean")
             parameters = _parse_parameters(raw_params)
             if not os.path.exists(file_path):
-                return [{"content": [{"type": "text", "text": f"File not found: {file_path}"}]}]
+                return [
+                    {
+                        "isError": True,
+                        "content": [{"type": "text", "text": f"File not found: {file_path}"}],
+                        "_meta": {
+                            MCP_ERROR_META_KEY: {
+                                "code": "invalid_input",
+                                "message": "file not found",
+                            }
+                        },
+                    }
+                ]
+            try:
+                payload = Path(file_path).read_bytes()
+            except OSError as exc:
+                raise InvalidInputError("file could not be read") from exc
             result = self._executor.execute(
                 manifest.id,
-                Path(file_path).read_bytes(),
+                payload,
                 filename=Path(file_path).name,
                 media_type=media_type,
                 provider_id=provider,
                 parameters=parameters,
-                no_cache=arguments.get("no_cache", False),
+                no_cache=no_cache,
             )
             return [
                 {
@@ -180,8 +226,8 @@ class ToolboxMCPServer:
                     ]
                 }
             ]
-        except Exception as exc:
-            return [{"content": [{"type": "text", "text": f"Error: {exc}"}]}]
+        except ToolboxError as exc:
+            return [format_tool_error(exc)]
 
     def _call_dataset_tool(
         self,
@@ -190,6 +236,12 @@ class ToolboxMCPServer:
     ) -> list[dict[str, Any]]:
         """Execute a dataset capability via parameters (no file upload)."""
         try:
+            provider = arguments.get("provider")
+            no_cache = arguments.get("no_cache", False)
+            if provider is not None and not isinstance(provider, str):
+                raise InvalidInputError("provider must be a string")
+            if not isinstance(no_cache, bool):
+                raise InvalidInputError("no_cache must be a boolean")
             controls = {"provider", "parameters", "no_cache"}
             params = {k: v for k, v in arguments.items() if k not in controls}
             nested = _parse_parameters(arguments.get("parameters"))
@@ -205,9 +257,9 @@ class ToolboxMCPServer:
                 b"{}",
                 filename="query.json",
                 media_type="application/json",
-                provider_id=arguments.get("provider"),
+                provider_id=provider,
                 parameters=params,
-                no_cache=arguments.get("no_cache", False),
+                no_cache=no_cache,
             )
             return [
                 {
@@ -221,8 +273,8 @@ class ToolboxMCPServer:
                     ]
                 }
             ]
-        except Exception as exc:
-            return [{"content": [{"type": "text", "text": f"Error: {exc}"}]}]
+        except ToolboxError as exc:
+            return [format_tool_error(exc)]
 
     def list_resources(self) -> list[dict[str, Any]]:
         """Return MCP resources that agents can read."""

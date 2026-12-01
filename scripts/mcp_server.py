@@ -22,9 +22,9 @@ from typing import Any
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from acessilia_toolbox.api.mcp import ToolboxMCPServer  # noqa: E402
+from acessilia_toolbox.api.mcp import ToolboxMCPServer, format_tool_error  # noqa: E402
 from acessilia_toolbox.catalogue import load_catalogue  # noqa: E402
-from acessilia_toolbox.core.errors import InvalidInputError  # noqa: E402
+from acessilia_toolbox.core.errors import InvalidInputError, ToolboxError  # noqa: E402
 from acessilia_toolbox.core.executor import CapabilityExecutor  # noqa: E402
 from acessilia_toolbox.core.parameters import (  # noqa: E402
     MAX_PARAMETER_DEPTH,
@@ -79,15 +79,28 @@ def _handle_request(server: ToolboxMCPServer, request: dict[str, Any]) -> dict[s
             "result": {"tools": server.list_tools()},
         }
     elif method == "tools/call":
-        if not isinstance(params.get("name", ""), str) or not isinstance(
-            params.get("arguments", {}), dict,
-        ):
+        tool_name = params.get("name")
+        arguments = params.get("arguments", {})
+        if not isinstance(tool_name, str) or not tool_name or not isinstance(arguments, dict):
             return _rpc_error(-32602, "Invalid params", req_id)
-        result = server.call_tool(params.get("name", ""), params.get("arguments", {}))
+        try:
+            result = server.call_tool(tool_name, arguments)
+        except ToolboxError as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": format_tool_error(exc),
+            }
+        item = result[0] if result else {"content": []}
+        payload: dict[str, Any] = {"content": item.get("content", [])}
+        if item.get("isError"):
+            payload["isError"] = True
+        if "_meta" in item:
+            payload["_meta"] = item["_meta"]
         return {
             "jsonrpc": "2.0",
             "id": req_id,
-            "result": {"content": result[0]["content"] if result else []},
+            "result": payload,
         }
     elif method == "resources/list":
         return {
@@ -96,10 +109,13 @@ def _handle_request(server: ToolboxMCPServer, request: dict[str, Any]) -> dict[s
             "result": {"resources": server.list_resources()},
         }
     elif method == "resources/read":
-        uri = params.get("uri", "")
-        if not isinstance(uri, str):
+        uri = params.get("uri")
+        if not isinstance(uri, str) or not uri:
             return _rpc_error(-32602, "Invalid params", req_id)
-        content = server.read_resource(uri)
+        try:
+            content = server.read_resource(uri)
+        except ToolboxError as exc:
+            return _resource_error(exc, req_id)
         mime = (
             "application/vnd.pddl+text"
             if uri.startswith("acessilia://planning/")
@@ -120,8 +136,21 @@ def _handle_request(server: ToolboxMCPServer, request: dict[str, Any]) -> dict[s
         }
 
 
-def _rpc_error(code: int, message: str, req_id: Any = None) -> dict[str, Any]:
-    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+def _rpc_error(
+    code: int, message: str, req_id: Any = None, *, data: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    error: dict[str, Any] = {"code": code, "message": message}
+    if data is not None:
+        error["data"] = data
+    return {"jsonrpc": "2.0", "id": req_id, "error": error}
+
+
+def _resource_error(exc: ToolboxError, req_id: Any) -> dict[str, Any]:
+    """Map a ToolboxError from resources/read to a sanitized JSON-RPC error."""
+    # MCP reserves -32002 for missing resources; other domain/provider failures
+    # use the generic JSON-RPC server error code -32000 with the Toolbox code.
+    code = -32002 if exc.http_status == 404 else -32000
+    return _rpc_error(code, exc.message, req_id, data={"code": exc.code})
 
 
 def _decode_request(line: str) -> dict[str, Any]:
@@ -201,8 +230,8 @@ def main_interactive() -> None:
             try:
                 content = server.read_resource(uri)
                 print(content[:2000])
-            except Exception as exc:
-                print(f"Error: {exc}")
+            except ToolboxError as exc:
+                print(f"Error ({exc.code}): {exc.message}")
         elif cmd.startswith("call "):
             parts = cmd[5:].split(" ", 1)
             if len(parts) < 2:
@@ -214,7 +243,11 @@ def main_interactive() -> None:
             except InvalidInputError as exc:
                 print(f"Invalid JSON: {exc.message}")
                 continue
-            result = server.call_tool(tool_name, args)
+            try:
+                result = server.call_tool(tool_name, args)
+            except ToolboxError as exc:
+                print(f"Error ({exc.code}): {exc.message}")
+                continue
             for item in result:
                 for content in item.get("content", []):
                     print(content.get("text", "")[:2000])

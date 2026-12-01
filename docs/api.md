@@ -363,15 +363,24 @@ Parameter failures inside tools keep the existing `Error:` text result; CLI
 uses `invalid_input` and exit code 1. REST keeps its `400 invalid_input` response
 and operation cleanup.
 
-This aligns parameter validation only. Full transport, versioned tool naming,
-artifact-reference and structured-error parity remains proposed in
+This aligns parameter validation and stdio dispatch error handling only. Full
+HTTP transport, versioned tool naming, artifact-reference and complete
+structured-error parity remain proposed in
 [ADR-0027](https://github.com/A11yDevs/acessilia/blob/develop/docs/adr/0027-mcp-core-toolbox-contract.md).
-Stdio dispatch failures for unknown tools, #228, and unknown capability
-resources, [#242](https://github.com/A11yDevs/acessilia-toolbox/issues/242),
-remain separate follow-ups. Policy-invalid envelope taxonomy,
+Over stdio, `ToolboxError` failures during `tools/call` (including unknown
+tools, #228) return a tool result preserving the request id with `isError: true`,
+the existing `Error:` text content, and `_meta["io.github.a11ydevs/error"]`
+(`code` and `message`, omitting internal `details`); `ToolboxError` failures
+during `resources/read` (including unknown capability planning resources, #242)
+return a JSON-RPC error (`-32002` for 404/not-found resources, `-32000` for
+other domain/provider errors) with `data.code`, and stdio continues serving
+subsequent lines. Direct Python callers of `ToolboxMCPServer.call_tool` and
+`read_resource` still receive `CapabilityNotFoundError` for unknown tools or
+capability resources, and non-`ToolboxError` programming exceptions are not
+swallowed. Policy-invalid envelope taxonomy,
 [#241](https://github.com/A11yDevs/acessilia-toolbox/issues/241), and
 request-size/work limits for future HTTP MCP ingress,
-[#243](https://github.com/A11yDevs/acessilia-toolbox/issues/243), are also
+[#243](https://github.com/A11yDevs/acessilia-toolbox/issues/243), remain
 tracked separately.
 
 The `parameters` field must contain strictly valid UTF-8 bytes in both accepted
