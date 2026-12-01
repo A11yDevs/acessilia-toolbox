@@ -302,3 +302,197 @@ def test_the_mcp_server_refuses_an_inconsistent_configuration(tmp_path, monkeypa
 
     with pytest.raises(ConfigurationError, match="docstruct-text"):
         module._build_server()
+
+
+# ── Runtime version verification & binding semantics (#210) ────────────────
+
+
+def _docling_executor(
+    version_sequence: list[tuple[int, dict[str, str] | None]],
+    *,
+    configured_version: str = "1.37.0",
+    cache: object | None = None,
+):
+    import httpx
+    from tests.unit.test_docling_provider import DOCUMENT
+
+    from acessilia_toolbox.core.executor import CapabilityExecutor
+    from acessilia_toolbox.providers.docling import DoclingProvider
+
+    desc = providers(docling=configured_version).get("docling").model_copy(
+        update={"endpoint": "http://docling-serve:5001"}
+    )
+    calls = {"convert": 0, "version": 0}
+    iterator = iter(version_sequence)
+    last = version_sequence[-1]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/version":
+            calls["version"] += 1
+            status, payload = next(iterator, last)
+            if payload is None:
+                return httpx.Response(status)
+            return httpx.Response(status, json=payload)
+        calls["convert"] += 1
+        return httpx.Response(200, json={"document": {"json_content": DOCUMENT}})
+
+    adapter = DoclingProvider(desc)
+    transport = httpx.MockTransport(handler)
+    adapter._client = lambda timeout=None: httpx.Client(  # type: ignore[method-assign]
+        transport=transport, base_url=adapter.base_url
+    )
+    executor = CapabilityExecutor(
+        capabilities(),
+        ProviderRegistry([desc]),
+        lambda _: adapter,
+        cache=cache,  # type: ignore[arg-type]
+    )
+    return executor, calls
+
+
+class _TrackingCache:
+    def __init__(self) -> None:
+        self.data: dict[str, object] = {}
+        self.gets: list[str] = []
+        self.puts: list[str] = []
+
+    def get(self, key: str) -> object | None:
+        self.gets.append(key)
+        return self.data.get(key)
+
+    def put(self, key: str, value: object) -> None:
+        self.puts.append(key)
+        self.data[key] = value
+
+
+def test_runtime_incompatible_queried_version_is_refused_before_cache_reuse() -> None:
+    """#210: descriptor satisfies 1.32+, but remote service reports 1.20.0."""
+    from acessilia_toolbox.core.errors import ProviderExecutionError
+
+    cache = _TrackingCache()
+    executor, calls = _docling_executor([(200, {"docling-serve": "1.20.0"})], cache=cache)
+
+    with pytest.raises(ProviderExecutionError) as excinfo:
+        executor.execute(
+            "document.structure.extract",
+            b"%PDF-test",
+            filename="sample.pdf",
+            media_type="application/pdf",
+            provider_id="docling",
+        )
+
+    assert excinfo.value.http_status == 502
+    assert excinfo.value.details["required_version"] == "1.32+"
+    assert excinfo.value.details["declared_version"] == "1.37.0"
+    assert excinfo.value.details["reported_version"] == "1.20.0"
+    assert excinfo.value.details["stage"] == "pre_execution_query"
+    assert cache.gets == []
+    assert cache.puts == []
+    assert calls["convert"] == 0
+
+
+def test_runtime_incompatible_reported_version_after_execution_is_refused() -> None:
+    """#210: remote service downgrades below 1.32+ between query and execution."""
+    from acessilia_toolbox.core.errors import ProviderExecutionError
+
+    cache = _TrackingCache()
+    executor, calls = _docling_executor(
+        [
+            (200, {"docling-serve": "1.37.0"}),
+            (200, {"docling-serve": "1.20.0"}),
+        ],
+        cache=cache,
+    )
+
+    with pytest.raises(ProviderExecutionError) as excinfo:
+        executor.execute(
+            "document.structure.extract",
+            b"%PDF-test",
+            filename="sample.pdf",
+            media_type="application/pdf",
+            provider_id="docling",
+        )
+
+    assert excinfo.value.details["stage"] == "post_execution_result"
+    assert excinfo.value.details["reported_version"] == "1.20.0"
+    assert calls["convert"] == 1
+    assert cache.puts == []
+
+
+def test_runtime_compatible_version_change_between_query_and_execution_skips_cache_write() -> None:
+    """#210: rolling upgrade mid-request succeeds but does not poison the old version's key."""
+    cache = _TrackingCache()
+    executor, calls = _docling_executor(
+        [
+            (200, {"docling-serve": "1.37.0"}),
+            (200, {"docling-serve": "1.38.0"}),
+        ],
+        cache=cache,
+    )
+
+    result = executor.execute(
+        "document.structure.extract",
+        b"%PDF-test",
+        filename="sample.pdf",
+        media_type="application/pdf",
+        provider_id="docling",
+    )
+
+    assert calls["convert"] == 1
+    assert result.provenance.provider_version == "1.38.0"
+    assert result.provenance.cache_key is None
+    assert cache.puts == []
+
+
+def test_runtime_unavailable_version_probe_bypasses_cache_and_reports_unknown() -> None:
+    """#210: unavailable probe never presents configured descriptor version as proof."""
+    cache = _TrackingCache()
+    executor, calls = _docling_executor([(500, None), (500, None)], cache=cache)
+
+    result = executor.execute(
+        "document.structure.extract",
+        b"%PDF-test",
+        filename="sample.pdf",
+        media_type="application/pdf",
+        provider_id="docling",
+    )
+
+    assert calls["convert"] == 1
+    assert cache.gets == []
+    assert cache.puts == []
+    assert result.provenance.provider_version == "unknown"
+    assert result.provenance.cache_key is None
+
+
+def test_bindings_are_per_capability_id_and_cross_version_constraints_both_apply() -> None:
+    """#210 section 2: characterize per-ID bindings and cross-version constraints."""
+    v1 = CapabilityManifest.model_validate(
+        {
+            "id": "example.cap",
+            "version": 1,
+            "description": "v1",
+            "input": {"schema": "artifact/document@1"},
+            "output": {"schema": "artifact/structured-document@1"},
+            "providers": [{"id": "remote-a", "version": "1.0.0"}],
+        }
+    )
+    v2 = CapabilityManifest.model_validate(
+        {
+            "id": "example.cap",
+            "version": 2,
+            "description": "v2",
+            "input": {"schema": "artifact/document@1"},
+            "output": {"schema": "artifact/structured-document@1"},
+            "providers": [{"id": "remote-a", "version": "2.0.0+"}],
+        }
+    )
+    desc = ProviderDescriptor(
+        id="remote-a", version="1.0.0", capabilities=["example.cap"]
+    )
+    registry = ProviderRegistry([desc])
+
+    # Resolution is per capability id, independent of manifest version.
+    assert registry.resolve("example.cap") == desc
+    # Static catalogue checks every manifest version against the single descriptor.
+    violations = catalogue_violations(CapabilityRegistry([v1, v2]), registry)
+    assert violations == ["example.cap@2 requires remote-a 2.0.0+, configured 1.0.0"]

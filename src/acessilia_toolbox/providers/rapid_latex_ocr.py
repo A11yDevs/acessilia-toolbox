@@ -72,11 +72,8 @@ class RapidLatexOcrProvider:
         if bbox is not None:
             document_payload["bbox"] = bbox
 
-        server_version = (
-            versions.get("version")
-            or versions.get("rapid_latex_ocr")
-            or self.descriptor.version
-        )
+        reported_version = versions.get("version") or versions.get("rapid_latex_ocr") or ""
+        server_version = reported_version or self.descriptor.version
 
         return ExtractionResult(
             document=document_payload,
@@ -85,6 +82,7 @@ class RapidLatexOcrProvider:
             completed_at=completed_at,
             duration_ms=round((perf_counter() - started_clock) * 1000),
             version=server_version,
+            version_verified=bool(reported_version),
             configuration={
                 "extractor": self.backend,
                 "base_url": self.base_url,
@@ -93,18 +91,20 @@ class RapidLatexOcrProvider:
             },
         )
 
-    def versions(self) -> dict[str, str]:
+    def reported_versions(self) -> dict[str, str] | None:
         with self._client(timeout=10.0) as client:
             reported = self._server_versions(client)
-        server_version = (
-            reported.get("version")
-            or reported.get("rapid_latex_ocr")
-            or self.descriptor.version
-        )
+        server_version = reported.get("version") or reported.get("rapid_latex_ocr") or ""
+        if not server_version:
+            return None
         return {
             "provider": server_version,
             **reported,
         }
+
+    def versions(self) -> dict[str, str]:
+        reported = self.reported_versions()
+        return reported if reported is not None else {"provider": self.descriptor.version}
 
     def health(self) -> ProviderHealth:
         checked_at = datetime.now(UTC)

@@ -59,7 +59,7 @@ def build_result(
     parameters: Mapping[str, Any] | None,
     versions: Mapping[str, str],
     orientation: OrientationResult | None,
-    cache_key: str,
+    cache_key: str | None,
     operation: Operation | None,
 ) -> CapabilityResult:
     """Normalize the provider output, persist its artifacts and build provenance."""
@@ -142,7 +142,11 @@ def build_result(
             capability=manifest.id,
             capability_version=manifest.version,
             provider=descriptor.id,
-            provider_version=extraction.version,
+            provider_version=(
+                extraction.version
+                if getattr(extraction, "version_verified", True)
+                else "unknown"
+            ),
             input_fingerprints=[input_fingerprint],
             output_fingerprints=[artifact.artifact_id for artifact in artifacts],
             parameters_hash=fingerprint_parameters(parameters),

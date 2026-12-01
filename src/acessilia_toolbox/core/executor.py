@@ -27,10 +27,14 @@ from acessilia_toolbox.core.errors import (
 from acessilia_toolbox.core.execution_cache import read_cached, write_cached
 from acessilia_toolbox.core.execution_input import prepare_execution_input
 from acessilia_toolbox.core.input_memory import check_in_memory_size, read_in_memory
+from acessilia_toolbox.core.loggers import EXECUTOR_LOGGER
 from acessilia_toolbox.core.operations import Operation, ensure_not_cancelled
 from acessilia_toolbox.core.provider import ProviderRegistry
 from acessilia_toolbox.core.request_validation import validate_input
 from acessilia_toolbox.core.result_builder import CapabilityResult, build_result
+from acessilia_toolbox.core.version_constraints import verify_runtime_version
+
+LOG = EXECUTOR_LOGGER
 
 
 class CapabilityExecutor:
@@ -86,7 +90,7 @@ class CapabilityExecutor:
             language=language,
         )
 
-        if manifest.execution.cacheable and not no_cache:
+        if manifest.execution.cacheable and not no_cache and prepared.version_verified:
             cached = read_cached(
                 self._cache,
                 prepared.cache_key,
@@ -110,6 +114,38 @@ class CapabilityExecutor:
         # must not be normalized, stored, cached or returned.
         ensure_not_cancelled(operation)
 
+        reported_version = str(extraction.version).strip() if extraction.version else ""
+        reported_verified = (
+            bool(getattr(extraction, "version_verified", True))
+            and bool(reported_version)
+            and reported_version.lower() != "unknown"
+        )
+        if reported_verified:
+            verify_runtime_version(
+                manifest,
+                dispatch.descriptor,
+                reported_version,
+                stage="post_execution_result",
+            )
+        version_changed = (
+            prepared.uses_reported_probe
+            and prepared.queried_version is not None
+            and reported_verified
+            and reported_version != prepared.queried_version
+        )
+        if version_changed:
+            LOG.warning(
+                "provider %s version changed between pre-execution query (%s) "
+                "and execution result (%s); skipping cache write",
+                dispatch.descriptor.id,
+                prepared.queried_version,
+                extraction.version,
+            )
+        cache_write_allowed = (
+            prepared.version_verified and reported_verified and not version_changed
+        )
+        result_cache_key = prepared.cache_key if cache_write_allowed else None
+
         result = build_result(
             store=self._store,
             manifest=manifest,
@@ -122,12 +158,12 @@ class CapabilityExecutor:
             parameters=parameters,
             versions=prepared.versions,
             orientation=prepared.orientation,
-            cache_key=prepared.cache_key,
+            cache_key=result_cache_key,
             operation=operation,
         )
 
         ensure_not_cancelled(operation)
-        if manifest.execution.cacheable:
+        if manifest.execution.cacheable and cache_write_allowed:
             try:
                 write_cached(self._cache, prepared.cache_key, result)
             except (ProviderUnavailableError, ProviderTimeoutError):

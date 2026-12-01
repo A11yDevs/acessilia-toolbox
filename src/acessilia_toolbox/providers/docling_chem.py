@@ -100,6 +100,7 @@ class DoclingChemProvider:
                 provider=self.descriptor.id,
             )
 
+        reported_version = self._pick(versions)
         document = self._extract(body, prompt)
         completed_at = datetime.now(UTC)
         return ExtractionResult(
@@ -108,7 +109,8 @@ class DoclingChemProvider:
             started_at=started_at,
             completed_at=completed_at,
             duration_ms=round((perf_counter() - started_clock) * 1000),
-            version=self._pick(versions) or self.descriptor.version,
+            version=reported_version or self.descriptor.version,
+            version_verified=bool(reported_version),
             configuration={
                 "capability": capability_id,
                 "prompt": prompt,
@@ -134,10 +136,15 @@ class DoclingChemProvider:
             "prompt": prompt,
         }
 
-    def versions(self) -> dict[str, str]:
+    def reported_versions(self) -> dict[str, str] | None:
         with self._client(timeout=10.0) as client:
             versions = self._server_versions(client)
-        return {"provider": self._pick(versions) or self.descriptor.version}
+        picked = self._pick(versions)
+        return {"provider": picked} if picked else None
+
+    def versions(self) -> dict[str, str]:
+        reported = self.reported_versions()
+        return reported if reported is not None else {"provider": self.descriptor.version}
 
     def health(self) -> ProviderHealth:
         checked_at = datetime.now(UTC)

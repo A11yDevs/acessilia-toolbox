@@ -18,6 +18,7 @@ from acessilia_toolbox.core.dispatch import (
     AdapterFactory,
     ProviderDispatch,
     provider_versions,
+    query_provider_versions,
     resolve_provider,
 )
 from acessilia_toolbox.core.errors import ToolboxError
@@ -36,6 +37,7 @@ from acessilia_toolbox.core.preprocessing import (
     orientation_payload,
 )
 from acessilia_toolbox.core.provider import ProviderRegistry
+from acessilia_toolbox.core.version_constraints import verify_runtime_version
 
 LOG = EXECUTOR_LOGGER
 
@@ -49,6 +51,9 @@ class PreparedInput:
     orientation: OrientationResult | None
     cache_key: str
     versions: dict[str, str]
+    queried_version: str | None = None
+    version_verified: bool = True
+    uses_reported_probe: bool = False
 
 
 def prepare_execution_input(
@@ -81,8 +86,26 @@ def prepare_execution_input(
         payload.seek(0)
         input_fingerprint = fingerprint_stream(payload)
         payload.seek(0)
-    versions = provider_versions(adapter)
-    provider_version = versions.pop("provider", descriptor.version)
+    probe = query_provider_versions(adapter)
+    versions = dict(probe.components)
+    if probe.verified and probe.queried_version is not None:
+        verify_runtime_version(
+            manifest,
+            descriptor,
+            probe.queried_version,
+            stage="pre_execution_query",
+        )
+    else:
+        LOG.debug(
+            "provider %s runtime version probe unavailable (configured %s); "
+            "cache lookup will be bypassed",
+            descriptor.id,
+            descriptor.version,
+        )
+    provider_version = probe.queried_version or "unknown"
+    effective_fn = getattr(adapter, "effective_options", None)
+    raw_options = effective_fn(parameters) if callable(effective_fn) else None
+    provider_options = raw_options if isinstance(raw_options, Mapping) else None
     if manifest.output.schema_ref == "artifact/structured-document@1":
         # Local postprocessing can change even when the provider stays put.
         # Bind structural outputs only; unrelated capability keys are unchanged.
@@ -157,6 +180,7 @@ def prepare_execution_input(
         media_type=media_type,
         language=language,
         preprocessing=preprocessing,
+        provider_options=provider_options,
     )
     return PreparedInput(
         payload=execution_payload,
@@ -164,4 +188,7 @@ def prepare_execution_input(
         orientation=orientation,
         cache_key=cache_key,
         versions=versions,
+        queried_version=probe.queried_version,
+        version_verified=probe.verified,
+        uses_reported_probe=probe.uses_reported_probe,
     )

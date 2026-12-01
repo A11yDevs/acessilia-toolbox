@@ -230,7 +230,15 @@ class _ProvProxy:
 class _ItemProxy:
     """Uniform read access to one MinerU block regardless of nesting depth."""
 
-    __slots__ = ("_block", "_label", "_level", "_normalized", "_page_idx", "_page_size")
+    __slots__ = (
+        "_block",
+        "_include_formula_latex",
+        "_label",
+        "_level",
+        "_normalized",
+        "_page_idx",
+        "_page_size",
+    )
 
     def __init__(
         self,
@@ -241,6 +249,7 @@ class _ItemProxy:
         normalized: bool = False,
         label: str | None = None,
         level: int | None = None,
+        include_formula_latex: bool = True,
     ) -> None:
         self._block = block
         self._page_idx = page_idx
@@ -248,6 +257,7 @@ class _ItemProxy:
         self._normalized = normalized
         self._label = label
         self._level = level
+        self._include_formula_latex = include_formula_latex
 
     @property
     def raw_label(self) -> str:
@@ -331,7 +341,12 @@ class _ItemProxy:
 
     @property
     def text(self) -> str:
-        text = (self.latex or self._block_text()) if self.label == "formula" else self._block_text()
+        if self.label == "formula":
+            if not self._include_formula_latex:
+                return ""
+            text = self.latex or self._block_text()
+        else:
+            text = self._block_text()
         return str(text) if text is not None else ""
 
     def _block_text(self) -> Any:
@@ -420,6 +435,8 @@ class _ItemProxy:
     @property
     def latex(self) -> str | None:
         """Formula LaTeX, when the block carries one."""
+        if not self._include_formula_latex:
+            return None
         if self._normalized:
             if self.raw_label in ("equation", "interline_equation", "inline_equation"):
                 content = self._block.get("content")
@@ -453,9 +470,15 @@ class _ItemProxy:
 class MineruDocument:
     """Facade over a MinerU ``middle_json`` payload."""
 
-    def __init__(self, payload: Mapping[str, Any]) -> None:
+    def __init__(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        include_formula_latex: bool = True,
+    ) -> None:
         self._payload = payload
         self._normalized = payload.get("schema") == "docvortex.middle"
+        self._include_formula_latex = include_formula_latex
         sizes = self._layout_page_sizes(payload)
         self._pages: list[Mapping[str, Any]] = [
             {
@@ -518,7 +541,12 @@ class MineruDocument:
             if include_discarded:
                 sources += list(page.get("discarded_blocks") or [])
             for block in sources:
-                proxy = _ItemProxy(block, page_idx, page_size)
+                proxy = _ItemProxy(
+                    block,
+                    page_idx,
+                    page_size,
+                    include_formula_latex=self._include_formula_latex,
+                )
                 if block.get("type") in ("title", "heading", "chapter"):
                     yield proxy, 1
                     level = 2
@@ -557,6 +585,7 @@ class MineruDocument:
                 normalized=True,
                 label=label,
                 level=depth,
+                include_formula_latex=self._include_formula_latex,
             ), depth
             for child in block.get("content") or []:
                 if isinstance(child, Mapping) and child.get("type") in _V4_ANNOTATION_TYPES:
@@ -566,6 +595,7 @@ class MineruDocument:
                         page_size,
                         normalized=True,
                         level=depth,
+                        include_formula_latex=self._include_formula_latex,
                     ), depth
             return
         item_level = depth
@@ -585,6 +615,7 @@ class MineruDocument:
             normalized=True,
             label=label,
             level=item_level,
+            include_formula_latex=self._include_formula_latex,
         ), item_level
 
     def _blocks_of(

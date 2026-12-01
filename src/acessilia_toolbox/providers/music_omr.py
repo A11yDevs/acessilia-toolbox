@@ -12,7 +12,10 @@ Both return a canonical dict matching ``artifact/music-score@1``.
 
 from __future__ import annotations
 
+import importlib.metadata
+import importlib.util
 import shutil
+import sys
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,6 +30,11 @@ from acessilia_toolbox.core.errors import (
     ProviderTimeoutError,
     ProviderUnavailableError,
 )
+from acessilia_toolbox.core.fingerprint import (
+    canonical_json,
+    fingerprint_bytes,
+    fingerprint_stream,
+)
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import (
     ProviderDescriptor,
@@ -37,8 +45,101 @@ from acessilia_toolbox.providers.http_support import format_http_error
 
 # Adapter implementation identity, independent of the optional homr engine.
 HOMR_ADAPTER_VERSION = "0.1.0"
+HOMR_CHECKPOINT_SUFFIXES = frozenset({".onnx", ".pth", ".pt", ".safetensors"})
 
 SCORE_MEDIA_TYPES = ("application/vnd.recordare.musicxml+xml", "application/xml")
+
+
+def _homr_engine_version() -> str:
+    """Read the installed homr distribution version without importing it.
+
+    Returns ``"unavailable"`` when the optional dependency is absent and
+    ``"unknown"`` when a module is present without distribution metadata.
+    """
+    try:
+        installed = importlib.metadata.version("homr").strip()
+        if installed:
+            return installed
+    except importlib.metadata.PackageNotFoundError:
+        pass
+    loaded = sys.modules.get("homr")
+    if loaded is not None:
+        module_version = getattr(loaded, "__version__", None)
+        if isinstance(module_version, str) and module_version.strip():
+            return module_version.strip()
+        return "unknown"
+    try:
+        spec = importlib.util.find_spec("homr")
+    except (ImportError, ValueError):
+        spec = None
+    return "unknown" if spec is not None else "unavailable"
+
+
+def _homr_checkpoint_dirs(descriptor: ProviderDescriptor) -> list[Path]:
+    """Candidate local directories that may already hold homr model weights."""
+    candidates: list[Path] = []
+    configured = descriptor.config.get("checkpoint_dir")
+    if isinstance(configured, (str, Path)) and str(configured).strip():
+        candidates.append(Path(configured))
+    try:
+        spec = importlib.util.find_spec("homr")
+    except (ImportError, ValueError):
+        spec = None
+    if spec is not None:
+        if spec.submodule_search_locations:
+            candidates.extend(Path(loc) for loc in spec.submodule_search_locations)
+        elif spec.origin:
+            candidates.append(Path(spec.origin).parent)
+    seen: set[Path] = set()
+    existing: list[Path] = []
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            continue
+        if resolved not in seen and resolved.is_dir():
+            seen.add(resolved)
+            existing.append(resolved)
+    return existing
+
+
+def _homr_model_identity(descriptor: ProviderDescriptor, engine_version: str) -> str:
+    """Fingerprint already-present local homr checkpoints without downloading.
+
+    A configured descriptor never proves the checkpoint identity: when no local
+    weight files or static module checkpoint metadata are present, reports
+    ``"unavailable"`` (engine absent) or ``"unknown"`` (engine present without
+    verifiable local weights).
+    """
+    entries: list[list[str]] = []
+    for root in _homr_checkpoint_dirs(descriptor):
+        try:
+            files = sorted(
+                path
+                for path in root.rglob("*")
+                if path.is_file() and path.suffix.lower() in HOMR_CHECKPOINT_SUFFIXES
+            )
+        except OSError:
+            continue
+        for file_path in files:
+            try:
+                rel = file_path.relative_to(root).as_posix()
+                with file_path.open("rb") as handle:
+                    digest = fingerprint_stream(handle)
+            except OSError:
+                continue
+            entries.append([rel, digest])
+        if entries:
+            break
+    if entries:
+        return fingerprint_bytes(canonical_json(entries).encode("utf-8"))
+    loaded = sys.modules.get("homr")
+    if loaded is not None:
+        for attr in ("MODEL_VERSION", "CHECKPOINT_VERSION"):
+            value = getattr(loaded, attr, None)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    return "unavailable" if engine_version == "unavailable" else "unknown"
 
 
 # ---------------------------------------------------------------------------
@@ -91,6 +192,8 @@ class HomrProvider:
             ) from exc
 
         score = self._run_homr(payload, filename, output_format)
+        engine_version = _homr_engine_version()
+        model_identity = _homr_model_identity(self.descriptor, engine_version)
         completed_at = datetime.now(UTC)
         return ExtractionResult(
             document=score,
@@ -102,6 +205,10 @@ class HomrProvider:
             configuration={
                 "capability": capability_id,
                 "output_format": output_format,
+                "component_versions": {
+                    "homr.engine": engine_version,
+                    "homr.model": model_identity,
+                },
                 **params,
             },
         )
@@ -151,7 +258,12 @@ class HomrProvider:
         }
 
     def versions(self) -> dict[str, str]:
-        return {"provider": HOMR_ADAPTER_VERSION}
+        engine_version = _homr_engine_version()
+        return {
+            "provider": HOMR_ADAPTER_VERSION,
+            "homr.engine": engine_version,
+            "homr.model": _homr_model_identity(self.descriptor, engine_version),
+        }
 
     def health(self) -> ProviderHealth:
         checked_at = datetime.now(UTC)
@@ -253,13 +365,18 @@ class AudiverisProvider:
             completed_at=completed_at,
             duration_ms=round((perf_counter() - started_clock) * 1000),
             version=version or self.descriptor.version,
+            version_verified=bool(version),
             configuration={"capability": capability_id, **params},
         )
 
-    def versions(self) -> dict[str, str]:
+    def reported_versions(self) -> dict[str, str] | None:
         with self._client(timeout=10.0) as client:
             version = self._server_version(client)
-        return {"provider": version or self.descriptor.version}
+        return {"provider": version} if version else None
+
+    def versions(self) -> dict[str, str]:
+        reported = self.reported_versions()
+        return reported if reported is not None else {"provider": self.descriptor.version}
 
     def health(self) -> ProviderHealth:
         checked_at = datetime.now(UTC)

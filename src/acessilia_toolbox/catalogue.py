@@ -34,7 +34,6 @@ provenance).
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from acessilia_toolbox.core.capability import CapabilityRegistry
@@ -44,40 +43,8 @@ from acessilia_toolbox.core.provider import (
     ProviderRegistry,
     implemented_version_violation,
 )
+from acessilia_toolbox.core.version_constraints import constraint_problem, satisfies
 from acessilia_toolbox.providers import ADAPTERS
-
-_NUMERIC = re.compile(r"\d+(?:\.\d+)*")
-_LITERAL = re.compile(r"[0-9A-Za-z]+(?:[.\-][0-9A-Za-z]+)*")
-
-
-def _numeric(version: str) -> tuple[int, ...] | None:
-    if not _NUMERIC.fullmatch(version):
-        return None
-    return tuple(int(part) for part in version.split("."))
-
-
-def constraint_problem(constraint: str) -> str | None:
-    """Why ``constraint`` is malformed, or ``None`` when it is valid."""
-    if constraint.endswith("+"):
-        return None if _NUMERIC.fullmatch(constraint[:-1]) else "a minimum must be dotted numeric"
-    if _NUMERIC.fullmatch(constraint) or _LITERAL.fullmatch(constraint):
-        return None
-    return "not a dotted numeric or literal version"
-
-
-def satisfies(configured: str, constraint: str) -> bool:
-    """Whether a configured version satisfies a valid constraint."""
-    minimum = constraint.endswith("+")
-    required = _numeric(constraint.removesuffix("+"))
-    if required is None:
-        return configured == constraint
-    actual = _numeric(configured)
-    if actual is None:
-        return False
-    width = max(len(actual), len(required))
-    actual += (0,) * (width - len(actual))
-    required += (0,) * (width - len(required))
-    return actual >= required if minimum else actual == required
 
 
 def _binding_violations(

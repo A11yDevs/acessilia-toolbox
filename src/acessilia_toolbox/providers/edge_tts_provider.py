@@ -373,6 +373,16 @@ class EdgeTtsProvider:
             return cast(bytes, _ASYNC_EXECUTOR.submit(asyncio.run, coro).result())
         return cast(bytes, asyncio.run(coro))
 
+    def reported_versions(self) -> dict[str, str] | None:
+        try:
+            import edge_tts
+        except ImportError:
+            return None
+        v = getattr(edge_tts, "__version__", None)
+        if not isinstance(v, str) or not v.strip():
+            return None
+        return {"provider": v.strip(), "edge_tts": v.strip()}
+
     def versions(self) -> dict[str, str]:
         try:
             import edge_tts

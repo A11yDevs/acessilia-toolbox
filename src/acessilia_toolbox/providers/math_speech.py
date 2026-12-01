@@ -80,6 +80,7 @@ class MathSpeechProvider:
 
         started_at = datetime.now(UTC)
         started_clock = perf_counter()
+        version_verified = True
         if capability_id == "math.convert":
             direction = _choice(params, "direction", DIRECTIONS, "latex-to-mathml")
             configuration: dict[str, Any] = {"direction": direction}
@@ -98,6 +99,7 @@ class MathSpeechProvider:
                 with self._client() as client:
                     answer = self._post(client, CONVERT_PATH, {"latex": expression})
                     toolchain = self._server_versions(client)
+                version_verified = bool(toolchain.get("version"))
                 document = {
                     "latex": expression,
                     "mathml": _field(answer, "mathml", self.descriptor.id),
@@ -116,6 +118,7 @@ class MathSpeechProvider:
                 }
                 answer = self._post(client, SPEAK_PATH, body)
                 toolchain = self._server_versions(client)
+            version_verified = bool(toolchain.get("version"))
             document = {
                 "latex": expression,
                 "verbalized": _field(answer, "speech", self.descriptor.id),
@@ -135,6 +138,7 @@ class MathSpeechProvider:
             completed_at=completed_at,
             duration_ms=int((perf_counter() - started_clock) * 1000),
             version=toolchain.get("version") or self.descriptor.version,
+            version_verified=version_verified,
             configuration={
                 "provider": self.descriptor.id,
                 "capability": capability_id,
@@ -196,16 +200,21 @@ class MathSpeechProvider:
             )
         return data
 
-    def versions(self) -> dict[str, str]:
+    def reported_versions(self) -> dict[str, str] | None:
         try:
             with self._client(timeout=5.0) as client:
                 reported = self._server_versions(client)
         except Exception:
-            # The executor tolerates version failures; the declared version is
-            # then the only identity available for the cache key.
             LOG.debug("math-speech version probe failed", exc_info=True)
-            reported = {}
-        return {"provider": reported.get("version") or self.descriptor.version, **reported}
+            return None
+        version = reported.get("version")
+        if not version:
+            return None
+        return {"provider": version, **reported}
+
+    def versions(self) -> dict[str, str]:
+        reported = self.reported_versions()
+        return reported if reported is not None else {"provider": self.descriptor.version}
 
     def _server_versions(self, client: httpx.Client) -> dict[str, str]:
         """Version fields the sidecar reports, filtered to output identity."""

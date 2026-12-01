@@ -79,13 +79,15 @@ class VeraPdfProvider:
 
         document = {key: report[key] for key in REPORT_KEYS}
         document["validator"] = {"name": "veraPDF", **toolchain}
+        reported_version = toolchain.get("version")
         return ExtractionResult(
             document=document,
             backend=self.descriptor.id,
             started_at=started_at,
             completed_at=completed_at,
             duration_ms=duration_ms,
-            version=toolchain.get("version") or self.descriptor.version,
+            version=reported_version or self.descriptor.version,
+            version_verified=bool(reported_version),
             configuration={"provider": self.descriptor.id, "profile": profile},
         )
 
@@ -148,16 +150,21 @@ class VeraPdfProvider:
             )
         return dict(report)
 
-    def versions(self) -> dict[str, str]:
+    def reported_versions(self) -> dict[str, str] | None:
         try:
             with self._client(timeout=5.0) as client:
                 reported = self._server_versions(client)
         except Exception:
-            # The executor tolerates version failures; the declared version is
-            # then the only identity available for the cache key.
             LOG.debug("verapdf-validate version probe failed", exc_info=True)
-            reported = {}
-        return {"provider": reported.get("version") or self.descriptor.version, **reported}
+            return None
+        version = reported.get("version")
+        if not version:
+            return None
+        return {"provider": version, **reported}
+
+    def versions(self) -> dict[str, str]:
+        reported = self.reported_versions()
+        return reported if reported is not None else {"provider": self.descriptor.version}
 
     def _server_versions(self, client: httpx.Client) -> dict[str, str]:
         """Version fields the sidecar reports, filtered to verdict identity."""

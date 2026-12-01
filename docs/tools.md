@@ -43,6 +43,15 @@ dependencies and allow independent scaling. The Toolbox should retain
 this approach, but Docling becomes one provider of normalized
 capabilities.
 
+In `document.structure.extract`, `DoclingProvider` keeps extraction
+structural (#169): `do_formula_enrichment` defaults to `false` so
+specialized `math.recognize` providers handle formulas, while
+`do_table_structure` (`true`) and `table_mode` (`accurate` in
+`providers-config.yaml`) remain enabled until `table.recognize@2` (#170).
+The merged effective options (defaults, descriptor `config`, and
+per-request overrides) are recorded in `extractor.configuration` in the
+normalized manifest and bound into the execution cache key.
+
 Potential capabilities:
 
 ``` text
@@ -57,6 +66,22 @@ MinerU can provide overlapping document-understanding capabilities.
 Overlap is useful for experimentation, fallback, and explicit agent
 policy, but providers are interchangeable only when they satisfy the
 same capability contract.
+
+The MinerU 4 sidecar runs `mineru-kit api-server --tier basic` (ONNX on
+CPU, Torch on GPU). On MinerU 4, `/v1/file_parse` is tier-driven rather
+than accepting legacy 2.1 boolean switches: `--tier basic` executes
+small-model layout detection, OCR (`ocr_mode: auto`), table HTML
+extraction, and equation recognition (LaTeX). To keep
+`document.structure.extract` structural (#169), `MineruProvider` defaults
+`formula_enable` to `false` and omits basic-tier formula LaTeX from
+normalized formula elements while preserving their detected bounding
+boxes and reading order so specialized `math.recognize` providers
+compete. Set `formula_enable: true` in descriptor config or request
+parameters to keep MinerU's formula LaTeX. Table structure
+(`table_enable: true`) stays on until `table.recognize@2` (#170). As with
+Docling, merged effective options (`tier`, `ocr_mode`, `formula_enable`,
+`table_enable`, and optional `page_range`) are recorded in
+`extractor.configuration` and bound into the execution cache key.
 
 ## OCR
 
@@ -129,7 +154,13 @@ Two interchangeable providers:
 - `homr` — runs the homr Python package in-process (install the
   `music` extra: `pip install .[music]`). Only viable for a local, derived
   install: `homr` depends on `rapidocr`, which the Delivery guardrail forbids in
-  the published image, so the `music` extra can never be part of it.
+  the published image, so the `music` extra can never be part of it. The
+  adapter keeps its fixed identity (`0.1.0`) separate from the installed
+  `homr` distribution (`homr.engine`) and any already-present local
+  checkpoint fingerprint (`homr.model`), reporting both in `versions()`,
+  `configuration.component_versions`, and cache keys without starting
+  inference or downloading weights (`unavailable` when absent, `unknown`
+  when local checkpoints cannot be verified).
 
 Audiveris is a desktop application: the sidecar runs it in batch mode under
 Xvfb, and it exports compressed MusicXML (`.mxl`), which the sidecar unpacks

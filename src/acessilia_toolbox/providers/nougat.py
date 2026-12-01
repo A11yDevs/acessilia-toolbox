@@ -58,6 +58,7 @@ class NougatProvider:
             completed_at=completed_at,
             duration_ms=round((perf_counter() - started_clock) * 1000),
             version=server_version or self.descriptor.version,
+            version_verified=bool(server_version),
             configuration={
                 "extractor": "nougat",
                 "base_url": self.base_url,
@@ -66,12 +67,14 @@ class NougatProvider:
             },
         )
 
-    def versions(self) -> dict[str, str]:
+    def reported_versions(self) -> dict[str, str] | None:
         with self._client(timeout=10.0) as client:
             reported = self._server_version(client)
-        return {
-            "provider": reported or self.descriptor.version,
-        }
+        return {"provider": reported} if reported else None
+
+    def versions(self) -> dict[str, str]:
+        reported = self.reported_versions()
+        return reported if reported is not None else {"provider": self.descriptor.version}
 
     def health(self) -> ProviderHealth:
         checked_at = datetime.now(UTC)
@@ -143,4 +146,4 @@ class NougatProvider:
                 return str(data)
         except Exception:
             pass
-        return self.descriptor.version
+        return ""

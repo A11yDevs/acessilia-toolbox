@@ -41,6 +41,12 @@ class DoclingProvider:
         self.descriptor = descriptor
         self.base_url = (descriptor.endpoint or "").rstrip("/")
 
+    def effective_options(
+        self, parameters: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Merge docling-serve defaults, descriptor config and request parameters."""
+        return _effective_options(self.descriptor, parameters)
+
     def execute(
         self,
         capability_id: str,
@@ -53,12 +59,14 @@ class DoclingProvider:
         started_at = datetime.now(UTC)
         started_clock = perf_counter()
 
+        effective = self.effective_options(parameters)
         params = _convert_params(self.descriptor, parameters)
 
         with self._client() as client:
             document = self._convert(client, payload, filename, media_type, params)
             versions = self._server_versions(client)
 
+        reported_version = _pick_version(versions, "")
         completed_at = datetime.now(UTC)
         return ExtractionResult(
             document=DoclingServeDocument(document),
@@ -66,23 +74,35 @@ class DoclingProvider:
             started_at=started_at,
             completed_at=completed_at,
             duration_ms=round((perf_counter() - started_clock) * 1000),
-            version=_pick_version(versions, self.descriptor.version),
+            version=reported_version or self.descriptor.version,
+            version_verified=bool(reported_version),
             configuration={
                 "extractor": "docling-serve",
                 "base_url": self.base_url,
                 "capability": capability_id,
                 "component_versions": _components(versions),
                 **dict(parameters or {}),
+                **effective,
             },
         )
 
-    def versions(self) -> dict[str, str]:
+    def reported_versions(self) -> dict[str, str] | None:
+        """Query docling-serve's live versions, returning None when unavailable."""
         with self._client(timeout=10.0) as client:
             reported = self._server_versions(client)
+        picked = _pick_version(reported, "")
+        if not picked:
+            return None
         return {
-            "provider": _pick_version(reported, self.descriptor.version),
+            "provider": picked,
             **_components(reported),
         }
+
+    def versions(self) -> dict[str, str]:
+        reported = self.reported_versions()
+        if reported is not None:
+            return reported
+        return {"provider": self.descriptor.version}
 
     def health(self) -> ProviderHealth:
         checked_at = datetime.now(UTC)
@@ -211,6 +231,30 @@ _FORWARDABLE_PARAMS = (
     "pipeline",                # "standard" | "vlm" (Granite Vision backend)
     "vlm_engine",              # vlm pipeline engine, e.g. granitedocling
 )
+
+
+# docling-serve defaults relevant to structural extraction (#169): table
+# structure stays enabled until table.recognize@2 (#170), while formula
+# enrichment remains off so specialized math.recognize providers compete.
+_DOCLING_DEFAULT_OPTIONS: dict[str, Any] = {
+    "do_table_structure": True,
+    "do_formula_enrichment": False,
+}
+
+
+def _effective_options(
+    descriptor: ProviderDescriptor,
+    parameters: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Merge docling-serve defaults, descriptor config and request overrides."""
+    config = descriptor.config or {}
+    request_params = dict(parameters or {})
+    merged: dict[str, Any] = dict(_DOCLING_DEFAULT_OPTIONS)
+    for key in _FORWARDABLE_PARAMS:
+        value = request_params.get(key, config.get(key))
+        if value is not None:
+            merged[key] = value
+    return merged
 
 
 def _convert_params(

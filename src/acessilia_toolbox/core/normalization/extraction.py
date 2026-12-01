@@ -36,3 +36,4 @@ class ExtractionResult:
     version: str
     configuration: dict[str, Any] = field(default_factory=dict)
     outputs: tuple[BinaryOutput, ...] = ()
+    version_verified: bool = True

@@ -142,13 +142,19 @@ class PiperTtsProvider:
             filename=f"{stem}.wav",
         )
 
+        reported_version = (
+            self._version_cache.get("piper") or self._version_cache.get("version")
+            if self._version_cache
+            else None
+        )
         return ExtractionResult(
             document=document,
             backend=self.descriptor.id,
             started_at=started_at,
             completed_at=completed_at,
             duration_ms=duration_ms,
-            version=toolchain.get("piper") or self.descriptor.version,
+            version=reported_version or toolchain.get("piper") or self.descriptor.version,
+            version_verified=bool(reported_version),
             configuration={
                 "capability": capability_id,
                 "voice": voice,
@@ -215,6 +221,17 @@ class PiperTtsProvider:
             except Exception:
                 pass
         return {"version": self.descriptor.version}
+
+    def reported_versions(self) -> dict[str, str] | None:
+        if self._version_cache is None:
+            with self._client(timeout=5.0) as client:
+                self._server_versions(client)
+        if not self._version_cache:
+            return None
+        version = self._version_cache.get("piper") or self._version_cache.get("version")
+        if not version:
+            return None
+        return {"provider": version, **self._version_cache}
 
     def versions(self) -> dict[str, str]:
         if self._version_cache is not None:

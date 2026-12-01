@@ -43,12 +43,69 @@ def resolve_provider(
     return ProviderDispatch(descriptor=descriptor, adapter=adapter_factory(descriptor))
 
 
+@dataclass(frozen=True)
+class ProviderVersionProbe:
+    """Result of querying a provider's runtime version before execution.
+
+    Distinguishes a verified queried version from an unavailable or unknown
+    probe so the executor never treats a configured descriptor version as
+    proof of a remote service's live version (#210).
+    """
+
+    queried_version: str | None
+    components: dict[str, str]
+    verified: bool
+    uses_reported_probe: bool = False
+
+
 def provider_versions(adapter: ProviderAdapter) -> dict[str, str]:
     """Query provider versions, tolerating adapters that cannot report them."""
     try:
         return dict(adapter.versions())
     except Exception:
         return {}
+
+
+def query_provider_versions(adapter: ProviderAdapter) -> ProviderVersionProbe:
+    """Query pre-execution provider versions while tracking probe reliability.
+
+    Remote HTTP adapters that implement ``reported_versions()`` return
+    ``None`` when their live version endpoint fails, reusing the single
+    existing version query without adding extra probes.
+    """
+    reported_fn = getattr(adapter, "reported_versions", None)
+    uses_reported_probe = callable(reported_fn)
+    try:
+        raw = reported_fn() if callable(reported_fn) else adapter.versions()
+    except Exception:
+        return ProviderVersionProbe(
+            queried_version=None,
+            components={},
+            verified=False,
+            uses_reported_probe=uses_reported_probe,
+        )
+    if not isinstance(raw, Mapping):
+        return ProviderVersionProbe(
+            queried_version=None,
+            components={},
+            verified=False,
+            uses_reported_probe=uses_reported_probe,
+        )
+    components = {str(k): str(v) for k, v in raw.items()}
+    queried = components.pop("provider", "").strip()
+    if not queried or queried.lower() == "unknown":
+        return ProviderVersionProbe(
+            queried_version=None,
+            components=components,
+            verified=False,
+            uses_reported_probe=uses_reported_probe,
+        )
+    return ProviderVersionProbe(
+        queried_version=queried,
+        components=components,
+        verified=True,
+        uses_reported_probe=uses_reported_probe,
+    )
 
 
 def invoke_provider(
