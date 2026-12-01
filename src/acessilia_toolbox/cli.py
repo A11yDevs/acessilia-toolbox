@@ -18,8 +18,10 @@ from acessilia_toolbox import __version__
 from acessilia_toolbox.catalogue import load_catalogue
 from acessilia_toolbox.core.artifact import ArtifactRef
 from acessilia_toolbox.core.capability import CapabilityRegistry
-from acessilia_toolbox.core.errors import ArtifactNotFoundError, InvalidInputError, ToolboxError
+from acessilia_toolbox.core.errors import ArtifactNotFoundError, ToolboxError
 from acessilia_toolbox.core.executor import CapabilityExecutor
+from acessilia_toolbox.core.parameters import parse_parameters as _parse_parameters
+from acessilia_toolbox.core.parameters import validate_parameters
 from acessilia_toolbox.core.provider import ProviderRegistry
 from acessilia_toolbox.providers import create_adapter
 
@@ -185,6 +187,7 @@ def _execute(args: argparse.Namespace) -> int:
     if not document.is_file():
         raise FileNotFoundError(document)
 
+    parameters = _parse_parameters(args.parameters)
     store = _OutputStore()
     executor = CapabilityExecutor(
         *load_catalogue(args.capabilities_dir, args.providers_config),
@@ -199,7 +202,7 @@ def _execute(args: argparse.Namespace) -> int:
         media_type=_media_type(document),
         provider_id=args.provider,
         capability_version=args.capability_version,
-        parameters=_parse_parameters(args.parameters),
+        parameters=parameters,
         language=args.language,
     )
 
@@ -289,7 +292,7 @@ def _dataset_command(args: argparse.Namespace) -> int:
         result = executor.execute(
             "dataset.describe", b"{}", filename="query.json", media_type="application/json",
             provider_id=provider,
-            parameters={"dataset_id": args.id, "revision": args.revision},
+            parameters=validate_parameters({"dataset_id": args.id, "revision": args.revision}),
         )
         _print_json(result.document, args)
         return EXIT_OK
@@ -298,7 +301,7 @@ def _dataset_command(args: argparse.Namespace) -> int:
         result = executor.execute(
             "dataset.list_splits", b"{}", filename="query.json", media_type="application/json",
             provider_id=provider,
-            parameters={"dataset_id": args.id, "revision": args.revision},
+            parameters=validate_parameters({"dataset_id": args.id, "revision": args.revision}),
         )
         _print_json(result.document, args)
         return EXIT_OK
@@ -307,13 +310,13 @@ def _dataset_command(args: argparse.Namespace) -> int:
         result = executor.execute(
             "dataset.list_items", b"{}", filename="query.json", media_type="application/json",
             provider_id=provider,
-            parameters={
+            parameters=validate_parameters({
                 "dataset_id": args.id,
                 "split": args.split,
                 "revision": args.revision,
                 "limit": args.limit,
                 "offset": args.offset,
-            },
+            }),
         )
         _print_json(result.document, args)
         return EXIT_OK
@@ -322,12 +325,12 @@ def _dataset_command(args: argparse.Namespace) -> int:
         result = executor.execute(
             "dataset.get_item", b"{}", filename="query.json", media_type="application/json",
             provider_id=provider,
-            parameters={
+            parameters=validate_parameters({
                 "dataset_id": args.id,
                 "split": args.split,
                 "item_id": args.item_id,
                 "revision": args.revision,
-            },
+            }),
         )
         _print_json(result.document, args)
         return EXIT_OK
@@ -336,11 +339,11 @@ def _dataset_command(args: argparse.Namespace) -> int:
         result = executor.execute(
             "dataset.get_artifact", b"{}", filename="query.json", media_type="application/json",
             provider_id=provider,
-            parameters={
+            parameters=validate_parameters({
                 "dataset_id": args.id,
                 "artifact_path": args.path,
                 "revision": args.revision,
-            },
+            }),
         )
         doc = result.document
         payload = bytes.fromhex(doc["payload"])
@@ -355,12 +358,12 @@ def _dataset_command(args: argparse.Namespace) -> int:
         result = executor.execute(
             "dataset.sample", b"{}", filename="query.json", media_type="application/json",
             provider_id=provider,
-            parameters={
+            parameters=validate_parameters({
                 "dataset_id": args.id,
                 "split": args.split,
                 "revision": args.revision,
                 "n": args.n,
-            },
+            }),
         )
         _print_json(result.document, args)
         return EXIT_OK
@@ -369,11 +372,11 @@ def _dataset_command(args: argparse.Namespace) -> int:
         result = executor.execute(
             "dataset.sync", b"{}", filename="query.json", media_type="application/json",
             provider_id=provider,
-            parameters={
+            parameters=validate_parameters({
                 "dataset_id": args.id,
                 "revision": args.revision,
                 "split": args.split,
-            },
+            }),
         )
         _print_json(result.document, args)
         return EXIT_OK
@@ -392,18 +395,6 @@ def _print_json(data: Any, args: argparse.Namespace) -> None:
 def _media_type(document: Path) -> str:
     media_type, _ = mimetypes.guess_type(document.name)
     return media_type or "application/octet-stream"
-
-
-def _parse_parameters(raw: str | None) -> dict[str, Any]:
-    if not raw:
-        return {}
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise InvalidInputError(f"--parameters must be valid JSON: {exc}") from exc
-    if not isinstance(parsed, dict):
-        raise InvalidInputError("--parameters must be a JSON object")
-    return parsed
 
 
 if __name__ == "__main__":

@@ -24,7 +24,12 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from acessilia_toolbox.api.mcp import ToolboxMCPServer  # noqa: E402
 from acessilia_toolbox.catalogue import load_catalogue  # noqa: E402
+from acessilia_toolbox.core.errors import InvalidInputError  # noqa: E402
 from acessilia_toolbox.core.executor import CapabilityExecutor  # noqa: E402
+from acessilia_toolbox.core.parameters import (  # noqa: E402
+    MAX_PARAMETER_DEPTH,
+    decode_json_object,
+)
 from acessilia_toolbox.providers import create_adapter  # noqa: E402
 
 CAPABILITIES_DIR = PROJECT_ROOT / "capabilities"
@@ -41,8 +46,16 @@ def _build_server() -> ToolboxMCPServer:
 def _handle_request(server: ToolboxMCPServer, request: dict[str, Any]) -> dict[str, Any]:
     """Process a single JSON-RPC 2.0 request."""
     req_id = request.get("id")
+    if isinstance(req_id, bool) or (
+        req_id is not None and not isinstance(req_id, (str, int, float))
+    ):
+        return _rpc_error(-32600, "Invalid Request")
     method = request.get("method", "")
+    if request.get("jsonrpc") != "2.0" or not isinstance(request.get("method"), str):
+        return _rpc_error(-32600, "Invalid Request", req_id)
     params = request.get("params", {})
+    if not isinstance(params, dict):
+        return _rpc_error(-32602, "Invalid params", req_id)
 
     if method == "initialize":
         return {
@@ -66,6 +79,10 @@ def _handle_request(server: ToolboxMCPServer, request: dict[str, Any]) -> dict[s
             "result": {"tools": server.list_tools()},
         }
     elif method == "tools/call":
+        if not isinstance(params.get("name", ""), str) or not isinstance(
+            params.get("arguments", {}), dict,
+        ):
+            return _rpc_error(-32602, "Invalid params", req_id)
         result = server.call_tool(params.get("name", ""), params.get("arguments", {}))
         return {
             "jsonrpc": "2.0",
@@ -80,6 +97,8 @@ def _handle_request(server: ToolboxMCPServer, request: dict[str, Any]) -> dict[s
         }
     elif method == "resources/read":
         uri = params.get("uri", "")
+        if not isinstance(uri, str):
+            return _rpc_error(-32602, "Invalid params", req_id)
         content = server.read_resource(uri)
         mime = (
             "application/vnd.pddl+text"
@@ -101,6 +120,16 @@ def _handle_request(server: ToolboxMCPServer, request: dict[str, Any]) -> dict[s
         }
 
 
+def _rpc_error(code: int, message: str, req_id: Any = None) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+
+def _decode_request(line: str) -> dict[str, Any]:
+    # Three wrapper objects surround a normal parameters object: the request,
+    # params and arguments. The tool validates its own parameters at depth 64.
+    return decode_json_object(line, max_depth=MAX_PARAMETER_DEPTH + 3)
+
+
 def main_stdio() -> None:
     """Run over stdio transport (standard MCP mode)."""
     server = _build_server()
@@ -109,14 +138,14 @@ def main_stdio() -> None:
         if not line:
             continue
         try:
-            request = json.loads(line)
+            request = _decode_request(line)
+        except InvalidInputError as exc:
+            code = -32600 if exc.details.get("reason") == "object" else -32700
+            response = _rpc_error(code, "Invalid Request" if code == -32600 else "Parse error")
+        else:
             response = _handle_request(server, request)
-            sys.stdout.write(json.dumps(response) + "\n")
-            sys.stdout.flush()
-        except json.JSONDecodeError as exc:
-            error = {"jsonrpc": "2.0", "error": {"code": -32700, "message": f"Parse error: {exc}"}}
-            sys.stdout.write(json.dumps(error) + "\n")
-            sys.stdout.flush()
+        sys.stdout.write(json.dumps(response) + "\n")
+        sys.stdout.flush()
 
 
 def main_interactive() -> None:
@@ -181,9 +210,9 @@ def main_interactive() -> None:
                 continue
             tool_name, args_str = parts
             try:
-                args = json.loads(args_str) if args_str.strip() else {}
-            except json.JSONDecodeError as exc:
-                print(f"Invalid JSON: {exc}")
+                args = decode_json_object(args_str, max_depth=MAX_PARAMETER_DEPTH + 1)
+            except InvalidInputError as exc:
+                print(f"Invalid JSON: {exc.message}")
                 continue
             result = server.call_tool(tool_name, args)
             for item in result:

@@ -307,11 +307,16 @@ environment's Toolbox points its VLM provider at it; see
 }
 ```
 
-### REST parameter JSON policy
+<a id="rest-parameter-json-policy"></a>
 
-The form `parameters` field on capability execution is an optional JSON
-object; omission or an empty field means `{}`. Named and unnamed REST requests
-use the same rules:
+### Shared parameter JSON policy
+
+The REST `parameters` field (for named and unnamed requests), CLI
+`execute --parameters` and constructed dataset parameters, MCP execution
+parameters and merged flat/nested dataset parameters share one JSON-object
+policy. REST and CLI omission or an empty field means `{}`. MCP preserves its
+existing omitted/empty `None` convention and accepts objects or legacy JSON
+strings. All paths use these rules:
 
 - Object keys must be unique within each object, including nested objects and
   keys that become equal after JSON escape decoding.
@@ -325,8 +330,38 @@ use the same rules:
   the root object. Decoder recursion failures also produce a controlled refusal.
   This is a post-decoding bound, not a pre-decoding work or general memory limit.
 
-MCP/CLI parameter-policy harmonization is tracked separately in
-[#217](https://github.com/A11yDevs/acessilia-toolbox/issues/217).
+Text decoding rejects duplicate keys while the original pairs are available.
+Already-decoded MCP objects are checked for finite values, UTF-8-encodable
+strings, string keys, JSON value types and depth. A dictionary validator cannot
+recover duplicate keys discarded by an upstream decoder. Nested MCP dataset
+JSON strings use the same decoder; overlapping flat and nested dataset keys
+are still refused rather than silently overriding one another.
+
+The stdio JSON-RPC envelope and interactive argument JSON also use strict
+decoding. Stdio permits 67 container levels to account for the request,
+`params` and `arguments` wrappers around a 64-level parameter object;
+interactive argument objects allow 65. Tool parameters are still limited to
+64 levels after extraction/merging. This is a post-decoding bound; Python
+decoder recursion/number limits are converted to controlled errors as well.
+Malformed/ambiguous envelope JSON returns a sanitized `-32700` parse error
+with null id; a non-object or invalid request envelope returns `-32600`.
+Shape refusals preserve a valid decoded request id when available; an invalid
+id becomes null. Unsupported RPC parameter shapes return `-32602`.
+Stdio continues with subsequent lines after these parsing/shape refusals.
+Parameter failures inside tools keep the existing `Error:` text result; CLI
+uses `invalid_input` and exit code 1. REST keeps its `400 invalid_input` response
+and operation cleanup.
+
+This aligns parameter validation only. Full transport, versioned tool naming,
+artifact-reference and structured-error parity remains proposed in
+[ADR-0027](https://github.com/A11yDevs/acessilia/blob/develop/docs/adr/0027-mcp-core-toolbox-contract.md).
+Stdio dispatch failures for unknown tools, #228, and unknown capability
+resources, [#242](https://github.com/A11yDevs/acessilia-toolbox/issues/242),
+remain separate follow-ups. Policy-invalid envelope taxonomy,
+[#241](https://github.com/A11yDevs/acessilia-toolbox/issues/241), and
+request-size/work limits for future HTTP MCP ingress,
+[#243](https://github.com/A11yDevs/acessilia-toolbox/issues/243), are also
+tracked separately.
 
 The `parameters` field must contain strictly valid UTF-8 bytes in both accepted
 form encodings: `multipart/form-data` and `application/x-www-form-urlencoded`.
@@ -371,6 +406,14 @@ allowing a corrected retry with the same identifiers. An invalid joining attempt
 does not remove another request's active or retained entry. Object key order and
 irrelevant whitespace still do not change request identity; array order and JSON
 value types retain their meaning.
+
+MCP and CLI now also refuse duplicate-key text, non-finite numbers/overflow,
+invalid decoded Unicode and excessive nesting before execution. Direct MCP
+objects additionally refuse non-string keys and Python-only values such as
+tuples/bytes. Clients must send finite JSON objects; values and types of valid
+objects are preserved, including escaped controls and surrogate pairs. No
+MCP tool names, capability manifests, routing controls or success envelopes
+change as part of this parameter-policy correction.
 
 Compatibility: earlier unnamed requests could tolerate duplicate keys,
 non-finite numbers or invalid Unicode, and nesting behavior depended on the
