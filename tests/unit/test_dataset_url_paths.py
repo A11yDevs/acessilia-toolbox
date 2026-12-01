@@ -2,31 +2,108 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
+from acessilia_toolbox.api.app import create_app
+from acessilia_toolbox.core.capability import CapabilityRegistry
 from acessilia_toolbox.core.errors import (
     DatasetProviderError,
     InvalidInputError,
     ItemNotFoundError,
 )
-from acessilia_toolbox.core.provider import ProviderDescriptor
+from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
+from acessilia_toolbox.providers.dataset import DatasetAdapter
 from acessilia_toolbox.providers.dataset_github import GitHubDatasetProvider
 from acessilia_toolbox.providers.dataset_huggingface import HuggingFaceDatasetProvider
+from acessilia_toolbox.providers.dataset_paths import validate_repo_path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+LITERAL_FILENAMES = [
+    ("plain.pdf", b"plain.pdf"),
+    ("lesson#1.pdf", b"lesson%231.pdf"),
+    ("lesson?1.pdf", b"lesson%3F1.pdf"),
+    ("lesson#1?.pdf", b"lesson%231%3F.pdf"),
+    ("literal%2F.pdf", b"literal%252F.pdf"),
+    ("report%2F%2F2026.pdf", b"report%252F%252F2026.pdf"),
+    ("%2Fnotes.pdf", b"%252Fnotes.pdf"),
+    ("report%5C2026.pdf", b"report%255C2026.pdf"),
+    ("100%25.pdf", b"100%2525.pdf"),
+    ("a b.pdf", b"a%20b.pdf"),
+    ("álgebra.pdf", b"%C3%A1lgebra.pdf"),
+]
+
+REJECTED_REPO_PATHS = [
+    "",
+    "/",
+    "/absolute/path.pdf",
+    ".",
+    "..",
+    "../escape.pdf",
+    "dev/../escape.pdf",
+    "dev/./x.pdf",
+    "dev/..%2Fescape.pdf",
+    "dev/%2e%2e/escape.pdf",
+    "dev/%252e%252e/escape.pdf",
+    "dev/%2e/x.pdf",
+    "dev/..%5Cescape.pdf",
+    "dev/%2e%2e%5Cescape.pdf",
+    "dev/%252e%252e%255Cescape.pdf",
+    "dev/file%2F..",
+    "dev/file%2F.",
+    "%2Fetc/passwd",
+    "%252Fetc/passwd",
+    "%5Cserver/share",
+    "dev\\windows.pdf",
+    "dev/null\x00byte.pdf",
+    "dev/null%00byte.pdf",
+    "dev/null%2500byte.pdf",
+    "dev//double.pdf",
+    "dev/trailing/",
+]
+
+# Inputs rejected by _list_dir even after internal slash normalization.
+REJECTED_LIST_DIR_PATHS = [
+    ".",
+    "..",
+    "../escape",
+    "dev/../escape",
+    "dev/./sub",
+    "dev/..%2Fescape",
+    "dev/%252e%252e/escape",
+    "dev/%2e%2e%5Cescape",
+    "%2Fetc/passwd",
+    "%5Cserver/share",
+    "dev\\windows",
+    "dev/null\x00byte",
+    "dev/null%00byte",
+    "dev/null%2500byte",
+]
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
-        "input/plain.pdf",
-        "input/lesson#1.pdf",
-        "input/lesson?1.pdf",
-        "input/literal%2F.pdf",
-        "input/a b.pdf",
-        "input/álgebra.pdf",
-    ],
-)
-def test_github_artifact_path_is_encoded_without_changing_filename(path: str) -> None:
+@pytest.mark.parametrize(("filename", "_raw"), LITERAL_FILENAMES)
+def test_validate_repo_path_accepts_literal_non_traversal_names(
+    filename: str, _raw: bytes
+) -> None:
+    path = f"dev/{filename}"
+    assert validate_repo_path(path, "artifact_path") == path
+
+
+@pytest.mark.parametrize("bad_value", REJECTED_REPO_PATHS)
+def test_validate_repo_path_rejects_traversal_and_malformed_paths(bad_value: str) -> None:
+    with pytest.raises(InvalidInputError):
+        validate_repo_path(bad_value, "artifact_path")
+
+
+@pytest.mark.parametrize(("filename", "expected_raw"), LITERAL_FILENAMES)
+def test_github_artifact_path_is_encoded_without_changing_filename(
+    filename: str, expected_raw: bytes
+) -> None:
+    path = f"input/{filename}"
     provider = GitHubDatasetProvider(
         ProviderDescriptor(id="dataset-github", capabilities=["dataset.get_artifact"])
     )
@@ -43,26 +120,16 @@ def test_github_artifact_path_is_encoded_without_changing_filename(path: str) ->
     finally:
         provider._http.close()
     assert seen[0].path == "/A11yDevs/acessilia-dataset/main/" + path
+    assert seen[0].raw_path == b"/A11yDevs/acessilia-dataset/main/input/" + expected_raw
     assert not seen[0].query
     assert not seen[0].fragment
 
 
-@pytest.mark.parametrize(
-    ("path", "expected_raw_suffix"),
-    [
-        ("dev/plain.pdf", b"/dev/plain.pdf"),
-        ("dev/lesson#1.pdf", b"/dev/lesson%231.pdf"),
-        ("dev/lesson?1.pdf", b"/dev/lesson%3F1.pdf"),
-        ("dev/lesson#1?.pdf", b"/dev/lesson%231%3F.pdf"),
-        ("dev/literal%2F.pdf", b"/dev/literal%252F.pdf"),
-        ("dev/100%25.pdf", b"/dev/100%2525.pdf"),
-        ("dev/a b.pdf", b"/dev/a%20b.pdf"),
-        ("dev/álgebra.pdf", b"/dev/%C3%A1lgebra.pdf"),
-    ],
-)
+@pytest.mark.parametrize(("filename", "expected_raw"), LITERAL_FILENAMES)
 def test_huggingface_artifact_path_is_encoded_without_changing_filename(
-    path: str, expected_raw_suffix: bytes
+    filename: str, expected_raw: bytes
 ) -> None:
+    path = f"dev/{filename}"
     provider = HuggingFaceDatasetProvider(
         ProviderDescriptor(id="dataset-huggingface", capabilities=["dataset.get_artifact"])
     )
@@ -84,7 +151,7 @@ def test_huggingface_artifact_path_is_encoded_without_changing_filename(
     url = seen[0].url
     assert url.path == "/datasets/2077AIDataFoundation/DrDocBench/resolve/main/" + path
     assert url.raw_path == (
-        b"/datasets/2077AIDataFoundation/DrDocBench/resolve/main" + expected_raw_suffix
+        b"/datasets/2077AIDataFoundation/DrDocBench/resolve/main/dev/" + expected_raw
     )
     assert not url.query
     assert not url.fragment
@@ -148,7 +215,7 @@ def test_huggingface_revision_is_single_segment_encoded_in_resolve_and_tree_urls
     assert not tree_req.url.fragment
 
 
-def test_huggingface_list_dir_preserves_root_and_error_policy() -> None:
+def test_huggingface_list_dir_preserves_root_normalization_and_error_policy() -> None:
     provider = HuggingFaceDatasetProvider(
         ProviderDescriptor(id="dataset-huggingface", capabilities=["dataset.list_items"])
     )
@@ -166,7 +233,11 @@ def test_huggingface_list_dir_preserves_root_and_error_policy() -> None:
     provider._http = httpx.Client(transport=httpx.MockTransport(serve))
     try:
         assert provider._list_dir("org/repo", "main", "") == ["dev"]
+        assert provider._list_dir("org/repo", "main", "/") == ["dev"]
+        assert provider._list_dir("org/repo", "main", "/dev//sub/") == ["dev"]
         assert provider._list_dir("org/repo", "main", "missing") == []
+        with pytest.raises(DatasetProviderError):
+            provider._list_dir("org/repo", "main", "broken")
         with pytest.raises(ItemNotFoundError):
             provider.get_artifact("dr-docbench", "dev/missing")
         with pytest.raises(DatasetProviderError):
@@ -175,27 +246,22 @@ def test_huggingface_list_dir_preserves_root_and_error_policy() -> None:
         provider._http.close()
 
     assert seen[0].raw_path == b"/api/datasets/org/repo/tree/main"
-    assert not seen[0].query
-    assert not seen[0].fragment
+    assert seen[1].raw_path == b"/api/datasets/org/repo/tree/main"
+    assert seen[2].raw_path == b"/api/datasets/org/repo/tree/main/dev/sub"
+    for url in seen:
+        assert not url.query
+        assert not url.fragment
 
 
-@pytest.mark.parametrize(
-    "bad_value",
-    [
-        "",
-        "/absolute/path.pdf",
-        "../escape.pdf",
-        "dev/../escape.pdf",
-        "dev/..%2Fescape.pdf",
-        "dev/%2e%2e/escape.pdf",
-        "dev\\windows.pdf",
-        "dev/null\x00byte.pdf",
-        "dev//double.pdf",
-    ],
-)
-def test_huggingface_rejects_traversal_before_sending_requests(bad_value: str) -> None:
-    provider = HuggingFaceDatasetProvider(
-        ProviderDescriptor(id="dataset-huggingface", capabilities=["dataset.get_artifact"])
+@pytest.mark.parametrize("source", ["github", "huggingface"])
+@pytest.mark.parametrize("bad_value", REJECTED_REPO_PATHS)
+def test_dataset_providers_reject_invalid_paths_and_revisions_without_requests(
+    source: str, bad_value: str
+) -> None:
+    dataset_id = "acessilia-dataset" if source == "github" else "dr-docbench"
+    cls = GitHubDatasetProvider if source == "github" else HuggingFaceDatasetProvider
+    provider = cls(
+        ProviderDescriptor(id=f"dataset-{source}", capabilities=["dataset.get_artifact"])
     )
     provider._http.close()
     called = False
@@ -208,13 +274,102 @@ def test_huggingface_rejects_traversal_before_sending_requests(bad_value: str) -
     provider._http = httpx.Client(transport=httpx.MockTransport(fail_if_called))
     try:
         with pytest.raises(InvalidInputError):
-            provider.get_artifact("dr-docbench", bad_value)
-        if bad_value:
-            with pytest.raises(InvalidInputError):
-                provider.get_artifact("dr-docbench", "dev/ok.pdf", revision=bad_value)
+            provider.get_artifact(dataset_id, bad_value)
+        with pytest.raises(InvalidInputError):
+            provider.get_artifact(dataset_id, "dev/ok.pdf", revision=bad_value)
+        with pytest.raises(InvalidInputError):
+            provider.describe(dataset_id, revision=bad_value)
+        if isinstance(provider, HuggingFaceDatasetProvider):
             with pytest.raises(InvalidInputError):
                 provider._list_dir("org/repo", bad_value, "dev")
     finally:
         provider._http.close()
 
     assert not called
+
+
+@pytest.mark.parametrize("bad_dir", REJECTED_LIST_DIR_PATHS)
+def test_huggingface_list_dir_rejects_invalid_directory_paths_without_requests(
+    bad_dir: str,
+) -> None:
+    provider = HuggingFaceDatasetProvider(
+        ProviderDescriptor(id="dataset-huggingface", capabilities=["dataset.list_items"])
+    )
+    provider._http.close()
+    called = False
+
+    def fail_if_called(request: httpx.Request) -> httpx.Response:
+        nonlocal called
+        called = True
+        return httpx.Response(200, json=[])
+
+    provider._http = httpx.Client(transport=httpx.MockTransport(fail_if_called))
+    try:
+        with pytest.raises(InvalidInputError):
+            provider._list_dir("org/repo", "main", bad_dir)
+    finally:
+        provider._http.close()
+
+    assert not called
+
+
+def test_huggingface_rest_routes_preserve_literal_filenames_and_reject_traversal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("acessilia_toolbox.api.auth.TOOLBOX_API_KEY", "dataset-rest-key")
+    descriptor = ProviderDescriptor(
+        id="dataset-huggingface",
+        version="1.0.0",
+        transport="in_process",
+        capabilities=["dataset.list", "dataset.describe", "dataset.get_artifact"],
+    )
+    seen: list[httpx.Request] = []
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, content=b"%PDF-1.7", headers={"content-type": "application/pdf"})
+
+    provider = HuggingFaceDatasetProvider(descriptor)
+    provider._http.close()
+    provider._http = httpx.Client(transport=httpx.MockTransport(serve))
+    adapter = DatasetAdapter(descriptor, provider)
+
+    monkeypatch.setattr("acessilia_toolbox.api.app.create_adapter", lambda _d: adapter)
+    app = create_app(
+        capabilities=CapabilityRegistry.from_directory(ROOT / "capabilities"),
+        providers=ProviderRegistry([descriptor]),
+    )
+    headers = {"Authorization": "Bearer dataset-rest-key"}
+
+    try:
+        with TestClient(app, headers=headers) as client:
+            ok = client.get(
+                "/v1/datasets/dr-docbench/splits/dev/items/doc1/artifacts/dev/lesson%231%3F.pdf"
+            )
+            assert ok.status_code == 200
+            assert ok.content == b"%PDF-1.7"
+            assert len(seen) == 1
+            assert seen[0].url.raw_path == (
+                b"/datasets/2077AIDataFoundation/DrDocBench/resolve/main/dev/lesson%231%3F.pdf"
+            )
+            assert not seen[0].url.query
+            assert not seen[0].url.fragment
+
+            bad_describe = client.get("/v1/datasets/dr-docbench", params={"revision": "../other"})
+            assert bad_describe.status_code == 400
+            assert bad_describe.json()["code"] == "invalid_input"
+
+            empty_rev = client.get("/v1/datasets/dr-docbench", params={"revision": ""})
+            assert empty_rev.status_code == 400
+            assert empty_rev.json()["code"] == "invalid_input"
+
+            bad_artifact = client.get(
+                "/v1/datasets/dr-docbench/splits/dev/items/doc1/artifacts/dev/..%252Fescape.pdf"
+            )
+            assert bad_artifact.status_code == 400
+            assert bad_artifact.json()["code"] == "invalid_input"
+
+            # No upstream request was issued for any rejected call.
+            assert len(seen) == 1
+    finally:
+        provider._http.close()
