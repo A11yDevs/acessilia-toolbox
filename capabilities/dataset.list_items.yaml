@@ -12,7 +12,8 @@ output:
     - application/json
 
 execution:
-  deterministic: true
+  # A default or explicitly named branch can move between queries.
+  deterministic: false
   idempotent: true
   # DatasetAdapter owns freshness and validation of this cache.
   cacheable: false

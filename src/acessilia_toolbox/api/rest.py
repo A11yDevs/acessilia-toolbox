@@ -184,8 +184,9 @@ async def _join_operation(operation: Operation, request: Request, fingerprint: s
         raise OperationCancelledError(
             "operation was cancelled", operation_id=operation.operation_id
         )
-    if operation.error is not None:
-        raise operation.error
+    error = operation.error
+    if error is not None:
+        raise error
     return operation.result
 
 
@@ -389,22 +390,26 @@ async def execute_capability(
         _release_operation(request, operation, error)
         raise error
     execution_started = False
+    admission = contextlib.ExitStack()
     try:
+        if operation is not None and not owner:
+            admission.enter_context(operations(request).joining(operation))
         validate_parameter_wire(request)
         parsed = _parse_parameters(parameters)
         if operation is not None:
-            source = await _operation_input(file, artifact_id)
-            fingerprint, provider, version = execution_binding(
-                capabilities(request),
-                providers(request),
-                capability_id=capability_id,
-                provider_id=provider,
-                capability_version=version,
-                source=source,
-                parameters=parsed,
-                language=language,
-                no_cache=no_cache,
-            )
+            with operations(request).preparing():
+                source = await _operation_input(file, artifact_id)
+                fingerprint, provider, version = execution_binding(
+                    capabilities(request),
+                    providers(request),
+                    capability_id=capability_id,
+                    provider_id=provider,
+                    capability_version=version,
+                    source=source,
+                    parameters=parsed,
+                    language=language,
+                    no_cache=no_cache,
+                )
             if not owner:
                 return cast(
                     ExecutionResponse, await _join_operation(operation, request, fingerprint)
@@ -436,13 +441,17 @@ async def execute_capability(
                 operation=operation,
             )
         ensure_not_cancelled(operation)
-        _commit_success(request, operation, response)
+        if operation is not None:
+            # The owner keeps its execution slot until snapshot work drains.
+            # This bounds serialization concurrency without blocking the loop.
+            await run_blocking(_commit_success, request, operation, response)
         return response
     except BaseException as exc:
         if owner:
             _record_failure(request, operation, exc, execution_started=execution_started)
         raise
     finally:
+        admission.close()
         if owner:
             slots.release()
 
@@ -579,10 +588,14 @@ async def store_artifact(
         _release_operation(request, operation, error)
         raise error
     execution_started = False
+    admission = contextlib.ExitStack()
     try:
+        if operation is not None and not owner:
+            admission.enter_context(operations(request).joining(operation))
         if operation is not None:
-            source = await _operation_input(file, None, default_filename=None)
-            fingerprint = request_fingerprint({"route": "artifact.store", "input": source})
+            with operations(request).preparing():
+                source = await _operation_input(file, None, default_filename=None)
+                fingerprint = request_fingerprint({"route": "artifact.store", "input": source})
             if not owner:
                 return cast(
                     ArtifactReference, await _join_operation(operation, request, fingerprint)
@@ -605,13 +618,15 @@ async def store_artifact(
         )
         reference = reference_of(stored)
         ensure_not_cancelled(operation)
-        _commit_success(request, operation, reference)
+        if operation is not None:
+            await run_blocking(_commit_success, request, operation, reference)
         return reference
     except BaseException as exc:
         if owner:
             _record_failure(request, operation, exc, execution_started=execution_started)
         raise
     finally:
+        admission.close()
         if owner:
             slots.release()
 

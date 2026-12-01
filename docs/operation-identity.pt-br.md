@@ -13,6 +13,7 @@ identidade. Chamadas sem os headers de operação mantêm a execução independe
 
 Isso aplica a invariante de retry da
 [ADR-0019 aceita](https://github.com/A11yDevs/acessilia/blob/develop/docs/adr/0019-operation-identifiers-and-cancellation.pt-br.md)
+com a alteração da [ADR-0035](https://github.com/A11yDevs/acessilia/blob/develop/docs/adr/0035-cancellation-publication-boundary.pt-br.md)
 e corrige [#173](https://github.com/A11yDevs/acessilia-toolbox/issues/173).
 Não acrescenta versão de capacidade, campo público, código de erro, armazenamento
 ou estado de workflow. O registro local ao processo mantém apenas um digest
@@ -82,7 +83,8 @@ posterior pode se tornar dona e precisa de nova vaga. Após a entrega, sucesso o
 falha são retidos porque pode ter ocorrido trabalho. Retry idêntico recebe esse
 resultado; retry alterado é
 recusado. Cancelamento mantém a semântica cooperativa e o id terminal existentes;
-não transforma operação cancelada em novo trabalho.
+enquanto a entrada for retida, retry não transforma operação cancelada em novo
+trabalho. Expulsão, expiração ou reinício encerra essa garantia.
 
 A transição terminal sob o lock determina a resposta do dono e dos retries:
 cancelamento que vence retorna `409 operation_cancelled` e não retém resultado;
@@ -106,7 +108,7 @@ a garantia local ao processo.
 A fronteira de conclusão da operação é sua transição terminal sob o lock do
 registro, não a primeira gravação de artefato. Se o cancelamento vencer, dono e
 retries equivalentes recebem `409 operation_cancelled`; o registro não retém
-resultado de sucesso nem executa o provider novamente. Se o sucesso for
+resultado de sucesso e, enquanto a entrada for retida, não executa o provider novamente. Se o sucesso for
 consolidado primeiro, um cancelamento posterior preserva esse resultado final.
 
 Gravações de artefatos, cache e transição terminal são operações separadas, não
@@ -132,7 +134,7 @@ arbitrando o resultado terminal sob o lock do registro.
 | Durante armazenamento do JSON | Essa gravação pode terminar; as escritas seguintes de binários/cache são suprimidas ao observar o cancelamento. |
 | Durante/entre saídas binárias | Objetos concluídos/em gravação permanecem; as escritas seguintes param na próxima verificação. Nenhuma resposta de sucesso parcial é devolvida. |
 | Durante escrita no cache | Seu valor pode permanecer; a operação cancelada continua sem devolver resultado. |
-| Após consolidar sucesso terminal | O resultado concluído permanece disponível ao dono e aos retries equivalentes. |
+| Após consolidar sucesso terminal | Dono e retries já associados recebem o resultado concluído; retries equivalentes posteriores podem recuperá-lo enquanto a entrada for retida. |
 
 Nenhum handler de cancelamento apaga objetos de saída, metadados ou entradas de
 cache para simular rollback. Conteúdo e chaves podem ser compartilhados por
@@ -156,12 +158,78 @@ Acrescenta uma passagem sequencial sem nova cópia integral em memória nem down
 de artefato. Se `UploadFile.size` for desconhecido, a verificação inicial de tamanho
 também lê o stream separadamente e pode ultrapassar o limite em até um bloco de
 1 MiB. O hashing não consulta cancelamento lógico entre blocos: ele é observado
-após essa etapa delimitada. Limites HTTP/spooling existentes continuam aplicáveis;
-a junção não limita requisições HTTP recebidas, preparação concorrente ou número
-de waiters. Entradas terminais são limitadas por quantidade, sem limite de bytes
-ou TTL; acompanhamento de orçamento de recursos em
-[#182](https://github.com/A11yDevs/acessilia-toolbox/issues/182).
+após essa etapa delimitada. Limites HTTP/spooling existentes continuam aplicáveis.
 A vinculação é separada das chaves de cache/proveniência e não muda seus formatos.
+
+### Política de recursos por processo
+
+Cada processo da API lê estas configurações inteiras positivas na inicialização.
+Valores inválidos ou não positivos impedem a inicialização. São orçamentos locais
+conservadores, baseados nas [medições reproduzíveis](operation-budget-measurements.md),
+não estimativas de vazão em produção.
+
+| Variável de ambiente | Padrão | Orçamento |
+|---|---|---|
+| `TOOLBOX_OPERATION_MAX_TERMINAL_ENTRIES` | `64` | Entradas terminais retidas. |
+| `TOOLBOX_OPERATION_MAX_TERMINAL_BYTES` | `33554432` (32 MiB) | Soma dos bytes serializados de resultados/erros retidos. |
+| `TOOLBOX_OPERATION_TTL_SECONDS` | `900` (15 minutos) | Idade máxima desde a conclusão; retries não renovam o prazo. |
+| `TOOLBOX_OPERATION_MAX_JOINERS` | `16` | Retries concorrentes por operação e waiters assíncronos por operação. |
+| `TOOLBOX_OPERATION_MAX_TOTAL_JOINERS` | `128` | Retries concorrentes por processo e waiters assíncronos por processo. |
+| `TOOLBOX_OPERATION_MAX_PREPARATIONS` | `8` | Passagens concorrentes de preparação da identidade por processo. |
+
+Entradas terminais são expulsas pela conclusão mais antiga quando qualquer
+orçamento de retenção é excedido. A expiração é preguiçosa: acessos/conclusões no
+registro removem entradas expiradas; não há timer em processo ocioso. Donos em
+execução nunca são expulsos. Se um sucesso não puder ser serializado/restaurado ou exceder
+todo o orçamento de bytes, dono e retries que já possuem a operação recebem o
+resultado, mas seu id é esquecido imediatamente. Expulsão/expiração não invalida
+o resultado de retry já associado. Cancelamento posterior de id esquecido retorna
+404, e execução posterior com esse id pode se tornar novo dono. **Não há janela
+mínima de replay garantida**, inclusive para cancelamentos sob pressão de retenção.
+
+Sucessos retidos são snapshots JSON, restaurados em objetos independentes para
+cada retry. Snapshots de modelos usam aliases e verificam a ida e volta;
+modelos com campos obrigatórios excluídos ou aliases incompatíveis de validação/
+serialização são entregues temporariamente, sem retenção. Falha inesperada em
+restauração posterior retorna o existente `502 provider_execution_failed`, sem
+repetir a execução. Falhas retêm snapshots sanitizados de até 4 KiB, nunca instâncias de
+exceções, tracebacks, causas ou atributos arbitrários. Payloads comuns dos
+`ToolboxError` centrais preservam código/status/mensagem/detalhes; detalhes grandes
+ou não JSON são omitidos, preservando mensagem que caiba no orçamento. Se a
+mensagem ou a própria captura não puder ser retida, usa-se erro tipado genérico
+pequeno. Exceções inesperadas reproduzem falha 500 genérica. O dono ainda recebe
+sua falha original.
+
+A captura opcional ocorre antes da publicação terminal e fora do lock do
+registro. Falhas de captura, inclusive de alocação, usam sucesso temporário ou erro
+tipado de fallback. Exceção de controle publica resultado interrompido limitado e
+continua chegando ao runtime do dono. A publicação final sob lock verifica
+novamente o cancelamento, atualiza a contabilidade e acorda os dois tipos de
+waiter. A captura de sucesso usa o wrapper de worker que aguarda conclusão, com
+o dono mantendo a vaga de execução até publicar. Assim, sua concorrência é
+limitada por `TOOLBOX_MAX_CONCURRENT_EXECUTIONS`; desconexão não libera a vaga
+enquanto a captura executa. Captura de erros e restauração de replay continuam
+síncronas no event loop REST. Contenção do GIL e serialização HTTP final também
+permanecem; esses limites não garantem latência.
+
+Um retry ocupa vaga de junção **antes** da preparação da identidade e a libera
+após replay, recusa ou desconexão. A preparação ocupa vaga própria sem espera,
+liberada antes de aguardar o dono. Isso permite retries equivalentes com os slots
+do provedor saturados e evita starvation com um worker. Workers de hash/tamanho
+interrompidos por cancelamento HTTP terminam antes de liberar vaga e stream.
+Esses controles não interrompem hash ou provedor em andamento. Esgotar orçamento
+de junção/waiter/preparação retorna `503 provider_unavailable`; recusar retry
+preserva o dono, e recusar dono antes da execução libera o id para recuperação.
+O cancelamento mantém precedência na fronteira terminal.
+
+O orçamento de bytes limita **payloads serializados retidos**, não RSS total,
+alocações transitórias de serialização/restauração, respostas ativas, buffers de
+socket ou parsing/spooling multipart anterior à admissão da rota. Retries já
+associados podem manter resultados expulsos temporariamente. Conexões HTTP e
+corpos em spool ainda precisam de limites no servidor/proxy; retenção de artefatos
+é separada. Ajuste esses orçamentos com `TOOLBOX_MAX_CONCURRENT_EXECUTIONS`, tamanhos
+reais de resposta, workers e memória do processo. Cada worker/réplica tem
+orçamentos independentes; aumentá-los multiplica seu envelope de recursos.
 
 A correspondência só existe enquanto a réplica dona retém o registro. Expulsão,
 reinício e réplicas independentes continuam fora dessa garantia; não há

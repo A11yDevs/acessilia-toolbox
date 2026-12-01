@@ -125,9 +125,9 @@ def test_mirrored_reference_expiry_fetches_fresh_content(tmp_path, monkeypatch, 
 
 
 @pytest.mark.parametrize(
-    "operation", ["list", "describe", "list_splits", "list_items", "get_artifact"]
+    "operation", ["list", "describe", "list_splits", "list_items", "get_item", "get_artifact"]
 )
-def test_dataset_owned_cache_is_not_shadowed_by_execution_cache(operation):
+def test_dataset_queries_bypass_the_executor_cache(operation):
     from pathlib import Path
 
     from acessilia_toolbox.core.capability import CapabilityRegistry
@@ -162,3 +162,43 @@ def test_executor_respects_dataset_metadata_expiry(monkeypatch):
     clock[0] += module._META_TTL + 1
     executor.execute("dataset.list", b"{}", filename="query.json", media_type="application/json")
     assert provider.list_datasets.call_count == 2
+
+
+def test_item_queries_bypass_old_executor_cache_entries():
+    from pathlib import Path
+
+    from acessilia_toolbox.core.capability import CapabilityRegistry
+    from acessilia_toolbox.core.executor import CapabilityExecutor
+    from acessilia_toolbox.core.provider import ProviderRegistry
+
+    descriptor = ProviderDescriptor(id="dataset-github", capabilities=["dataset.get_item"])
+    provider = Mock(wraps=StubDatasetProvider(descriptor))
+    item = provider.get_item("stub-ds", "item_0", "input")
+    provider.get_item.reset_mock()
+    provider.get_item.side_effect = [
+        item.model_copy(update={"metadata": {"generation": 1}}),
+        item.model_copy(update={"metadata": {"generation": 2}}),
+    ]
+    adapter = DatasetAdapter(descriptor, provider)
+    # A legacy cache value must not be inspected, restored or replaced.
+    cache = Mock()
+    cache.get.side_effect = AssertionError("a moving item query must bypass execution cache")
+    executor = CapabilityExecutor(
+        CapabilityRegistry.from_directory(Path("capabilities")),
+        ProviderRegistry([descriptor]),
+        lambda _: adapter,
+        cache=cache,
+    )
+    query = {"dataset_id": "stub-ds", "split": "input", "item_id": "item_0"}
+    results = [
+        executor.execute(
+            "dataset.get_item", b"{}", filename="query.json", media_type="application/json",
+            parameters=query,
+        )
+        for _ in range(2)
+    ]
+    assert [result.document["metadata"]["generation"] for result in results] == [1, 2]
+    assert all(not result.provenance.cache_hit for result in results)
+    assert provider.get_item.call_count == 2
+    cache.get.assert_not_called()
+    cache.put.assert_not_called()
