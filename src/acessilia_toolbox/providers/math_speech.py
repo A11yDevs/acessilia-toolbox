@@ -17,7 +17,6 @@ on valid MathML or MathML the local mapper cannot convert, is
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from time import perf_counter
@@ -258,20 +257,23 @@ def _field(answer: Mapping[str, Any], name: str, provider: str) -> str:
     return value
 
 
-_KNOWN_4XX_CODES = (
-    "invalid_json",
-    "invalid_latex",
-    "invalid_mathml",
-    "invalid_parameter",
-    "invalid_preference",
-    "body_too_large",
-    "expression_too_large",
+_KNOWN_4XX_CODES = frozenset(
+    {
+        "invalid_json",
+        "invalid_latex",
+        "invalid_mathml",
+        "invalid_parameter",
+        "invalid_preference",
+        "body_too_large",
+        "expression_too_large",
+    }
 )
-# Matches a single ASCII identifier (e.g. MathJax TexError id "MissingCloseBrace")
-# so arbitrary prose, proxy diagnostics, URLs, or underscore-delimited markers
-# never reach callers through InvalidInputError.
-_SAFE_4XX_REASON = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,48}$")
-_SAFE_4XX_LITERAL_REASONS = frozenset({"TeX error"})
+# Explicit allowlist of safe public reasons per 4xx code (no generic regex).
+# Any other suffix is logged internally and stripped down to the known code so
+# arbitrary upstream tokens, identifiers, or proxy text cannot reach callers.
+_SAFE_4XX_REASONS: Mapping[str, frozenset[str]] = {
+    "invalid_latex": frozenset({"MissingCloseBrace", "TeX error"}),
+}
 
 
 def _safe_4xx_detail(response: httpx.Response) -> str | None:
@@ -293,10 +295,10 @@ def _safe_4xx_detail(response: httpx.Response) -> str | None:
     code, reason = (part.strip() for part in raw.split(":", 1))
     if code not in _KNOWN_4XX_CODES:
         return None
-    if reason in _SAFE_4XX_LITERAL_REASONS or _SAFE_4XX_REASON.match(reason):
+    if reason in _SAFE_4XX_REASONS.get(code, frozenset()):
         return f"{code}: {reason}"
-    # Known error code with an unexpected/untrusted reason suffix: log the raw
-    # detail and expose only the safe error code.
+    # Known error code with an unapproved reason suffix: log the raw detail
+    # internally and expose only the safe error code.
     LOG.warning("math-speech %s rejected with unsanitized reason: %s", code, raw[:500])
     return code
 

@@ -630,6 +630,12 @@ def test_pymupdf_password_protected_pdf_is_invalid_input(capability: str) -> Non
         ),
         (
             400,
+            {"json": {"detail": "invalid_latex: SyntheticSecretToken123"}},
+            "invalid_latex",
+            "SyntheticSecretToken123",
+        ),
+        (
+            400,
             {"json": {"detail": "invalid_latex: SYNTHETIC_PRIVATE_MARKER"}},
             "invalid_latex",
             "SYNTHETIC_PRIVATE_MARKER",
