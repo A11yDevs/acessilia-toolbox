@@ -267,10 +267,9 @@ def test_interrupted_chunked_upload_closes_its_spooled_file(client, monkeypatch,
                 **HEADERS, "Content-Type": content_type,
             })
 
+    response = asyncio.run(run())
+    assert response.status_code == (400 if failure == "disconnect" else 413)
     if failure == "disconnect":
-        with pytest.raises(RuntimeError, match="simulated disconnect"):
-            asyncio.run(run())
-    else:
-        assert asyncio.run(run()).status_code == 413
+        assert response.json() == {"detail": "There was an error parsing the body"}
     assert opened and all(stream.closed and stream._rolled for stream in opened)
     assert client.app.state.test_calls == []

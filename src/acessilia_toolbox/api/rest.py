@@ -24,7 +24,12 @@ from acessilia_toolbox.api.operation_identity import (
     request_fingerprint,
     upload_identity,
 )
-from acessilia_toolbox.api.parameter_form import ParameterFormRoute, validate_parameter_wire
+from acessilia_toolbox.api.parameter_form import (
+    PARAMETER_FIELD,
+    ParameterFormRoute,
+    strict_parameter_form,
+    validate_parameter_wire,
+)
 from acessilia_toolbox.api.parameters import MAX_PARAMETER_DEPTH
 from acessilia_toolbox.api.parameters import parse_parameters as _parse_parameters
 from acessilia_toolbox.api.schemas import (
@@ -357,6 +362,7 @@ def _registered(registry: ProviderRegistry, capability_id: str) -> list[str]:
     responses=UPLOAD_ERROR_RESPONSES,
     tags=["capabilities"],
 )
+@strict_parameter_form
 async def execute_capability(
     capability_id: str,
     runner: Annotated[CapabilityExecutor, Depends(executor)],
@@ -364,8 +370,9 @@ async def execute_capability(
     file: Annotated[UploadFile | None, File(description="Document to process")] = None,
     artifact_id: Annotated[str | None, Form(description="Stored input")] = None,
     provider: Annotated[str | None, Form()] = None,
-    parameters: Annotated[str | None, Form(description=(
-        "Strict UTF-8 multipart field (only UTF-8 charsets); JSON object with unique keys, "
+    parameters: Annotated[str | None, Form(alias=PARAMETER_FIELD, description=(
+        "Strict UTF-8 field in multipart or URL-encoded forms (only UTF-8 charsets); "
+        "JSON object with unique keys, "
         "finite numbers, UTF-8 encodable decoded strings "
         "and at most "
         f"{MAX_PARAMETER_DEPTH} container levels"

@@ -309,7 +309,7 @@ environment's Toolbox points its VLM provider at it; see
 
 ### REST parameter JSON policy
 
-The multipart `parameters` field on capability execution is an optional JSON
+The form `parameters` field on capability execution is an optional JSON
 object; omission or an empty field means `{}`. Named and unnamed REST requests
 use the same rules:
 
@@ -328,15 +328,36 @@ use the same rules:
 MCP/CLI parameter-policy harmonization is tracked separately in
 [#217](https://github.com/A11yDevs/acessilia-toolbox/issues/217).
 
-The multipart `parameters` field must contain strictly valid UTF-8 bytes. An
-omitted charset means UTF-8. If a charset is declared on the multipart envelope
-or on this part's `Content-Type`, it must identify UTF-8 (codec aliases such as
+The `parameters` field must contain strictly valid UTF-8 bytes in both accepted
+form encodings: `multipart/form-data` and `application/x-www-form-urlencoded`.
+URL-encoded values are checked after percent decoding and `+` conversion to a
+space; raw UTF-8 and percent-encoded UTF-8 preserve the same text. Every repeated
+occurrence must be valid; the last valid value retains the existing binding
+behavior. The parser recognizes the field name used by the framework's binding,
+including encoded names, so changing a name's encoding cannot bypass validation.
+
+An omitted charset means UTF-8. If a charset is declared on the form envelope
+or on a multipart parameter part's `Content-Type`, it must identify UTF-8 (aliases such as
 `utf8` are accepted). Other or unknown charsets are refused even for ASCII-only
-parameters; a per-part declaration does not override an incompatible envelope.
+parameters, including `charset=us-ascii`; requiring one encoding is intentional.
+A per-part declaration does not override an incompatible envelope.
 There is no latin-1 recovery, replacement decoding or Unicode normalization.
-This policy applies only to the multipart parameter field; uploaded document
-bytes and other form fields keep their existing contracts. URL-encoded forms
-still use the framework's decoding and the decoded JSON policy above.
+This policy applies only to the parameter field; uploaded document bytes and
+other form fields keep their existing contracts. Clients relying on Latin-1 or
+replacement decoding must send UTF-8 instead, in either form encoding. The
+URL-encoded bypass found during review is tracked in
+[#236](https://github.com/A11yDevs/acessilia-toolbox/issues/236).
+
+The API extra requires FastAPI 0.141.1+, Starlette 1.6.0+ and python-multipart
+0.0.13+. These minimums support the tested bounded form callbacks and partial
+spool cleanup on parsing errors, disconnects and cancellation. Framing, limits
+and file spooling stay with the framework parser. A malformed body or unexpected
+parsing exception retains the framework's sanitized 400 response; HTTP errors
+such as the body-limit 413 and control exceptions are preserved. Endpoint errors
+are outside that parsing boundary. FastAPI owns successful form cleanup on its
+request exit stack, after request-scoped dependency teardown, including auth,
+binding and parameter refusals; the wrapper never closes uploads prematurely
+([#237](https://github.com/A11yDevs/acessilia-toolbox/issues/237)).
 
 After authentication, operation scope and admission checks, parameters are
 validated once before input hashing or artifact retrieval. Refused parameters
