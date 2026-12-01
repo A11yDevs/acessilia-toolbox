@@ -111,16 +111,16 @@ EXPECTED_EXECUTION_FLAGS: dict[tuple[str, int], tuple[bool, bool, bool]] = {
     ("accessibility.mark", 1): (True, True, True),
     ("artifact.retrieve", 1): (True, True, False),
     ("artifact.store", 1): (True, True, False),
-    ("audio.synthesize", 1): (True, True, True),
+    ("audio.synthesize", 1): (False, True, True),
     ("chem.convert", 1): (True, True, True),
     ("chem.recognize", 1): (False, True, True),
     ("code.normalize", 1): (True, True, True),
     ("dataset.describe", 1): (True, True, False),
-    ("dataset.get_artifact", 1): (True, True, False),
-    ("dataset.get_item", 1): (True, True, True),
+    ("dataset.get_artifact", 1): (False, True, False),
+    ("dataset.get_item", 1): (False, True, False),
     ("dataset.list", 1): (True, True, False),
-    ("dataset.list_items", 1): (True, True, False),
-    ("dataset.list_splits", 1): (True, True, False),
+    ("dataset.list_items", 1): (False, True, False),
+    ("dataset.list_splits", 1): (False, True, False),
     ("dataset.sample", 1): (False, False, False),
     ("dataset.sync", 1): (False, True, False),
     ("document.adjudicate.page", 1): (False, True, True),
@@ -157,7 +157,9 @@ def test_execution_flags_are_pinned_for_every_published_capability(
     The explicit rows keep idempotency separate from determinism and caching
     (for example ``dataset.sample``/``dataset.sync`` and the two text-batch
     capabilities). ``execution.timeout_hint_seconds`` is a tuning hint and is
-    intentionally not pinned here.
+    intentionally not pinned here: deployments may tune expected durations
+    without changing a capability's behavioral guarantees. Agreement between
+    manifests, static contract, REST and MCP still covers the hint's value.
     """
     published = _by_key(contract["capabilities"])
     assert set(published) == set(EXPECTED_EXECUTION_FLAGS)

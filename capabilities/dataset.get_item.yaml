@@ -12,9 +12,9 @@ output:
     - application/json
 
 execution:
-  deterministic: true
+  deterministic: false
   idempotent: true
-  cacheable: true
+  cacheable: false
   timeout_hint_seconds: 30
 
 semantics:
