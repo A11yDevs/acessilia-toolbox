@@ -37,9 +37,11 @@ dependencies = [
 
 [project.optional-dependencies]
 api = [
-    "fastapi>=0.115",
+    "fastapi>=0.141.1",
+    # Bounded urlencoded callbacks and BaseException-safe partial-spool cleanup.
+    "starlette>=1.6.0",
     "uvicorn[standard]>=0.30",
-    "python-multipart>=0.0.9",
+    "python-multipart>=0.0.13",
 ]
 # Object storage and cache are external services; their clients stay optional so
 # the core install remains light.

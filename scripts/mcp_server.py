@@ -15,6 +15,7 @@ Usage:
 from __future__ import annotations
 
 import json
+import logging
 import sys
 from pathlib import Path
 from typing import Any
@@ -22,13 +23,30 @@ from typing import Any
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from acessilia_toolbox.api.mcp import ToolboxMCPServer  # noqa: E402
+from acessilia_toolbox.api.mcp import (  # noqa: E402
+    TOOLBOX_PREFIX,
+    ToolboxMCPServer,
+    format_tool_error,
+    public_error_message,
+)
 from acessilia_toolbox.catalogue import load_catalogue  # noqa: E402
+from acessilia_toolbox.core.errors import (  # noqa: E402
+    CapabilityNotFoundError,
+    InvalidInputError,
+    ToolboxError,
+)
 from acessilia_toolbox.core.executor import CapabilityExecutor  # noqa: E402
+from acessilia_toolbox.core.parameters import (  # noqa: E402
+    MAX_PARAMETER_DEPTH,
+    decode_json_object,
+)
 from acessilia_toolbox.providers import create_adapter  # noqa: E402
+
+LOG = logging.getLogger(__name__)
 
 CAPABILITIES_DIR = PROJECT_ROOT / "capabilities"
 PROVIDERS_CONFIG = PROJECT_ROOT / "providers-config.yaml"
+CAPABILITY_RESOURCE_PREFIX = f"{TOOLBOX_PREFIX}planning/capabilities/"
 
 
 def _build_server() -> ToolboxMCPServer:
@@ -41,8 +59,16 @@ def _build_server() -> ToolboxMCPServer:
 def _handle_request(server: ToolboxMCPServer, request: dict[str, Any]) -> dict[str, Any]:
     """Process a single JSON-RPC 2.0 request."""
     req_id = request.get("id")
+    if isinstance(req_id, bool) or (
+        req_id is not None and not isinstance(req_id, (str, int, float))
+    ):
+        return _rpc_error(-32600, "Invalid Request")
     method = request.get("method", "")
+    if request.get("jsonrpc") != "2.0" or not isinstance(request.get("method"), str):
+        return _rpc_error(-32600, "Invalid Request", req_id)
     params = request.get("params", {})
+    if not isinstance(params, dict):
+        return _rpc_error(-32602, "Invalid params", req_id)
 
     if method == "initialize":
         return {
@@ -66,11 +92,31 @@ def _handle_request(server: ToolboxMCPServer, request: dict[str, Any]) -> dict[s
             "result": {"tools": server.list_tools()},
         }
     elif method == "tools/call":
-        result = server.call_tool(params.get("name", ""), params.get("arguments", {}))
+        tool_name = params.get("name")
+        arguments = params.get("arguments", {})
+        if not isinstance(tool_name, str) or not tool_name or not isinstance(arguments, dict):
+            return _rpc_error(-32602, "Invalid params", req_id)
+        try:
+            result = server.call_tool(tool_name, arguments)
+        except ToolboxError as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": format_tool_error(exc),
+            }
+        # Forward the documented MCP 2024-11-05 tool-result fields emitted by
+        # ToolboxMCPServer (content, optional isError and _meta). Error results
+        # intentionally omit structuredContent per proposed ADR-0027.
+        item = result[0] if result else {"content": []}
+        payload: dict[str, Any] = {"content": item.get("content", [])}
+        if item.get("isError"):
+            payload["isError"] = True
+        if "_meta" in item:
+            payload["_meta"] = item["_meta"]
         return {
             "jsonrpc": "2.0",
             "id": req_id,
-            "result": {"content": result[0]["content"] if result else []},
+            "result": payload,
         }
     elif method == "resources/list":
         return {
@@ -79,8 +125,13 @@ def _handle_request(server: ToolboxMCPServer, request: dict[str, Any]) -> dict[s
             "result": {"resources": server.list_resources()},
         }
     elif method == "resources/read":
-        uri = params.get("uri", "")
-        content = server.read_resource(uri)
+        uri = params.get("uri")
+        if not isinstance(uri, str) or not uri:
+            return _rpc_error(-32602, "Invalid params", req_id)
+        try:
+            content = server.read_resource(uri)
+        except ToolboxError as exc:
+            return _resource_error(exc, req_id, uri=uri)
         mime = (
             "application/vnd.pddl+text"
             if uri.startswith("acessilia://planning/")
@@ -101,6 +152,47 @@ def _handle_request(server: ToolboxMCPServer, request: dict[str, Any]) -> dict[s
         }
 
 
+def _rpc_error(
+    code: int, message: str, req_id: Any = None, *, data: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    error: dict[str, Any] = {"code": code, "message": message}
+    if data is not None:
+        error["data"] = data
+    return {"jsonrpc": "2.0", "id": req_id, "error": error}
+
+
+def _resource_error(exc: ToolboxError, req_id: Any, *, uri: str) -> dict[str, Any]:
+    """Map a ToolboxError from resources/read to a sanitized JSON-RPC error.
+
+    Only an unknown capability planning URI maps to MCP ``-32002`` (resource
+    not found under protocol revision ``2024-11-05``). Operational failures
+    while generating content for an existing resource (including 404 errors
+    from a downstream provider while building ``acessilia://datasets``) map to
+    ``-32000`` so clients do not mistake a transient/domain error for an
+    absent MCP resource.
+    """
+    is_missing_capability_resource = isinstance(exc, CapabilityNotFoundError) and uri.startswith(
+        CAPABILITY_RESOURCE_PREFIX
+    )
+    code = -32002 if is_missing_capability_resource else -32000
+    return _rpc_error(code, public_error_message(exc), req_id, data={"code": exc.code})
+
+
+def _valid_request_id(request: dict[str, Any]) -> Any:
+    req_id = request.get("id")
+    if isinstance(req_id, bool) or (
+        req_id is not None and not isinstance(req_id, (str, int, float))
+    ):
+        return None
+    return req_id
+
+
+def _decode_request(line: str) -> dict[str, Any]:
+    # Three wrapper objects surround a normal parameters object: the request,
+    # params and arguments. The tool validates its own parameters at depth 64.
+    return decode_json_object(line, max_depth=MAX_PARAMETER_DEPTH + 3)
+
+
 def main_stdio() -> None:
     """Run over stdio transport (standard MCP mode)."""
     server = _build_server()
@@ -109,14 +201,28 @@ def main_stdio() -> None:
         if not line:
             continue
         try:
-            request = json.loads(line)
-            response = _handle_request(server, request)
-            sys.stdout.write(json.dumps(response) + "\n")
-            sys.stdout.flush()
-        except json.JSONDecodeError as exc:
-            error = {"jsonrpc": "2.0", "error": {"code": -32700, "message": f"Parse error: {exc}"}}
-            sys.stdout.write(json.dumps(error) + "\n")
-            sys.stdout.flush()
+            request = _decode_request(line)
+        except InvalidInputError as exc:
+            code = -32600 if exc.details.get("reason") == "object" else -32700
+            serialized = json.dumps(
+                _rpc_error(code, "Invalid Request" if code == -32600 else "Parse error")
+            )
+        else:
+            try:
+                response = _handle_request(server, request)
+                serialized = json.dumps(response)
+            except Exception:
+                # Per-request containment at the stdio transport boundary: log
+                # the unexpected traceback (stderr) and return sanitized -32603
+                # instead of killing the server process, including non-JSON
+                # response serialization failures. Direct Python callers of
+                # ToolboxMCPServer still receive the raw exception.
+                LOG.exception("unexpected error handling MCP stdio request")
+                serialized = json.dumps(
+                    _rpc_error(-32603, "Internal error", _valid_request_id(request))
+                )
+        sys.stdout.write(serialized + "\n")
+        sys.stdout.flush()
 
 
 def main_interactive() -> None:
@@ -172,8 +278,11 @@ def main_interactive() -> None:
             try:
                 content = server.read_resource(uri)
                 print(content[:2000])
-            except Exception as exc:
-                print(f"Error: {exc}")
+            except ToolboxError as exc:
+                print(f"Error ({exc.code}): {public_error_message(exc)}")
+            except Exception:
+                LOG.exception("unexpected error reading MCP resource interactively")
+                print("Internal error (see stderr logs)")
         elif cmd.startswith("call "):
             parts = cmd[5:].split(" ", 1)
             if len(parts) < 2:
@@ -181,11 +290,19 @@ def main_interactive() -> None:
                 continue
             tool_name, args_str = parts
             try:
-                args = json.loads(args_str) if args_str.strip() else {}
-            except json.JSONDecodeError as exc:
-                print(f"Invalid JSON: {exc}")
+                args = decode_json_object(args_str, max_depth=MAX_PARAMETER_DEPTH + 1)
+            except InvalidInputError as exc:
+                print(f"Invalid JSON: {exc.message}")
                 continue
-            result = server.call_tool(tool_name, args)
+            try:
+                result = server.call_tool(tool_name, args)
+            except ToolboxError as exc:
+                print(f"Error ({exc.code}): {public_error_message(exc)}")
+                continue
+            except Exception:
+                LOG.exception("unexpected error calling MCP tool interactively")
+                print("Internal error (see stderr logs)")
+                continue
             for item in result:
                 for content in item.get("content", []):
                     print(content.get("text", "")[:2000])

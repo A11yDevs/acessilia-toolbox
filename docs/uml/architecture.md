@@ -1,5 +1,9 @@
 # Architecture Diagrams
 
+These diagrams describe responsibilities and state ownership. For implemented
+process boundaries, configured gateway examples and the replica reference
+topology, see [Runtime topology](../architecture.md#runtime-topology).
+
 ## System context
 
 ``` mermaid

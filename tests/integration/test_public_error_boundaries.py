@@ -199,7 +199,9 @@ def test_s3_readiness_logs_and_http_are_private(
 
 
 @pytest.mark.parametrize("named", [False, True])
-def test_multipart_decoding_precedes_unicode_validation(operation_client, monkeypatch, named):
+def test_multipart_invalid_bytes_are_refused_without_latin1_recovery(
+    operation_client, monkeypatch, named,
+):
     seen = []
     execute = operation_client.app.state.executor.execute
 
@@ -214,9 +216,10 @@ def test_multipart_decoding_precedes_unicode_validation(operation_client, monkey
         "file": ("doc.pdf", PAYLOAD, PDF), "provider": (None, "stub"),
         "version": (None, "1"), "parameters": (None, raw),
     })
-    assert response.status_code == 200
-    # Starlette's whole-field latin-1 recovery happens before the str parser.
-    assert seen == [json.loads(raw.decode("latin-1"))]
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_input"
+    assert response.json()["details"]["reason"] == "unicode"
+    assert seen == []
 
 
 @pytest.mark.parametrize("depth", [64, 65])

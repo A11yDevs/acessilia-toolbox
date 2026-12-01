@@ -11,7 +11,7 @@ import io
 import os
 from collections.abc import Sequence
 from typing import Any
-from urllib.parse import quote, unquote
+from urllib.parse import quote
 
 import httpx
 
@@ -25,11 +25,11 @@ from acessilia_toolbox.core.dataset import (
 from acessilia_toolbox.core.errors import (
     DatasetNotFoundError,
     DatasetProviderError,
-    InvalidInputError,
     ItemNotFoundError,
     SplitNotFoundError,
 )
 from acessilia_toolbox.core.provider import ProviderDescriptor
+from acessilia_toolbox.providers.dataset_paths import validate_repo_path
 
 # ---------------------------------------------------------------------------
 # Known dataset definitions - extend this dict to add a third dataset.
@@ -74,27 +74,6 @@ DATASET_DEFS: dict[str, dict[str, Any]] = {
 }
 
 
-def _validate_repo_path(value: str, name: str) -> str:
-    """Reject path traversal before a URL can carry the GitHub token elsewhere."""
-    decoded = value
-    while True:
-        if (
-            not decoded
-            or decoded.startswith("/")
-            or "\\" in decoded
-            or "\x00" in decoded
-            or any(segment in {"", ".", ".."} for segment in decoded.split("/"))
-        ):
-            raise InvalidInputError(
-                f"{name} must be a relative repository path without empty or dot segments",
-                parameter=name,
-            )
-        normalized = unquote(decoded)
-        if normalized == decoded:
-            return value
-        decoded = normalized
-
-
 class GitHubDatasetProvider:
     """Fetches dataset metadata and artifacts from a GitHub repository."""
 
@@ -115,7 +94,7 @@ class GitHubDatasetProvider:
         ddef = self._resolve_def(dataset_id)
         info = self._build_info(dataset_id, ddef)
         if revision is not None:
-            info.default_revision = revision
+            info.default_revision = validate_repo_path(revision, "revision")
         return info
 
     def list_splits(
@@ -206,8 +185,9 @@ class GitHubDatasetProvider:
         ddef = self._resolve_def(dataset_id)
         owner = ddef["owner"]
         repo = ddef["repo"]
-        artifact_path = _validate_repo_path(artifact_path, "artifact_path")
-        ref = _validate_repo_path(revision or ddef["default_revision"], "revision")
+        artifact_path = validate_repo_path(artifact_path, "artifact_path")
+        raw_ref = revision if revision is not None else ddef["default_revision"]
+        ref = validate_repo_path(raw_ref, "revision")
 
         encoded_path = quote(artifact_path, safe="/")
         encoded_ref = quote(ref, safe="/")

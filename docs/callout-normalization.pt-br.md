@@ -79,10 +79,34 @@ resultados novos equivalentes continuam reutilizáveis. Outros schemas de saída
 preservam as chaves anteriores, sem limpeza global do cache.
 
 Os IDs dos grupos preservam o `reading_order` do primeiro membro, globalmente
-único no builder. Reordenar elementos pode mudar esses IDs. A proteção de grupos
-existentes vale para metadados já presentes no manifesto; esta migração não
-amplia a entrada de metadados dos providers, acompanhada separadamente pela
-[#192](https://github.com/A11yDevs/acessilia-toolbox/issues/192).
+único no builder. Reordenar elementos pode mudar esses IDs.
+
+## Fronteira dos grupos do provider
+
+A proteção de grupos existentes vale para `callout_id` já presente no elemento
+do manifesto antes do agrupamento. Ela não promete importar metadados arbitrários
+de providers. Os caminhos atuais têm contratos diferentes:
+
+| Caminho de entrada | Comportamento dos metadados de grupo |
+|---|---|
+| Fachadas de itens [Docling](../src/acessilia_toolbox/providers/docling_document.py), [MinerU](../src/acessilia_toolbox/providers/mineru_document.py) e [Nougat](../src/acessilia_toolbox/providers/nougat_document.py) | Expõem conteúdo, proveniência e informações hierárquicas disponíveis ao builder; o Docling também fornece referências de pai, enquanto MinerU e Nougat não as retornam. Não definem mapeamento de membros de callouts autoritativos. |
+| [Itens TeleOCR](../src/acessilia_toolbox/providers/teleocr_document.py) | Fornecem rotação e disponibilidade de confiança em `normalization_metadata`; são observações, não IDs de grupo ou membros. |
+| [Layout Docling](../src/acessilia_toolbox/providers/docling_layout.py) | `callout_box` classifica uma região; não identifica membros com papel de título/conteúdo de um callout estrutural. |
+| Resultados JSON dict/list | A [construção do resultado](../src/acessilia_toolbox/core/result_builder.py) os encaminha diretamente, sem normalização do manifesto e sua lista de metadados permitidos. Esse encaminhamento não valida grupos. |
+
+A [lista permitida do builder](../src/acessilia_toolbox/core/normalization/builder.py)
+não importa campos `callout_*` de metadados arbitrários. Nenhum dos adaptadores
+de itens acima define atualmente esse contrato de entrada. Testes sintéticos
+de grupos existentes provam a proteção dentro do agrupamento, não a preservação
+a partir da resposta do provider.
+
+O suporte futuro precisa de uma fixture real e versionada de resposta de provider
+que identifique IDs, papéis e membros autoritativos. Seu adaptador deve mapear e
+validar essas referências e os limites de página antes do agrupamento. O rótulo
+`callout_box` sozinho não basta. A
+[#192](https://github.com/A11yDevs/acessilia-toolbox/issues/192) acompanha esse
+pré-requisito e o contrato específico; a lista genérica de metadados permitidos
+permanece igual.
 
 ## Dependência publicada
 

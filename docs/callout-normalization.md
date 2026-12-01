@@ -77,10 +77,33 @@ bypassed; unchanged new results remain reusable. Unrelated output schemas keep
 their previous cache keys, and no global cache flush is required.
 
 Callout IDs retain the first member's globally unique builder `reading_order`.
-Reordering elements can therefore change group IDs. Existing-group protection
-applies to metadata already present on manifest elements; provider metadata
-ingress is not generalized by this migration and is tracked separately in
-[#192](https://github.com/A11yDevs/acessilia-toolbox/issues/192).
+Reordering elements can therefore change group IDs.
+
+## Provider group boundary
+
+Existing-group protection applies to `callout_id` already present on a manifest
+element before grouping. It does not promise to import arbitrary provider
+metadata. The current paths have different contracts:
+
+| Input path | Group metadata behavior |
+|---|---|
+| [Docling](../src/acessilia_toolbox/providers/docling_document.py), [MinerU](../src/acessilia_toolbox/providers/mineru_document.py) and [Nougat](../src/acessilia_toolbox/providers/nougat_document.py) item facades | Expose content, provenance and available hierarchy information to the builder; Docling also supplies parent references, while MinerU and Nougat return none. No authoritative callout membership mapping is defined. |
+| [TeleOCR items](../src/acessilia_toolbox/providers/teleocr_document.py) | Supply rotation and confidence availability in `normalization_metadata`; these are observations, not group IDs or membership. |
+| [Docling layout](../src/acessilia_toolbox/providers/docling_layout.py) | `callout_box` classifies a region; it does not identify title/content members of a structural callout. |
+| Plain JSON dict/list results | [Result building](../src/acessilia_toolbox/core/result_builder.py) forwards these directly, bypassing manifest normalization and its metadata allowlist. This forwarding is not group validation. |
+
+The [builder allowlist](../src/acessilia_toolbox/core/normalization/builder.py)
+does not import `callout_*` fields from arbitrary provider metadata. None of the
+attribute-style adapters above currently defines such an ingress contract.
+Synthetic existing-group tests prove protection inside grouping, not preservation
+from a provider's wire response.
+
+Future support needs a real, versioned provider response fixture identifying
+authoritative group IDs, roles and members. Its adapter must map and validate
+those references and page boundaries before grouping. A `callout_box` label
+alone is insufficient. [#192](https://github.com/A11yDevs/acessilia-toolbox/issues/192)
+tracks that prerequisite and the provider-specific contract; the generic
+metadata allowlist is unchanged.
 
 ## Published dependency
 

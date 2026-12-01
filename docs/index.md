@@ -10,6 +10,7 @@ toolbox.
 | Document                                             | Purpose                                                             |
 |------------------------------------------------------|---------------------------------------------------------------------|
 | [architecture.md](architecture.md)                   | System boundaries, components, state ownership, and execution model |
+| [architecture.pt-br.md](architecture.pt-br.md)       | System architecture (Brazilian Portuguese)                           |
 | [constitution.md](constitution.md)                   | Non-negotiable architectural principles                             |
 | [capability-model.md](capability-model.md)           | Normalized capability and provider contracts                        |
 | [pddl.md](pddl.md)                                   | PDDL publication and consumption model                              |

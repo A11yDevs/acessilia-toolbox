@@ -48,6 +48,12 @@ def create_app(
     cache: ExecutionCache | None = None,
     store: ArtifactStore | None = None,
 ) -> FastAPI:
+    """Build the full Toolbox FastAPI application.
+
+    Omitted registries (``None``) are loaded from the configured directory/file;
+    explicitly injected registries—including empty ones—are preserved as given
+    without consulting disk configuration.
+    """
     auth.ensure_key_configured()
 
     app = FastAPI(
@@ -60,11 +66,19 @@ def create_app(
 
     app.add_middleware(UploadLimitMiddleware, max_bytes=MAX_UPLOAD_BYTES + 1024 * 1024)
 
-    app.state.capabilities = capabilities or CapabilityRegistry.from_directory(
-        Path(os.getenv("TOOLBOX_CAPABILITIES_DIR", DEFAULT_CAPABILITIES_DIR))
+    app.state.capabilities = (
+        capabilities
+        if capabilities is not None
+        else CapabilityRegistry.from_directory(
+            Path(os.getenv("TOOLBOX_CAPABILITIES_DIR", DEFAULT_CAPABILITIES_DIR))
+        )
     )
-    app.state.providers = providers or ProviderRegistry.from_file(
-        Path(os.getenv("TOOLBOX_PROVIDERS_CONFIG", DEFAULT_PROVIDERS_CONFIG))
+    app.state.providers = (
+        providers
+        if providers is not None
+        else ProviderRegistry.from_file(
+            Path(os.getenv("TOOLBOX_PROVIDERS_CONFIG", DEFAULT_PROVIDERS_CONFIG))
+        )
     )
     # An inconsistent provider configuration never starts (#190).
     check_catalogue(app.state.capabilities, app.state.providers)

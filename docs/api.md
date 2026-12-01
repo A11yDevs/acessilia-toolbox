@@ -165,6 +165,17 @@ sampling contains full items; sync returns an array of events. See
 [Dataset REST response contracts](dataset-contracts.md) for every route,
 schema, pagination rule and the refresh workflow.
 
+Dataset callers must pass raw, unencoded literal artifact paths and revisions
+(do not pre-encode characters such as `#`, `?`, `%`, spaces or non-ASCII text);
+each dataset provider percent-encodes them once for its upstream URL. Omitting
+`revision` (`None`) selects the dataset's default revision, while an explicit
+empty `revision` (`""`) is rejected with `400 invalid_input`. Both the GitHub
+and Hugging Face providers share one relative-path validator
+(`providers/dataset_paths.py`) that rejects empty values, raw backslashes, empty
+or dot segments, and recursively percent-decoded root escapes, NUL bytes or
+`.`/`..` traversal segments before issuing any upstream request, while
+preserving non-traversal literal names containing `%` sequences.
+
 ## Authentication
 
 The REST API requires Bearer token authentication with the key in the
@@ -307,11 +318,16 @@ environment's Toolbox points its VLM provider at it; see
 }
 ```
 
-### REST parameter JSON policy
+<a id="rest-parameter-json-policy"></a>
 
-The multipart `parameters` field on capability execution is an optional JSON
-object; omission or an empty field means `{}`. Named and unnamed REST requests
-use the same rules:
+### Shared parameter JSON policy
+
+The REST `parameters` field (for named and unnamed requests), CLI
+`execute --parameters` and constructed dataset parameters, MCP execution
+parameters and merged flat/nested dataset parameters share one JSON-object
+policy. REST and CLI omission or an empty field means `{}`. MCP preserves its
+existing omitted/empty `None` convention and accepts objects or legacy JSON
+strings. All paths use these rules:
 
 - Object keys must be unique within each object, including nested objects and
   keys that become equal after JSON escape decoding.
@@ -325,20 +341,96 @@ use the same rules:
   the root object. Decoder recursion failures also produce a controlled refusal.
   This is a post-decoding bound, not a pre-decoding work or general memory limit.
 
-MCP/CLI parameter-policy harmonization is tracked separately in
-[#217](https://github.com/A11yDevs/acessilia-toolbox/issues/217).
+Text decoding rejects duplicate keys while the original pairs are available.
+Already-decoded MCP objects are checked for finite values, UTF-8-encodable
+strings, string keys, JSON value types and depth. A dictionary validator cannot
+recover duplicate keys discarded by an upstream decoder. Nested MCP dataset
+JSON strings use the same decoder; overlapping flat and nested dataset keys
+are still refused rather than silently overriding one another.
 
-The multipart layer decodes field bytes before this policy receives a Python
-string. Its charset handling can recover an undecodable field as latin-1,
-changing other non-ASCII text in that field. Representability of the decoded
-strings does not prove validity of the original wire bytes. Strict wire decoding
-is tracked in [#216](https://github.com/A11yDevs/acessilia-toolbox/issues/216).
+The stdio JSON-RPC envelope and interactive argument JSON also use strict
+decoding. Stdio permits 67 container levels to account for the request,
+`params` and `arguments` wrappers around a 64-level parameter object;
+interactive argument objects allow 65. Tool parameters are still limited to
+64 levels after extraction/merging. This is a post-decoding bound; Python
+decoder recursion/number limits are converted to controlled errors as well.
+Malformed/ambiguous envelope JSON returns a sanitized `-32700` parse error
+with null id; a non-object or invalid request envelope returns `-32600`.
+Shape refusals preserve a valid decoded request id when available; an invalid
+id becomes null. Unsupported RPC parameter shapes return `-32602`.
+Stdio continues with subsequent lines after these parsing/shape refusals.
+Parameter failures inside tools keep the existing `Error:` text result; CLI
+uses `invalid_input` and exit code 1. REST keeps its `400 invalid_input` response
+and operation cleanup.
+
+This aligns parameter validation and stdio dispatch error handling only. Full
+HTTP transport, versioned tool naming, artifact-reference and complete
+structured-error parity (including JSON error content and retryability) remain
+proposed in
+[ADR-0027](https://github.com/A11yDevs/acessilia/blob/develop/docs/adr/0027-mcp-core-toolbox-contract.md).
+Over stdio, `ToolboxError` failures during `tools/call` (including unknown
+tools, #228) return a tool result preserving the request id with `isError: true`,
+the existing `Error:` text content, and `_meta["io.github.a11ydevs/error"]`
+(`code` and public `message`, omitting `details` and chained causes).
+`ToolboxError` failures during `resources/read` return a JSON-RPC error with
+`data.code`: `-32002` only for an unknown capability planning URI
+(`acessilia://planning/capabilities/<id>`, #242, under MCP `2024-11-05`), and
+`-32000` for operational or downstream failures while generating an existing
+resource (including 404 provider errors on `acessilia://datasets`). For
+upstream/internal error codes (`provider_unavailable`, `provider_timeout`,
+`provider_execution_failed`, `dataset_provider_error`, `configuration_error`,
+`internal_error`), the MCP boundary replaces `exc.message` with a fixed public
+message and logs the original error internally so raw transport diagnostics do
+not leak over MCP. Unexpected non-`ToolboxError` exceptions at the stdio
+transport boundary are logged with their traceback and return a sanitized
+`-32603 Internal error` preserving the valid request id so subsequent lines
+continue to be served. Direct Python callers of `ToolboxMCPServer.call_tool` and
+`read_resource` still receive `CapabilityNotFoundError` for unknown tools or
+capability resources, receive unexpected programming exceptions unswallowed, and
+must pass declared JSON argument types (`str` for `file`/`media_type`/`provider`,
+`bool` for `no_cache`). Policy-invalid envelope taxonomy,
+[#241](https://github.com/A11yDevs/acessilia-toolbox/issues/241), and
+request-size/work limits for future HTTP MCP ingress,
+[#243](https://github.com/A11yDevs/acessilia-toolbox/issues/243), remain
+tracked separately.
+
+The `parameters` field must contain strictly valid UTF-8 bytes in both accepted
+form encodings: `multipart/form-data` and `application/x-www-form-urlencoded`.
+URL-encoded values are checked after percent decoding and `+` conversion to a
+space; raw UTF-8 and percent-encoded UTF-8 preserve the same text. Every repeated
+occurrence must be valid; the last valid value retains the existing binding
+behavior. The parser recognizes the field name used by the framework's binding,
+including encoded names, so changing a name's encoding cannot bypass validation.
+
+An omitted charset means UTF-8. If a charset is declared on the form envelope
+or on a multipart parameter part's `Content-Type`, it must identify UTF-8 (aliases such as
+`utf8` are accepted). Other or unknown charsets are refused even for ASCII-only
+parameters, including `charset=us-ascii`; requiring one encoding is intentional.
+A per-part declaration does not override an incompatible envelope.
+There is no latin-1 recovery, replacement decoding or Unicode normalization.
+This policy applies only to the parameter field; uploaded document bytes and
+other form fields keep their existing contracts. Clients relying on Latin-1 or
+replacement decoding must send UTF-8 instead, in either form encoding. The
+URL-encoded bypass found during review is tracked in
+[#236](https://github.com/A11yDevs/acessilia-toolbox/issues/236).
+
+The API extra requires FastAPI 0.141.1+, Starlette 1.6.0+ and python-multipart
+0.0.13+. These minimums support the tested bounded form callbacks and partial
+spool cleanup on parsing errors, disconnects and cancellation. Framing, limits
+and file spooling stay with the framework parser. A malformed body or unexpected
+parsing exception retains the framework's sanitized 400 response; HTTP errors
+such as the body-limit 413 and control exceptions are preserved. Endpoint errors
+are outside that parsing boundary. FastAPI owns successful form cleanup on its
+request exit stack, after request-scoped dependency teardown, including auth,
+binding and parameter refusals; the wrapper never closes uploads prematurely
+([#237](https://github.com/A11yDevs/acessilia-toolbox/issues/237)).
 
 After authentication, operation scope and admission checks, parameters are
 validated once before input hashing or artifact retrieval. Refused parameters
 return `400 invalid_input` before provider execution. The existing `details`
 object gives a safe `reason`: `object`, `duplicate_keys`, `non_finite`, `unicode`,
-`depth`, `syntax` or a decoder `number` limit. Syntax errors also give numeric
+`charset` (unsupported wire charset), `depth`, `syntax` or a decoder `number`
+limit. Syntax errors also give numeric
 `line`/`column`; no raw values or field names are reflected. A preparation
 refusal releases the owner's operation entry and execution slot,
 allowing a corrected retry with the same identifiers. An invalid joining attempt
@@ -346,11 +438,26 @@ does not remove another request's active or retained entry. Object key order and
 irrelevant whitespace still do not change request identity; array order and JSON
 value types retain their meaning.
 
+MCP and CLI now also refuse duplicate-key text, non-finite numbers/overflow,
+invalid decoded Unicode and excessive nesting before execution. Direct MCP
+objects additionally refuse non-string keys and Python-only values such as
+tuples/bytes. Clients must send finite JSON objects; values and types of valid
+objects are preserved, including escaped controls and surrogate pairs. No
+MCP tool names, capability manifests, routing controls or success envelopes
+change as part of this parameter-policy correction.
+
 Compatibility: earlier unnamed requests could tolerate duplicate keys,
 non-finite numbers or invalid Unicode, and nesting behavior depended on the
 interpreter. Those inputs now receive 400 consistently. Valid existing objects
 keep their meaning; capability schemas, cache keys and uploaded document
 contracts are unchanged.
+
+The strict wire policy also changes multipart requests previously accepted via
+latin-1 recovery or a non-UTF-8 envelope charset. Clients must encode JSON as
+UTF-8 and omit the charset or declare UTF-8. Valid UTF-8 text and escaped
+surrogate pairs retain their meaning. Every occurrence of a multipart
+`parameters` field must satisfy the wire policy; when repeated valid fields
+are supplied, the existing last-value form behavior is retained.
 
 ## Execution response
 
@@ -523,6 +630,17 @@ export DOCLING_SERVE_URL=http://localhost:5001
 ```
 
 The `--reload` flag watches for source changes and restarts automatically.
+
+### Embedded application factories
+
+Callers embedding `create_app()` or `create_gateway_app()` in Python can inject
+registries directly. Passing `None` (or omitting an argument) loads the default
+directory/file configured via `TOOLBOX_CAPABILITIES_DIR` and
+`TOOLBOX_PROVIDERS_CONFIG`. Passing an explicitly empty registry—such as
+`ProviderRegistry([])` or `CapabilityRegistry([])`—is preserved without reading
+the configuration file from disk. In gateway mode, an empty provider registry
+still enforces authentication, keeps the minimal route surface, and reports
+`503 unhealthy` on `GET /v1/vlm/health`.
 
 ### Swagger UI
 
