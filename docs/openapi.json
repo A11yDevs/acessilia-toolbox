@@ -2536,7 +2536,7 @@
                             }
                         ],
                         "title": "Parameters",
-                        "description": "JSON object with unique keys, finite numbers, UTF-8 encodable decoded strings and at most 64 container levels"
+                        "description": "Strict UTF-8 field in multipart or URL-encoded forms (only UTF-8 charsets); JSON object with unique keys, finite numbers, UTF-8 encodable decoded strings and at most 64 container levels"
                     },
                     "language": {
                         "type": "string",
