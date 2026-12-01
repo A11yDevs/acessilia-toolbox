@@ -204,18 +204,24 @@ def main_stdio() -> None:
             request = _decode_request(line)
         except InvalidInputError as exc:
             code = -32600 if exc.details.get("reason") == "object" else -32700
-            response = _rpc_error(code, "Invalid Request" if code == -32600 else "Parse error")
+            serialized = json.dumps(
+                _rpc_error(code, "Invalid Request" if code == -32600 else "Parse error")
+            )
         else:
             try:
                 response = _handle_request(server, request)
+                serialized = json.dumps(response)
             except Exception:
                 # Per-request containment at the stdio transport boundary: log
                 # the unexpected traceback (stderr) and return sanitized -32603
-                # instead of killing the server process. Direct Python callers
-                # of ToolboxMCPServer still receive the raw exception.
+                # instead of killing the server process, including non-JSON
+                # response serialization failures. Direct Python callers of
+                # ToolboxMCPServer still receive the raw exception.
                 LOG.exception("unexpected error handling MCP stdio request")
-                response = _rpc_error(-32603, "Internal error", _valid_request_id(request))
-        sys.stdout.write(json.dumps(response) + "\n")
+                serialized = json.dumps(
+                    _rpc_error(-32603, "Internal error", _valid_request_id(request))
+                )
+        sys.stdout.write(serialized + "\n")
         sys.stdout.flush()
 
 

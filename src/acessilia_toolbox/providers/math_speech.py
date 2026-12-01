@@ -17,6 +17,7 @@ on valid MathML or MathML the local mapper cannot convert, is
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from time import perf_counter
@@ -157,11 +158,20 @@ class MathSpeechProvider:
             ) from exc
 
         if response.status_code in (400, 413):
-            # The sidecar's detail names the error code, never the expression.
-            raise InvalidInputError(
-                f"math-speech rejected the expression: {_detail(response)}",
-                provider=self.descriptor.id,
-            )
+            # Only forward known safe sidecar error codes/identifiers in the
+            # public InvalidInputError message; unexpected upstream or proxy
+            # diagnostics are logged internally instead of reaching callers.
+            safe_detail = _safe_4xx_detail(response)
+            if safe_detail is None:
+                LOG.warning(
+                    "math-speech rejected expression with unexpected %s detail: %s",
+                    response.status_code,
+                    _detail(response),
+                )
+                message = "math-speech rejected the expression"
+            else:
+                message = f"math-speech rejected the expression: {safe_detail}"
+            raise InvalidInputError(message, provider=self.descriptor.id)
         if response.status_code == 503:
             raise ProviderUnavailableError(
                 f"math-speech is not ready: {_detail(response)}",
@@ -246,6 +256,49 @@ def _field(answer: Mapping[str, Any], name: str, provider: str) -> str:
     if not isinstance(value, str):
         raise ProviderExecutionError(f"math-speech response lacks '{name}'", provider=provider)
     return value
+
+
+_KNOWN_4XX_CODES = (
+    "invalid_json",
+    "invalid_latex",
+    "invalid_mathml",
+    "invalid_parameter",
+    "invalid_preference",
+    "body_too_large",
+    "expression_too_large",
+)
+# Matches a single ASCII identifier (e.g. MathJax TexError id "MissingCloseBrace")
+# so arbitrary prose, proxy diagnostics, URLs, or underscore-delimited markers
+# never reach callers through InvalidInputError.
+_SAFE_4XX_REASON = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,48}$")
+_SAFE_4XX_LITERAL_REASONS = frozenset({"TeX error"})
+
+
+def _safe_4xx_detail(response: httpx.Response) -> str | None:
+    """Return a known safe 4xx error code/reason from math-speech, or None."""
+    try:
+        data = response.json()
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    raw = data.get("detail")
+    if not isinstance(raw, str):
+        return None
+    raw = raw.strip()
+    if raw in _KNOWN_4XX_CODES:
+        return raw
+    if ":" not in raw:
+        return None
+    code, reason = (part.strip() for part in raw.split(":", 1))
+    if code not in _KNOWN_4XX_CODES:
+        return None
+    if reason in _SAFE_4XX_LITERAL_REASONS or _SAFE_4XX_REASON.match(reason):
+        return f"{code}: {reason}"
+    # Known error code with an unexpected/untrusted reason suffix: log the raw
+    # detail and expose only the safe error code.
+    LOG.warning("math-speech %s rejected with unsanitized reason: %s", code, raw[:500])
+    return code
 
 
 def _detail(response: httpx.Response) -> str:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import logging
@@ -9,6 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import fitz
+import httpx
 import pytest
 from scripts import mcp_server
 from tests.fixtures.parameters import exchange_stdio, recording_mcp
@@ -26,6 +29,7 @@ from acessilia_toolbox.core.errors import (
 from acessilia_toolbox.core.executor import CapabilityExecutor
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
 from acessilia_toolbox.providers import create_adapter
+from acessilia_toolbox.providers.math_speech import MathSpeechProvider
 from acessilia_toolbox.providers.pymupdf_pdf import PyMuPDFProvider
 from acessilia_toolbox.providers.storage import FilesystemArtifactStore
 
@@ -539,3 +543,187 @@ def test_interactive_mode_sanitizes_provider_failure_on_datasets_resource_and_co
     assert "Error (provider_execution_failed): provider execution failed" in out
     assert "SECRET_INTERACTIVE" not in out
     assert "acessilia://datasets" in out
+
+
+def _minimal_valid_pdf() -> bytes:
+    doc = fitz.open()
+    try:
+        doc.new_page()
+        return bytes(doc.tobytes())
+    finally:
+        doc.close()
+
+
+@pytest.mark.parametrize("capability", ["pdf.split", "pdf.render"])
+@pytest.mark.parametrize("fail_target", ["tempdir", "copy"])
+def test_pymupdf_staging_enospc_raises_operational_error_not_invalid_input(
+    monkeypatch: pytest.MonkeyPatch, capability: str, fail_target: str
+) -> None:
+    provider = PyMuPDFProvider(
+        ProviderDescriptor(
+            id="pymupdf-pdf",
+            version="1.24",
+            transport="in_process",
+            capabilities=["pdf.split", "pdf.render"],
+        )
+    )
+    valid_pdf = _minimal_valid_pdf()
+
+    def raise_enospc(*args: Any, **kwargs: Any) -> Any:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    if fail_target == "tempdir":
+        monkeypatch.setattr(
+            "acessilia_toolbox.providers.pymupdf_pdf.tempfile.TemporaryDirectory",
+            raise_enospc,
+        )
+    else:
+        monkeypatch.setattr(
+            "acessilia_toolbox.providers.pymupdf_pdf.shutil.copyfileobj",
+            raise_enospc,
+        )
+
+    with pytest.raises(ProviderExecutionError) as excinfo:
+        provider.execute(
+            capability,
+            io.BytesIO(valid_pdf),
+            filename="valid.pdf",
+            media_type="application/pdf",
+            capability_version=1,
+        )
+    assert not isinstance(excinfo.value, InvalidInputError)
+    assert isinstance(excinfo.value.__cause__, OSError)
+    assert excinfo.value.__cause__.errno == errno.ENOSPC
+
+
+@pytest.mark.parametrize("capability", ["pdf.split", "pdf.render"])
+def test_pymupdf_password_protected_pdf_is_invalid_input(capability: str) -> None:
+    provider = PyMuPDFProvider(
+        ProviderDescriptor(
+            id="pymupdf-pdf",
+            version="1.24",
+            transport="in_process",
+            capabilities=["pdf.split", "pdf.render"],
+        )
+    )
+    encrypted = fitz.open(stream=_minimal_valid_pdf(), filetype="pdf").tobytes(
+        encryption=fitz.PDF_ENCRYPT_AES_256, user_pw="user", owner_pw="owner"
+    )
+    with pytest.raises(InvalidInputError, match="cannot open"):
+        provider.execute(
+            capability,
+            encrypted,
+            filename="encrypted.pdf",
+            media_type="application/pdf",
+            capability_version=1,
+        )
+
+
+@pytest.mark.parametrize(
+    ("status", "response_kwargs", "expected_substring", "forbidden_marker"),
+    [
+        (
+            400,
+            {"json": {"detail": "SYNTHETIC_PRIVATE_MARKER"}},
+            "math-speech rejected",
+            "SYNTHETIC_PRIVATE_MARKER",
+        ),
+        (
+            400,
+            {"json": {"detail": "invalid_latex: SYNTHETIC_PRIVATE_MARKER"}},
+            "invalid_latex",
+            "SYNTHETIC_PRIVATE_MARKER",
+        ),
+        (
+            400,
+            {"json": {"detail": "invalid_latex: leaked internal host"}},
+            "invalid_latex",
+            "leaked internal host",
+        ),
+        (
+            413,
+            {"text": "<html>proxy SYNTHETIC_PRIVATE_MARKER</html>"},
+            "math-speech rejected",
+            "SYNTHETIC_PRIVATE_MARKER",
+        ),
+    ],
+)
+def test_math_speech_4xx_sanitizes_untrusted_upstream_detail_on_mcp_wire(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    status: int,
+    response_kwargs: dict[str, Any],
+    expected_substring: str,
+    forbidden_marker: str,
+) -> None:
+    descriptor = ProviderDescriptor(
+        id="math-speech",
+        version="1.0",
+        transport="http",
+        endpoint="http://math-speech:5009",
+        capabilities=["math.convert"],
+        media_types=["text/plain", "application/json"],
+    )
+    adapter = MathSpeechProvider(descriptor)
+    transport = httpx.MockTransport(lambda _req: httpx.Response(status, **response_kwargs))
+    adapter._client = lambda timeout=None: httpx.Client(  # type: ignore[method-assign]
+        transport=transport, base_url=adapter.base_url
+    )
+    capabilities = CapabilityRegistry.from_directory(ROOT / "capabilities")
+    providers = ProviderRegistry([descriptor])
+    executor = CapabilityExecutor(capabilities, providers, lambda _d: adapter)
+    server = ToolboxMCPServer(capabilities, providers, executor)
+
+    expr = tmp_path / "formula.txt"
+    expr.write_text(r"\frac{a}{", encoding="utf-8")
+
+    bad_req = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": "math-4xx",
+            "method": "tools/call",
+            "params": {
+                "name": "math_convert",
+                "arguments": {"file": str(expr), "media_type": "text/plain"},
+            },
+        }
+    )
+    follow_up = json.dumps({"jsonrpc": "2.0", "id": "list-after", "method": "tools/list"})
+
+    with caplog.at_level(logging.WARNING):
+        first, second = exchange_stdio(monkeypatch, [bad_req, follow_up], server)
+
+    assert first["id"] == "math-4xx"
+    assert first["result"]["isError"] is True
+    assert first["result"]["_meta"][MCP_ERROR_META_KEY]["code"] == "invalid_input"
+    assert expected_substring in first["result"]["content"][0]["text"]
+    assert forbidden_marker not in json.dumps(first)
+    assert forbidden_marker in caplog.text
+    assert second["id"] == "list-after"
+
+
+def test_non_serializable_response_is_contained_with_internal_error_on_stdio(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    calls = 0
+
+    class FlakyServer:
+        def list_tools(self) -> list[Any]:
+            nonlocal calls
+            calls += 1
+            return [object()] if calls == 1 else []
+
+    req1 = json.dumps({"jsonrpc": "2.0", "id": "bad-json", "method": "tools/list"})
+    req2 = json.dumps({"jsonrpc": "2.0", "id": "good-json", "method": "tools/list"})
+
+    with caplog.at_level(logging.ERROR):
+        first, second = exchange_stdio(monkeypatch, [req1, req2], FlakyServer())
+
+    assert first == {
+        "jsonrpc": "2.0",
+        "id": "bad-json",
+        "error": {"code": -32603, "message": "Internal error"},
+    }
+    assert second == {"jsonrpc": "2.0", "id": "good-json", "result": {"tools": []}}
+    assert "unexpected error handling MCP stdio request" in caplog.text

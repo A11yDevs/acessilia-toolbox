@@ -54,28 +54,95 @@ CLIP_ORIGINS = {"TOPLEFT", "BOTTOMLEFT"}
 MAX_SPAN_PAGES = 200
 
 
+def _invalid_doc_errors() -> tuple[type[Exception], ...]:
+    """Return concrete PyMuPDF document-format exception classes when available."""
+    if fitz is None:
+        return ()
+    return tuple(
+        cls
+        for cls in (
+            getattr(fitz, "FileDataError", None),
+            getattr(fitz, "EmptyFileError", None),
+        )
+        if isinstance(cls, type) and issubclass(cls, Exception)
+    )
+
+
+def _media_label(filetype: str) -> str:
+    return "application/pdf" if filetype == "pdf" else filetype
+
+
 @contextmanager
-def _open_document(payload: bytes | BinaryIO, filetype: str) -> Iterator[Any]:
-    """Open bytes directly, or stage a stream to disk for PyMuPDF."""
+def _open_document(
+    payload: bytes | BinaryIO, filetype: str, *, provider_id: str = "pymupdf-pdf"
+) -> Iterator[Any]:
+    """Open bytes directly, or stage a stream to disk for PyMuPDF.
+
+    Staging I/O failures (for example ENOSPC or EACCES on the temporary
+    directory) raise ``ProviderExecutionError`` rather than ``InvalidInputError``
+    so infrastructure faults are not misclassified as caller input errors.
+    Corrupt or encrypted documents raise ``InvalidInputError``.
+    """
+    invalid_errors = _invalid_doc_errors()
+    label = _media_label(filetype)
+
     if isinstance(payload, bytes):
-        document = fitz.open(stream=payload, filetype=filetype)
         try:
+            document = fitz.open(stream=payload, filetype=filetype)
+        except invalid_errors as error:
+            raise InvalidInputError(
+                f"cannot open the input as {label}",
+                provider=provider_id,
+            ) from error
+        try:
+            if getattr(document, "needs_pass", False):
+                raise InvalidInputError(
+                    f"cannot open the input as {label}: document is password-protected",
+                    provider=provider_id,
+                )
             yield document
         finally:
             document.close()
         return
 
-    with tempfile.TemporaryDirectory(prefix="toolbox-pymupdf-") as staging:
-        path = Path(staging) / f"input.{filetype}"
-        payload.seek(0)
-        with path.open("wb") as destination:
-            shutil.copyfileobj(payload, destination, length=1024 * 1024)
-        payload.seek(0)
-        document = fitz.open(filename=str(path), filetype=filetype)
+    try:
+        staging_dir = tempfile.TemporaryDirectory(prefix="toolbox-pymupdf-")
+    except OSError as error:
+        raise ProviderExecutionError(
+            "PyMuPDF failed to stage the input document",
+            provider=provider_id,
+        ) from error
+
+    try:
+        path = Path(staging_dir.name) / f"input.{filetype}"
         try:
+            payload.seek(0)
+            with path.open("wb") as destination:
+                shutil.copyfileobj(payload, destination, length=1024 * 1024)
+            payload.seek(0)
+        except OSError as error:
+            raise ProviderExecutionError(
+                "PyMuPDF failed to stage the input document",
+                provider=provider_id,
+            ) from error
+        try:
+            document = fitz.open(filename=str(path), filetype=filetype)
+        except invalid_errors as error:
+            raise InvalidInputError(
+                f"cannot open the input as {label}",
+                provider=provider_id,
+            ) from error
+        try:
+            if getattr(document, "needs_pass", False):
+                raise InvalidInputError(
+                    f"cannot open the input as {label}: document is password-protected",
+                    provider=provider_id,
+                )
             yield document
         finally:
             document.close()
+    finally:
+        staging_dir.cleanup()
 
 
 def _positive_integer(params: dict[str, Any], name: str, default: int, maximum: int) -> int:
@@ -193,27 +260,26 @@ class PyMuPDFProvider:
 
         pages: list[dict[str, Any]] = []
         total = 0
-        try:
-            with _open_document(payload, "pdf") as doc:
-                total = min(len(doc), max_pages)
-                for i in range(total):
+        invalid_errors = _invalid_doc_errors()
+        with _open_document(payload, "pdf", provider_id=self.descriptor.id) as doc:
+            total = min(len(doc), max_pages)
+            for i in range(total):
+                try:
                     page = doc[i]
                     pix = page.get_pixmap(dpi=dpi)
                     png_bytes = pix.tobytes("png")
-                    pages.append({
-                        "page_number": i + 1,
-                        "width": page.rect.width,
-                        "height": page.rect.height,
-                        "image_bytes_base64": _b64encode(png_bytes),
-                        "size_bytes": len(png_bytes),
-                    })
-        except InvalidInputError:
-            raise
-        except (RuntimeError, ValueError, OSError) as error:
-            raise InvalidInputError(
-                "cannot open the input as application/pdf",
-                provider=self.descriptor.id,
-            ) from error
+                except invalid_errors as error:
+                    raise InvalidInputError(
+                        "cannot open the input as application/pdf",
+                        provider=self.descriptor.id,
+                    ) from error
+                pages.append({
+                    "page_number": i + 1,
+                    "width": page.rect.width,
+                    "height": page.rect.height,
+                    "image_bytes_base64": _b64encode(png_bytes),
+                    "size_bytes": len(png_bytes),
+                })
         return {
             "pages": pages,
             "page_count": total,
@@ -233,7 +299,7 @@ class PyMuPDFProvider:
         """
         requested = params.get("pages")
         try:
-            with _open_document(payload, "pdf") as doc:
+            with _open_document(payload, "pdf", provider_id=self.descriptor.id) as doc:
                 page_count = len(doc)
                 numbers = self._span_page_numbers(requested, page_count)
                 try:
@@ -248,7 +314,7 @@ class PyMuPDFProvider:
                     _page_spans(page, number)
                     for page, number in zip(loaded, numbers, strict=True)
                 ]
-        except InvalidInputError:
+        except (InvalidInputError, ProviderExecutionError):
             raise
         except Exception as error:
             raise InvalidInputError(
@@ -293,25 +359,24 @@ class PyMuPDFProvider:
 
         width = height = 0.0
         png_bytes = b""
-        try:
-            with _open_document(payload, "pdf") as doc:
-                if page_number < 1 or page_number > len(doc):
-                    raise InvalidInputError(
-                        f"page {page_number} out of range (1-{len(doc)})",
-                        provider=self.descriptor.id,
-                    )
+        invalid_errors = _invalid_doc_errors()
+        with _open_document(payload, "pdf", provider_id=self.descriptor.id) as doc:
+            if page_number < 1 or page_number > len(doc):
+                raise InvalidInputError(
+                    f"page {page_number} out of range (1-{len(doc)})",
+                    provider=self.descriptor.id,
+                )
+            try:
                 page = doc[page_number - 1]
                 width = page.rect.width
                 height = page.rect.height
                 pix = page.get_pixmap(dpi=dpi)
                 png_bytes = pix.tobytes("png")
-        except InvalidInputError:
-            raise
-        except (RuntimeError, ValueError, OSError) as error:
-            raise InvalidInputError(
-                "cannot open the input as application/pdf",
-                provider=self.descriptor.id,
-            ) from error
+            except invalid_errors as error:
+                raise InvalidInputError(
+                    "cannot open the input as application/pdf",
+                    provider=self.descriptor.id,
+                ) from error
         return {
             "page_number": page_number,
             "width": width,
@@ -344,7 +409,7 @@ class PyMuPDFProvider:
             )
 
         try:
-            with _open_document(payload, filetype) as doc:
+            with _open_document(payload, filetype, provider_id=self.descriptor.id) as doc:
                 page_count = len(doc)
                 if not 1 <= page_number <= page_count:
                     raise InvalidInputError(
@@ -392,7 +457,7 @@ class PyMuPDFProvider:
                     "source_media_type": media_type,
                     "source_filename": filename,
                 }
-        except InvalidInputError:
+        except (InvalidInputError, ProviderExecutionError):
             raise
         except Exception as error:
             raise InvalidInputError(
