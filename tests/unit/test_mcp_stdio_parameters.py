@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 from scripts import mcp_server
-from tests.unit.test_parameter_policy_interfaces import nested, recording_mcp
+from tests.fixtures.parameters import nested, recording_mcp
 
 
 def exchange(monkeypatch, lines, server=None):

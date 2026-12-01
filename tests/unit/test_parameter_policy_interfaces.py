@@ -4,26 +4,15 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from tests.fixtures.execution import MANIFEST
+from tests.fixtures.cli import run
+from tests.fixtures.cli import workspace as workspace
 from tests.fixtures.operation_requests import ENDPOINT, HEADERS, PAYLOAD, PDF
 from tests.fixtures.operation_requests import client as client
-from tests.unit.test_cli import run
-from tests.unit.test_cli import workspace as workspace
+from tests.fixtures.parameters import nested, recording_mcp
 
 from acessilia_toolbox import cli
-from acessilia_toolbox.api.mcp import ToolboxMCPServer
-from acessilia_toolbox.core.capability import CapabilityManifest, CapabilityRegistry
 from acessilia_toolbox.core.errors import InvalidInputError
 from acessilia_toolbox.core.parameters import validate_parameters
-from acessilia_toolbox.core.provider import ProviderRegistry
-
-
-def nested(depth):
-    value = 0
-    for index in range(depth - 1):
-        value = [value] if index % 2 else {"child": value}
-    return {"x": value}
-
 
 INVALID_TEXT = [
     '{"PRIVATE":1,"PRIVATE":2}',
@@ -33,19 +22,6 @@ INVALID_TEXT = [
     json.dumps(nested(65)), '{"x":' + '[' * 10000 + '0' + ']' * 10000 + '}',
     '\ufeff{"PRIVATE":1}', '{"PRIVATE":', '[]', 'true', 'null', '1',
 ]
-
-
-def recording_mcp(capability):
-    calls = []
-
-    def execute(*args, **kwargs):
-        calls.append(kwargs["parameters"])
-        return SimpleNamespace(document={"ok": True})
-
-    manifest = CapabilityManifest.model_validate({**MANIFEST, "id": capability})
-    server = ToolboxMCPServer(CapabilityRegistry([manifest]), ProviderRegistry(),
-                              SimpleNamespace(execute=execute))
-    return server, calls
 
 
 @pytest.mark.parametrize("raw", INVALID_TEXT)
