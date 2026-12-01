@@ -24,6 +24,7 @@ from acessilia_toolbox.api.operation_identity import (
     request_fingerprint,
     upload_identity,
 )
+from acessilia_toolbox.api.parameter_form import ParameterFormRoute, validate_parameter_wire
 from acessilia_toolbox.api.parameters import MAX_PARAMETER_DEPTH
 from acessilia_toolbox.api.parameters import parse_parameters as _parse_parameters
 from acessilia_toolbox.api.schemas import (
@@ -67,7 +68,9 @@ from acessilia_toolbox.providers import create_adapter
 public_router = APIRouter(prefix="/v1")
 
 # Authenticated router: every endpoint requires a valid API key.
-router = APIRouter(prefix="/v1", dependencies=[Depends(require_api_key)])
+router = APIRouter(
+    prefix="/v1", dependencies=[Depends(require_api_key)], route_class=ParameterFormRoute,
+)
 
 # Dataset router: authenticated dataset access endpoints.
 dataset_router = APIRouter(
@@ -361,7 +364,8 @@ async def execute_capability(
     artifact_id: Annotated[str | None, Form(description="Stored input")] = None,
     provider: Annotated[str | None, Form()] = None,
     parameters: Annotated[str | None, Form(description=(
-        "JSON object with unique keys, finite numbers, UTF-8 encodable decoded strings "
+        "Strict UTF-8 multipart field (only UTF-8 charsets); JSON object with unique keys, "
+        "finite numbers, UTF-8 encodable decoded strings "
         "and at most "
         f"{MAX_PARAMETER_DEPTH} container levels"
     ))] = None,
@@ -386,6 +390,7 @@ async def execute_capability(
         raise error
     execution_started = False
     try:
+        validate_parameter_wire(request)
         parsed = _parse_parameters(parameters)
         if operation is not None:
             source = await _operation_input(file, artifact_id)

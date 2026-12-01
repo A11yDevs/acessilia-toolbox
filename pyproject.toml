@@ -39,7 +39,7 @@ dependencies = [
 api = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
-    "python-multipart>=0.0.9",
+    "python-multipart>=0.0.13",
 ]
 # Object storage and cache are external services; their clients stay optional so
 # the core install remains light.

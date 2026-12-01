@@ -328,17 +328,22 @@ use the same rules:
 MCP/CLI parameter-policy harmonization is tracked separately in
 [#217](https://github.com/A11yDevs/acessilia-toolbox/issues/217).
 
-The multipart layer decodes field bytes before this policy receives a Python
-string. Its charset handling can recover an undecodable field as latin-1,
-changing other non-ASCII text in that field. Representability of the decoded
-strings does not prove validity of the original wire bytes. Strict wire decoding
-is tracked in [#216](https://github.com/A11yDevs/acessilia-toolbox/issues/216).
+The multipart `parameters` field must contain strictly valid UTF-8 bytes. An
+omitted charset means UTF-8. If a charset is declared on the multipart envelope
+or on this part's `Content-Type`, it must identify UTF-8 (codec aliases such as
+`utf8` are accepted). Other or unknown charsets are refused even for ASCII-only
+parameters; a per-part declaration does not override an incompatible envelope.
+There is no latin-1 recovery, replacement decoding or Unicode normalization.
+This policy applies only to the multipart parameter field; uploaded document
+bytes and other form fields keep their existing contracts. URL-encoded forms
+still use the framework's decoding and the decoded JSON policy above.
 
 After authentication, operation scope and admission checks, parameters are
 validated once before input hashing or artifact retrieval. Refused parameters
 return `400 invalid_input` before provider execution. The existing `details`
 object gives a safe `reason`: `object`, `duplicate_keys`, `non_finite`, `unicode`,
-`depth`, `syntax` or a decoder `number` limit. Syntax errors also give numeric
+`charset` (unsupported wire charset), `depth`, `syntax` or a decoder `number`
+limit. Syntax errors also give numeric
 `line`/`column`; no raw values or field names are reflected. A preparation
 refusal releases the owner's operation entry and execution slot,
 allowing a corrected retry with the same identifiers. An invalid joining attempt
@@ -351,6 +356,13 @@ non-finite numbers or invalid Unicode, and nesting behavior depended on the
 interpreter. Those inputs now receive 400 consistently. Valid existing objects
 keep their meaning; capability schemas, cache keys and uploaded document
 contracts are unchanged.
+
+The strict wire policy also changes multipart requests previously accepted via
+latin-1 recovery or a non-UTF-8 envelope charset. Clients must encode JSON as
+UTF-8 and omit the charset or declare UTF-8. Valid UTF-8 text and escaped
+surrogate pairs retain their meaning. Every occurrence of a multipart
+`parameters` field must satisfy the wire policy; when repeated valid fields
+are supplied, the existing last-value form behavior is retained.
 
 ## Execution response
 
