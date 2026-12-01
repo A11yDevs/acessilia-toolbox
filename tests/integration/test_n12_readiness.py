@@ -59,7 +59,15 @@ def test_s3_probe_caches_results_then_rechecks_permissions(monkeypatch, caplog):
     assert storage_ready(store)
     clock[0] += 0.1
     assert not storage_ready(store)
-    assert "storage readiness probe failed" in caplog.text
+    classified = [
+        record.getMessage()
+        for record in caplog.records
+        if "object storage " in record.getMessage() and "kind=" in record.getMessage()
+    ]
+    assert len(classified) == 1
+    assert "object storage write failed" in classified[0]
+    assert "kind=configuration" in classified[0]
+    assert "storage readiness probe failed" not in caplog.text
     assert "read-only policy" not in caplog.text
     assert "AccessDenied" in caplog.text
     store._client.writable = True

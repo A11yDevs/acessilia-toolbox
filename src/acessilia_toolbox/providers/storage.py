@@ -37,6 +37,7 @@ from acessilia_toolbox.core.provider import ProviderDescriptor
 from acessilia_toolbox.providers.s3_errors import (
     DIAGNOSTIC_CODES,
     MISSING_CODES,
+    S3Failure,
     classify,
     error_fields,
     is_service_error,
@@ -62,6 +63,19 @@ _FILESYSTEM_WRITE_UNAVAILABLE = frozenset({
 _HARD_LINK_FALLBACK_ERRORS = frozenset({
     errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV, errno.EPERM,
 })
+
+
+def _filesystem_write_unavailable(exc: BaseException) -> bool:
+    """One write-eligibility predicate for publication and readiness.
+
+    ``PermissionError``/``TimeoutError`` are recognized even without an errno,
+    matching the errors the write path actually encounters. Other ``OSError``
+    instances are eligible only for the documented errno set.
+    """
+    return isinstance(exc, (PermissionError, TimeoutError)) or (
+        isinstance(exc, OSError) and exc.errno in _FILESYSTEM_WRITE_UNAVAILABLE
+    )
+
 
 @dataclass(frozen=True)
 class StorageReadiness:
@@ -159,10 +173,7 @@ class FilesystemArtifactStore:
                 stream, artifact_id, size, media_type=media_type, filename=filename
             )
         except OSError as exc:
-            if (
-                not isinstance(exc, (PermissionError, TimeoutError))
-                and exc.errno not in _FILESYSTEM_WRITE_UNAVAILABLE
-            ):
+            if not _filesystem_write_unavailable(exc):
                 raise
             LOG.warning("filesystem artifact write unavailable", exc_info=True)
             raise ProviderUnavailableError("filesystem artifact storage is unavailable") from exc
@@ -308,15 +319,30 @@ class S3ArtifactStore:
                 )
                 break
             except Exception as exc:
-                service_error = is_service_error(exc)
-                code, _ = self._error_fields(exc) if service_error else (None, None)
-                if service_error and code in {"PreconditionFailed", "412"}:
+                if not is_service_error(exc):
+                    raise self._failure(exc, "write") from exc
+                classified = classify(exc)
+                if classified.kind == "precondition":
+                    # Another publisher won the conditional write. Return its
+                    # metadata; if it disappeared in between, keep the bounded
+                    # publication race inside the write context.
                     try:
                         return self.stat(artifact_id)
-                    except ProviderUnavailableError as failure:
-                        raise ProviderUnavailableError("object storage write failed") from failure
-                if (service_error and code in {"ConditionalRequestConflict", "409"}
-                        and attempt < 2):
+                    except ArtifactNotFoundError as missing:
+                        if attempt < 2:
+                            continue
+                        raise ProviderUnavailableError(
+                            "object storage write failed"
+                        ) from missing
+                    except ProviderUnavailableError as unavailable:
+                        raise ProviderUnavailableError(
+                            "object storage write failed"
+                        ) from unavailable
+                    except ToolboxError as permanent:
+                        # Preserve configuration/rejection/internal
+                        # classification, but describe the attempted write.
+                        raise type(permanent)("object storage write failed") from permanent
+                if classified.kind == "conflict" and attempt < 2:
                     time.sleep(0.05 * (attempt + 1))
                     continue
                 raise self._failure(exc, "write") from exc
@@ -384,32 +410,33 @@ class S3ArtifactStore:
     def _key(self, artifact_id: str) -> str:
         return "objects/" + "/".join(shards(artifact_id))
 
-    @staticmethod
-    def _error_fields(exc: Exception) -> tuple[str | None, int | None]:
-        return error_fields(exc)
-
     @classmethod
     def _is_missing(cls, exc: Exception) -> bool:
         if not is_service_error(exc):
             return False
-        code, _ = cls._error_fields(exc)
+        code, _ = error_fields(exc)
         return code in MISSING_CODES
 
     @classmethod
-    def _log_failure(cls, exc: Exception, operation: str) -> None:
+    def _log_failure(
+        cls, exc: Exception, operation: str, classified: S3Failure | None = None,
+    ) -> None:
         # Never copy driver text/tracebacks, even when the cause remains chained.
-        code, status = cls._error_fields(exc) if is_service_error(exc) else (None, None)
+        if classified is None:
+            classified = classify(exc)
+        code, status = error_fields(exc) if is_service_error(exc) else (None, None)
         safe_code = code if code in DIAGNOSTIC_CODES else "unclassified"
         LOG.warning(
             "object storage %s failed (%s; kind=%s; code=%s; status=%s)",
-            operation, type(exc).__name__, classify(exc).kind, safe_code,
+            operation, type(exc).__name__, classified.kind, safe_code,
             status if status is not None else "unknown",
         )
 
     @classmethod
     def _failure(cls, exc: Exception, operation: str) -> ToolboxError:
-        cls._log_failure(exc, operation)
-        return classify(exc).error_type(f"object storage {operation} failed")
+        classified = classify(exc)
+        cls._log_failure(exc, operation, classified)
+        return classified.error_type(f"object storage {operation} failed")
 
     @contextmanager
     def _response_body(self, source: Any) -> Iterator[Any]:
@@ -446,7 +473,9 @@ class FailoverArtifactStore:
 
     ``shared`` declares a backup visible to every replica. ``local`` is for
     single-instance deployments and offers no cross-host availability.
-    ``disabled`` preserves backup reads but propagates primary write failures.
+    ``disabled`` propagates primary write failures but still serves backup reads
+    for missing objects and classified availability failures; permanent
+    configuration, rejection and internal failures stop reads and writes.
     """
 
     backend = "failover"
@@ -602,9 +631,10 @@ def storage_readiness(store: ArtifactStore | None) -> StorageReadiness:
             result = _storage_readiness_uncached(store)
         except Exception as exc:
             if isinstance(store, S3ArtifactStore):
-                LOG.warning("storage readiness probe failed for backend s3")
-                cause = exc.__cause__ if isinstance(exc, ToolboxError) else None
-                store._log_failure(cause if isinstance(cause, Exception) else exc, "readiness")
+                # _failure() already emitted the single classified driver
+                # diagnostic; do not classify a write wrapper a second time.
+                if not isinstance(exc, ToolboxError):
+                    LOG.warning("storage readiness probe failed for backend s3", exc_info=True)
             else:
                 LOG.warning(
                     "storage readiness probe failed for backend %s",
@@ -619,8 +649,8 @@ def storage_readiness(store: ArtifactStore | None) -> StorageReadiness:
                 unavailability_code="write_unavailable",
                 _fallback_eligible=(
                     isinstance(exc, ProviderUnavailableError)
-                    or (isinstance(store, FilesystemArtifactStore) and isinstance(exc, OSError)
-                        and exc.errno in _FILESYSTEM_WRITE_UNAVAILABLE)
+                    or (isinstance(store, FilesystemArtifactStore)
+                        and _filesystem_write_unavailable(exc))
                 ),
             )
 

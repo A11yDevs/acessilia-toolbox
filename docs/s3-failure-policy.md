@@ -18,6 +18,7 @@ conflict or successful filesystem failover.
 | Endpoint/connection/proxy failure, SDK streaming/incomplete-read failure | `503 provider_unavailable` | Existing write policy and backup-read rules apply. |
 | Recognized connection/read/request timeout | `503 provider_unavailable` | Same availability policy; diagnostic kind is `timeout`. |
 | Throttling/rate limit, recognized service outage or service HTTP 5xx | `503 provider_unavailable` | Same availability policy; no new retry loop. |
+| Conditional conflict (`409`, `ConditionalRequestConflict`, `OperationAborted`) or precondition (`412`, `PreconditionFailed`) | `503 provider_unavailable` when bounded recovery is exhausted | Conditional PutObject keeps its existing bounded retry/winner lookup; other operations follow the availability policy. |
 | Credentials, permissions, signing, bucket/endpoint configuration, SDK argument/configuration validation, TLS configuration | `500 configuration_error` | Stops; no backup read/write or inline success. |
 | Service rejects an invalid request, or an otherwise unclassified service rejection | `502 provider_execution_failed` | Stops; no automatic backup or inline success. |
 | Python bugs, malformed responses, generic local `OSError`, unclassified SDK failures | `500 internal_error` | Stops; no automatic backup or inline success. |
@@ -34,11 +35,23 @@ contradictory generic status: `AccessDenied` remains configuration failure even
 if a response reports 503. `NoSuchBucket` is configuration failure, not a missing
 artifact. Invalid S3 requests are service rejections rather than automatically
 blaming the public caller; local input validation still uses `invalid_input`.
+REST callers already received `400 invalid_input` for an invalid artifact id;
+embedded `ArtifactStore` callers that bypass that validation now also get the
+local `invalid_input` error instead of an S3 availability classification. This
+is a classification correction, not a new public code or envelope.
 
-Conditional publication is unchanged: `PreconditionFailed`/412 returns the first
-publisher's metadata, and `ConditionalRequestConflict`/409 gets at most three
-bounded attempts with stream rewind. Only genuine service exceptions enter those
-paths. The client still has a 3-second connection timeout, 5-second read timeout
+Conditional publication keeps its bounded recovery: `PreconditionFailed`/412
+returns the first publisher's metadata. If that object disappears between the
+conditional write and the metadata lookup, the write is treated as a bounded
+publication race, retried within the same three-attempt budget with stream
+rewind, and reports the controlled 503 write error when exhausted instead of a
+read 404. `ConditionalRequestConflict`/409, `OperationAborted` and an otherwise
+unknown service code with HTTP 409 get at most three bounded attempts; an
+unknown code with HTTP 412 follows the first-publisher path. Known permanent
+codes keep precedence over contradictory 409/412 metadata, so `AccessDenied`
+remains a configuration failure and `InvalidRequest` remains a service
+rejection. Only genuine service exceptions enter those paths. The client still
+has a 3-second connection timeout, 5-second read timeout
 and one total SDK attempt per call. These are socket limits, not a total transfer
 deadline. No generic retry policy or new service is introduced.
 
@@ -103,7 +116,9 @@ Local characterization used Boto3/Botocore 1.44.11, real `ClientError` and gener
 read-timeout and truncated-body failures. Fixtures now use service exception
 classes instead of generic exceptions with response-shaped attributes. Tests
 cover writes, streamed writes, reads, bounded copies, metadata/exists, conditional
-publication, readiness/cache recovery and SDK/Core HTTP attempts. This is local
+publication (including `OperationAborted`, generic 409/412 statuses, post-412
+disappearance and permanent lookup failures), readiness/cache recovery and
+SDK/Core HTTP attempts. This is local
 fault injection, not a production incident or a live MinIO certification.
 
 Upstream references:

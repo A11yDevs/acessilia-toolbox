@@ -80,7 +80,7 @@ from acessilia_sdk.toolbox.errors import ToolboxError, ToolboxProviderUnavailabl
 from backend.core.manifest.toolbox_extractor import ToolboxManifestExtractor
 
 async def main():
-    primary, secondary, filename, expected = sys.argv[1:]
+    primary, secondary, filename, expected, caller = sys.argv[1:]
     failovers = []
     artifacts = ToolboxArtifactClient(
         endpoints=[ToolboxEndpoint(primary, "storage-outage-test"),
@@ -97,21 +97,24 @@ async def main():
     )
     try:
         if expected == "503":
+            assert caller == "upload"
             assert (await artifacts.upload(Path(filename))).startswith("sha256:")
             assert len(failovers) == 1
         else:
-            calls = [lambda: artifacts.upload(Path(filename)), lambda: ToolboxManifestExtractor(
-                client=structure, artifact_client=core_artifacts, use_artifact_store=True
-            )._extract_async(Path(filename), dual_fusion=False)]
-            for call in calls:
-                try:
-                    await call()
-                except ToolboxError as error:
-                    assert not isinstance(error, (ToolboxProviderUnavailable, ToolboxTimeout))
-                    assert expected in str(error)
-                    assert "PRIVATE_STORAGE_MARKER" not in str(error)
-                else:
-                    raise AssertionError("non-availability failure must stop, not degrade/retry")
+            calls = {
+                "upload": lambda: artifacts.upload(Path(filename)),
+                "extract": lambda: ToolboxManifestExtractor(
+                    client=structure, artifact_client=core_artifacts, use_artifact_store=True
+                )._extract_async(Path(filename), dual_fusion=False),
+            }
+            try:
+                await calls[caller]()
+            except ToolboxError as error:
+                assert not isinstance(error, (ToolboxProviderUnavailable, ToolboxTimeout))
+                assert expected in str(error)
+                assert "PRIVATE_STORAGE_MARKER" not in str(error)
+            else:
+                raise AssertionError("non-availability failure must stop, not degrade/retry")
             assert failovers == []
         print("storage classification preserved across Toolbox/SDK/Core HTTP boundary")
     finally:
@@ -207,30 +210,38 @@ def test_sdk_and_core_do_not_retry_failover_or_resend_permanent_storage_failures
     primary.state.executor._adapter_factory = adapter
     source = tmp_path / "sample.pdf"
     source.write_bytes(b"%PDF-test")
+    callers = ["upload"] if status == 503 else ["upload", "extract"]
     with toolbox_server(primary) as first, toolbox_server(secondary) as second:
-        completed = subprocess.run(
-            [
-                os.environ["ACESSILIA_CORE_PYTHON"],
-                "-c",
-                SDK_CLASSIFICATION_CHECK,
-                first,
-                second,
-                str(source),
-                str(status),
-            ],
-            cwd=Path(os.environ["ACESSILIA_CORE_ROOT"]),
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
-            env=core_environment(),
-        )
-    assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert private not in completed.stdout + completed.stderr
-    # Availability uses two primary attempts then the secondary. Each of the
-    # two permanent-failure callers performs exactly one upload and stops.
-    assert attempts.call_count == 2
-    assert backup.put_stream.call_count == int(status == 503)
+        for caller in callers:
+            # Reset between callers so the attempt count belongs to one caller.
+            attempts.reset_mock()
+            backup.reset_mock()
+            completed = subprocess.run(
+                [
+                    os.environ["ACESSILIA_CORE_PYTHON"],
+                    "-c",
+                    SDK_CLASSIFICATION_CHECK,
+                    first,
+                    second,
+                    str(source),
+                    str(status),
+                    caller,
+                ],
+                cwd=Path(os.environ["ACESSILIA_CORE_ROOT"]),
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+                env=core_environment(),
+            )
+            assert completed.returncode == 0, completed.stdout + completed.stderr
+            output = completed.stdout + completed.stderr
+            for marker in ("PRIVATE_STORAGE_MARKER", "private.test", "secret"):
+                assert marker not in output
+            # Availability uses two primary attempts then the secondary. Each
+            # permanent-failure caller performs exactly one upload and stops.
+            assert attempts.call_count == (2 if status == 503 else 1)
+            assert backup.put_stream.call_count == int(status == 503)
     adapter.assert_not_called()  # No Core direct-input resend/extraction.
 
 

@@ -1,14 +1,17 @@
 """Write readiness follows the effective store, policy and cached evaluation."""
 
 import asyncio
+import errno
 import time
 from dataclasses import FrozenInstanceError
 from io import BytesIO
+from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from tests.fixtures.storage import s3_store
 
-from acessilia_toolbox.core.errors import ConfigurationError
+from acessilia_toolbox.core.errors import ConfigurationError, ProviderUnavailableError
 from acessilia_toolbox.providers import storage
 from acessilia_toolbox.providers.storage import (
     FailoverArtifactStore,
@@ -37,44 +40,83 @@ def test_readiness_clock_override_does_not_freeze_runtime_timeouts(monkeypatch):
 
 
 @pytest.mark.parametrize("mode", ["disabled", "local", "shared"])
-@pytest.mark.parametrize("primary_writable", [False, True])
-@pytest.mark.parametrize("fallback_writable", [False, True])
-def test_failover_readiness_matches_bytes_and_stream_writes(
-    mode, primary_writable, fallback_writable, caplog,
-):
+@pytest.mark.parametrize("write", ["put", "put_stream"])
+def test_writable_primary_readiness_agrees_with_both_write_methods(mode, write, caplog):
     primary, fallback = s3_store(), s3_store()
-    existing = fallback.put(b"already in backup", filename="backup.txt")
-    primary._client.writable = primary_writable
-    fallback._client.writable = fallback_writable
     store = FailoverArtifactStore(primary, fallback, fallback_mode=mode)
-    expected = primary_writable
 
     result = storage_readiness(store)
 
-    assert result.ready is expected
-    assert result.write_backend == ("s3" if expected else None)
+    assert result.ready is True
+    assert result.write_backend == "s3"
     assert result.fallback_mode == mode
-    assert result.unavailability_code == (None if expected else "write_unavailable")
-    calls = (primary._client.put_calls, fallback._client.put_calls)
-    assert storage_ready(store) is expected
-    assert (primary._client.put_calls, fallback._client.put_calls) == calls
-    # Only a backend that can serve writes is considered after primary failure.
+    assert result.unavailability_code is None
+    assert "readiness is served by fallback" not in caplog.text
+    payload = b"bytes" if write == "put" else BytesIO(b"stream")
+    assert getattr(store, write)(payload).storage_backend == "s3"
+    assert fallback._client.put_calls == 0
+
+
+@pytest.mark.parametrize("mode", ["disabled", "local", "shared"])
+def test_permanent_primary_failure_is_not_masked_by_a_writable_fallback(mode, caplog):
+    primary, fallback = s3_store(), s3_store()
+    existing = fallback.put(b"already in backup", filename="backup.txt")
+    primary._client.writable = False
+    store = FailoverArtifactStore(primary, fallback, fallback_mode=mode)
+
+    result = storage_readiness(store)
+
+    assert result.ready is False
+    assert result.write_backend is None
+    assert result.fallback_mode == mode
+    assert result.unavailability_code == "write_unavailable"
+    assert storage_ready(store) is False
     assert fallback._client.head_calls == 0
+    assert fallback._client.put_calls == 1  # The fixture object only.
     assert "readiness is served by fallback" not in caplog.text
 
     for write, payload in [(store.put, b"bytes"), (store.put_stream, BytesIO(b"stream"))]:
-        if expected:
-            assert write(payload).size > 0
-        else:
-            with pytest.raises(ConfigurationError):
-                write(payload)
+        with pytest.raises(ConfigurationError):
+            write(payload)
+    assert fallback._client.put_calls == 1
 
+    # Backup reads remain available in every mode, including disabled.
     assert store.get(existing.artifact_id) == b"already in backup"
     assert store.stat(existing.artifact_id).filename == "backup.txt"
     assert store.exists(existing.artifact_id)
     copied = BytesIO()
     store.copy_to(existing.artifact_id, copied, max_bytes=100)
     assert copied.getvalue() == b"already in backup"
+
+
+@pytest.mark.parametrize("mode", ["disabled", "local", "shared"])
+@pytest.mark.parametrize("write", ["put", "put_stream"])
+def test_eligible_primary_outage_lets_a_healthy_fallback_serve_readiness(
+    mode, write, caplog,
+):
+    primary, fallback = s3_store(), s3_store()
+    primary._client.available = False
+    store = FailoverArtifactStore(primary, fallback, fallback_mode=mode)
+    expected = mode != "disabled"
+
+    result = storage_readiness(store)
+
+    assert result.ready is expected
+    assert result.fallback_mode == mode
+    if expected:
+        assert result.write_backend == "s3"
+        assert result.unavailability_code is None
+        assert "readiness is served by fallback" in caplog.text
+        assert fallback._client.head_calls == 1
+        payload = b"bytes" if write == "put" else BytesIO(b"stream")
+        assert getattr(store, write)(payload).storage_backend == "s3"
+        assert fallback._client.put_calls == 2  # Probe plus the write itself.
+    else:
+        assert result.write_backend is None
+        assert result.unavailability_code == "write_unavailable"
+        assert "readiness is served by fallback" not in caplog.text
+        assert fallback._client.head_calls == 0
+        assert fallback._client.put_calls == 0
 
 
 def test_unconfigured_and_unsupported_storage_are_unready():
@@ -100,6 +142,74 @@ def test_filesystem_primary_ignores_global_fallback_mode(tmp_path, monkeypatch, 
     assert result.unavailability_code is None
     with pytest.raises(FrozenInstanceError):
         result.ready = False
+
+
+WRITE_ERRORS = [
+    pytest.param(PermissionError("denied"), True, id="permission-without-errno"),
+    pytest.param(TimeoutError("timeout"), True, id="timeout-without-errno"),
+    pytest.param(PermissionError(errno.EROFS, "read-only"), True, id="permission-erofs"),
+    pytest.param(OSError(errno.EROFS, "read-only"), True, id="oserror-erofs"),
+    pytest.param(OSError(errno.EINVAL, "invalid"), False, id="oserror-ineligible"),
+]
+
+
+@pytest.mark.parametrize("error,eligible", WRITE_ERRORS)
+@pytest.mark.parametrize("write", ["put", "put_stream"])
+def test_filesystem_write_and_readiness_share_one_eligibility_predicate(
+    tmp_path, monkeypatch, error, eligible, write,
+):
+    primary = FilesystemArtifactStore(tmp_path / "primary")
+    monkeypatch.setattr(primary, "_publish", Mock(side_effect=error))
+    payload = b"bytes" if write == "put" else BytesIO(b"stream")
+
+    if eligible:
+        with pytest.raises(ProviderUnavailableError) as caught:
+            getattr(primary, write)(payload)
+        assert caught.value.__cause__ is error
+    else:
+        with pytest.raises(type(error)) as caught:
+            getattr(primary, write)(payload)
+        assert caught.value is error
+
+    monkeypatch.setattr(storage.tempfile, "mkstemp", Mock(side_effect=error))
+    observation = storage_readiness(FilesystemArtifactStore(tmp_path / "probe"))
+    assert observation.ready is False
+    assert observation.unavailability_code == "write_unavailable"
+    assert observation._fallback_eligible is eligible
+
+
+@pytest.mark.parametrize("mode", ["disabled", "local", "shared"])
+@pytest.mark.parametrize("error,eligible", WRITE_ERRORS)
+def test_filesystem_failover_uses_only_eligible_write_errors(
+    tmp_path, monkeypatch, error, eligible, mode,
+):
+    primary = FilesystemArtifactStore(tmp_path / "primary")
+    fallback = FilesystemArtifactStore(tmp_path / "fallback")
+    monkeypatch.setattr(primary, "_publish", Mock(side_effect=error))
+    real_mkstemp = storage.tempfile.mkstemp
+
+    def selective_mkstemp(*args, **kwargs):
+        if Path(kwargs["dir"]) == primary.root:
+            raise error
+        return real_mkstemp(*args, **kwargs)
+
+    monkeypatch.setattr(storage.tempfile, "mkstemp", selective_mkstemp)
+    store = FailoverArtifactStore(primary, fallback, fallback_mode=mode)
+    expected = eligible and mode != "disabled"
+
+    result = storage_readiness(store)
+
+    assert result.ready is expected
+    assert result.write_backend == ("filesystem" if expected else None)
+    for write, payload in [(store.put, b"bytes"), (store.put_stream, BytesIO(b"stream"))]:
+        if expected:
+            assert write(payload).storage_backend == "filesystem"
+        elif eligible:
+            with pytest.raises(ProviderUnavailableError):
+                write(payload)
+        else:
+            with pytest.raises(type(error)):
+                write(payload)
 
 
 def test_filesystem_probe_failure_is_cached_without_exposing_exception(tmp_path, monkeypatch):

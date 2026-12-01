@@ -57,14 +57,12 @@ def assert_readiness(response, expected, *, backend, mode, code=None):
 
 @pytest.mark.parametrize("mode", ["disabled", "local", "shared"])
 @pytest.mark.parametrize("primary_writable", [False, True])
-@pytest.mark.parametrize("fallback_writable", [False, True])
 def test_failover_http_readiness_agrees_with_uploads(
-    client, mode, primary_writable, fallback_writable,
+    client, mode, primary_writable,
 ):
     primary, fallback = s3_store(), s3_store()
     existing = fallback.put(b"previously stored", filename="old.txt")
     primary._client.writable = primary_writable
-    fallback._client.writable = fallback_writable
     failover = FailoverArtifactStore(primary, fallback, fallback_mode=mode)
     use_store(client, failover)
     expected = primary_writable
@@ -77,6 +75,10 @@ def test_failover_http_readiness_agrees_with_uploads(
         "/v1/artifacts", files={"file": ("new.txt", b"new content", "text/plain")}
     )
     assert uploaded.status_code == (200 if expected else 500)
+    if not expected:
+        assert uploaded.json()["code"] == "configuration_error"
+        # A healthy backup never receives content after a permanent failure.
+        assert fallback._client.put_calls == 1
     assert client.get(f"/v1/artifacts/{existing.artifact_id}").content == b"previously stored"
     metadata = client.get(f"/v1/artifacts/{existing.artifact_id}/metadata")
     assert metadata.status_code == 200

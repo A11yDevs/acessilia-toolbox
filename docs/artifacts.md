@@ -91,17 +91,18 @@ artifact.presign
 The same contract could later be implemented by S3, Ceph, or local
 filesystem storage.
 
-If MinIO is unavailable during a write, `TOOLBOX_ARTIFACT_FALLBACK_MODE`
-decides what happens. With the default `disabled`, the write fails with
-provider unavailability (HTTP 503) instead of creating an object on one
-replica's private disk; inline-only results are still returned, without a
-persisted location. `local` (single instance) and `shared` (a filesystem
-mounted on every replica) store the artifact on the filesystem instead. Reads
-search the backup for missing objects or classified availability failures in
-every mode. Credential, permission, configuration, service-rejection and internal
-failures stop instead of becoming successful fallback. See the
+If MinIO is unavailable during a write with an eligible availability failure
+(timeout, communication or recognized service outage),
+`TOOLBOX_ARTIFACT_FALLBACK_MODE` decides what happens. With the default
+`disabled`, the write fails with provider unavailability (HTTP 503) instead of
+creating an object on one replica's private disk; inline-only results are still
+returned, without a persisted location. `local` (single instance) and `shared`
+(a filesystem mounted on every replica) store the artifact on the filesystem
+instead. Reads search the backup for missing objects or classified availability
+failures in every mode. Credential, permission, configuration, service-rejection
+and internal failures stop instead of becoming successful fallback. See the
 [S3 failure policy](s3-failure-policy.md) for classification and consumer compatibility.
-If MinIO is unavailable and the artifact is
+If an eligible availability failure prevents the read and the artifact is
 absent from the filesystem, report provider unavailability. Artifacts stored
 on the filesystem are not copied back to MinIO automatically. Without a
 configured MinIO, the filesystem is the primary store in every mode. See

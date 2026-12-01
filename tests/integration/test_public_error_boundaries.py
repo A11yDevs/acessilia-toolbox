@@ -188,11 +188,21 @@ def test_s3_readiness_logs_and_http_are_private(
     assert response.status_code == (200 if ready else 503)
     assert response.json()["checks"]["storage"] is ready
     assert PRIVATE not in response.text and PRIVATE not in caplog.text
-    assert "storage readiness probe failed" in caplog.text
+    assert "private.test" not in caplog.text and "secret" not in caplog.text
+    classified = [
+        record.getMessage()
+        for record in caplog.records
+        if "object storage " in record.getMessage() and "kind=" in record.getMessage()
+    ]
+    assert len(classified) == 1
+    assert "storage readiness probe failed" not in caplog.text
+    expected_operation = "readiness" if stage == "head_bucket" else "write"
+    assert f"object storage {expected_operation} failed" in classified[0]
     if configuration:
+        assert "kind=configuration" in classified[0]
         assert "AccessDenied" in caplog.text and "403" in caplog.text
     else:
-        assert "kind=communication" in caplog.text and "code=unclassified" in caplog.text
+        assert "kind=communication" in classified[0] and "code=unclassified" in classified[0]
     assert not any(record.exc_info for record in caplog.records)
     assert artifact_client.get("/v1/ready").json() == response.json()
     assert len(calls) == 1

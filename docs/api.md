@@ -45,7 +45,10 @@ Storage readiness follows the write policy of the store actually in use:
 
 - A writable primary makes storage ready in every fallback mode.
 - After primary failure, a writable fallback makes storage ready only in
-  `local` or `shared` mode. In `disabled` mode, storage remains unavailable.
+  `local` or `shared` mode **and** only when the primary failed with an eligible
+  availability error (timeout, communication or recognized service outage).
+  Permission/credential/configuration, service-rejection and internal failures
+  cannot be masked by a healthy secondary; storage remains unavailable.
 - If both backends are unavailable for writes, storage is unavailable.
 - Without a usable S3 configuration, the filesystem can be the sole primary;
   `TOOLBOX_ARTIFACT_FALLBACK_MODE=disabled` does not disable its writes.
@@ -82,8 +85,12 @@ a second probe to explain its status. S3 checks write permission using a fixed,
 immutable object; bucket access alone does not prove upload permission.
 
 This write probe does not verify artifact readability. Existing backup artifacts
-remain readable even in `disabled` mode. Readiness is a cached observation, not a
-guarantee about every future request or every provider. The current Compose
+remain readable after a missing object or an eligible availability failure, in
+every mode including `disabled`; permanent configuration, service-rejection and
+internal failures stop the read instead of searching the backup. Readiness is a
+cached observation, not a guarantee about every future request or every provider.
+A `/v1/ready` 503 is a readiness verdict; it does not replace the artifact
+operation's own 500/502/503 error classification. The current Compose
 healthchecks use `/v1/health`; they do not switch routing based on this change.
 
 ### Capability catalogue: `providers` and `declared_providers`

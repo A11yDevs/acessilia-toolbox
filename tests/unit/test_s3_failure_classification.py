@@ -25,6 +25,7 @@ from acessilia_toolbox.core.errors import (
     ToolboxError,
 )
 from acessilia_toolbox.core.fingerprint import fingerprint_bytes
+from acessilia_toolbox.providers.s3_errors import classify
 from acessilia_toolbox.providers.storage import FailoverArtifactStore, FilesystemArtifactStore
 
 PRIVATE = "PRIVATE_STORAGE_MARKER https://access:secret@private.test/bucket"
@@ -173,6 +174,7 @@ def test_programming_error_with_response_shaped_attributes_cannot_be_hidden(
     with pytest.raises(ToolboxError) as caught:
         invoke(effective, action)
     assert type(caught.value) is ToolboxError and caught.value.__cause__ is error
+    assert caught.value.code == "internal_error" and caught.value.http_status == 500
     assert backup.mock_calls == []
 
 
@@ -217,6 +219,25 @@ def test_driver_control_exceptions_are_not_normalized_or_failed_over(
     with pytest.raises(kind) as caught:
         invoke(FailoverArtifactStore(primary, backup, fallback_mode="local"), action)
     assert caught.value is error and backup.mock_calls == []
+
+
+@pytest.mark.parametrize("code,status,kind,expected", [
+    ("OperationAborted", 409, "conflict", ProviderUnavailableError),
+    ("ConditionalRequestConflict", 409, "conflict", ProviderUnavailableError),
+    ("UnknownConflict", 409, "conflict", ProviderUnavailableError),
+    ("PreconditionFailed", 412, "precondition", ProviderUnavailableError),
+    ("UnknownPrecondition", 412, "precondition", ProviderUnavailableError),
+    # Known permanent service codes keep precedence over conditional statuses.
+    ("AccessDenied", 409, "configuration", ConfigurationError),
+    ("AccessDenied", 412, "configuration", ConfigurationError),
+    ("InvalidRequest", 409, "invalid_request", ProviderExecutionError),
+    ("InvalidRequest", 412, "invalid_request", ProviderExecutionError),
+])
+def test_conditional_codes_and_statuses_share_one_interpretation(
+    code: str, status: int, kind: str, expected: type[ToolboxError],
+) -> None:
+    failure = classify(service_error(code, status))
+    assert (failure.kind, failure.error_type) == (kind, expected)
 
 
 def test_stubber_generated_service_exception_and_actual_missing_subclass() -> None:
@@ -285,6 +306,7 @@ def test_local_destination_error_does_not_trigger_an_s3_read_fallback(
     with pytest.raises(ToolboxError) as caught:
         FailoverArtifactStore(primary, backup).copy_to(ref.artifact_id, FullDisk(), max_bytes=100)
     assert type(caught.value) is ToolboxError and caught.value.__cause__ is error
+    assert caught.value.code == "internal_error" and caught.value.http_status == 500
     assert backup.mock_calls == []
 
 
@@ -300,6 +322,7 @@ def test_malformed_head_metadata_is_a_safe_internal_failure_without_fallback(
     with pytest.raises(ToolboxError) as caught:
         FailoverArtifactStore(primary, backup).stat(ARTIFACT)
     assert type(caught.value) is ToolboxError
+    assert caught.value.code == "internal_error" and caught.value.http_status == 500
     assert PRIVATE not in str(caught.value.to_payload()) and PRIVATE not in caplog.text
     assert not any(record.exc_info for record in caplog.records)
     assert backup.mock_calls == []

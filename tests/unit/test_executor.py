@@ -398,14 +398,15 @@ def test_hot_cache_during_s3_outage(executor, provider, tmp_path, by_reference):
 
 
 @pytest.mark.parametrize("by_reference", [False, True])
-@pytest.mark.parametrize("failure,expected", [
-    ("programming", ToolboxError), ("configuration", ConfigurationError),
-    ("request", ProviderExecutionError),
+@pytest.mark.parametrize("failure,expected,code", [
+    ("programming", ToolboxError, "internal_error"),
+    ("configuration", ConfigurationError, "configuration_error"),
+    ("request", ProviderExecutionError, "provider_execution_failed"),
 ])
 def test_s3_cache_verification_failure_does_not_reexecute_the_provider(
     executor: CapabilityExecutor, provider: StubProvider, tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
-    by_reference: bool, failure: str, expected: type[ToolboxError],
+    by_reference: bool, failure: str, expected: type[ToolboxError], code: str,
 ) -> None:
     primary = s3_store()
     backup = Mock(wraps=FilesystemArtifactStore(tmp_path / "backup"))
@@ -425,6 +426,7 @@ def test_s3_cache_verification_failure_does_not_reexecute_the_provider(
     monkeypatch.setattr(primary._client, "head_object", Mock(side_effect=error))
     with pytest.raises(expected) as caught:
         run(executor)
+    assert type(caught.value) is expected and caught.value.code == code
     assert caught.value.__cause__ is error
     assert len(provider.calls) == 1
     assert json.dumps(cache.data, sort_keys=True) == before
