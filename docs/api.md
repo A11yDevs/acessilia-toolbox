@@ -355,7 +355,13 @@ and operation cleanup.
 This aligns parameter validation only. Full transport, versioned tool naming,
 artifact-reference and structured-error parity remains proposed in
 [ADR-0027](https://github.com/A11yDevs/acessilia/blob/develop/docs/adr/0027-mcp-core-toolbox-contract.md).
-The stdio unknown-tool termination bug remains a separate follow-up, #228.
+Stdio dispatch failures for unknown tools, #228, and unknown capability
+resources, [#242](https://github.com/A11yDevs/acessilia-toolbox/issues/242),
+remain separate follow-ups. Policy-invalid envelope taxonomy,
+[#241](https://github.com/A11yDevs/acessilia-toolbox/issues/241), and
+request-size/work limits for future HTTP MCP ingress,
+[#243](https://github.com/A11yDevs/acessilia-toolbox/issues/243), are also
+tracked separately.
 
 The `parameters` field must contain strictly valid UTF-8 bytes in both accepted
 form encodings: `multipart/form-data` and `application/x-www-form-urlencoded`.
