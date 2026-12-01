@@ -345,7 +345,7 @@ class S3ArtifactStore:
                 if classified.kind == "conflict" and attempt < 2:
                     time.sleep(0.05 * (attempt + 1))
                     continue
-                raise self._failure(exc, "write") from exc
+                raise self._failure(exc, "write", classified) from exc
         return ArtifactRef(
             artifact_id=artifact_id,
             media_type=media_type,
@@ -433,8 +433,11 @@ class S3ArtifactStore:
         )
 
     @classmethod
-    def _failure(cls, exc: Exception, operation: str) -> ToolboxError:
-        classified = classify(exc)
+    def _failure(
+        cls, exc: Exception, operation: str, classified: S3Failure | None = None,
+    ) -> ToolboxError:
+        if classified is None:
+            classified = classify(exc)
         cls._log_failure(exc, operation, classified)
         return classified.error_type(f"object storage {operation} failed")
 
