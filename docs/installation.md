@@ -575,11 +575,11 @@ docker stats --no-stream "$container"
 ```
 
 The Toolbox's `TOOLBOX_MAX_CONCURRENT_EXECUTIONS` is an admission limit per
-API process (default `4`) for the generic capability execution and artifact
-upload routes, not a global MinerU concurrency limit across API replicas or
-direct sidecar callers. Dedicated `/v1/datasets/*` routes are outside this
-admission limit. Size it along with every client's concurrency; start
-measurements with one extraction at a time. Request
+API process (default `4`) for the generic capability execution, artifact upload
+and dedicated dataset routes, not a global MinerU concurrency limit across API
+replicas or direct sidecar callers. Dataset routes are admitted but do not enter
+the named-operation registry. Size it along with every client's concurrency;
+start measurements with one extraction at a time. Request
 cancellation can leave remote extraction running, so a client timeout is not
 proof that MinerU capacity has been released. Core page preflight, dual-mode
 policy and user-visible degradation are tracked in Acessilia #349.
@@ -889,4 +889,4 @@ External providers/storage/cache
 
 ### Execution concurrency
 
-`TOOLBOX_MAX_CONCURRENT_EXECUTIONS` admits owner requests on `POST /v1/capabilities/{id}:execute` and `POST /v1/artifacts` per API process (default: `4`, minimum: `1`). Excess requests receive HTTP 503; clients can retry after capacity becomes available. Dedicated `/v1/datasets/*` routes, VLM chat, CLI and MCP are outside this admission limit; dedicated dataset routes also bypass the named-operation registry. Size this limit for the memory and capacity of the connected providers.
+`TOOLBOX_MAX_CONCURRENT_EXECUTIONS` admits owner requests on `POST /v1/capabilities/{id}:execute`, `POST /v1/artifacts` and every dedicated `/v1/datasets/*` request per API process (default: `4`, minimum: `1`). Excess requests receive HTTP 503; clients can retry after capacity becomes available. Dataset routes remain outside the named-operation registry; VLM chat, CLI and MCP are outside this admission limit. Size this limit for the memory and capacity of the connected providers.
