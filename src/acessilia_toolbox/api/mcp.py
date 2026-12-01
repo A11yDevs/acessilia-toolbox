@@ -19,11 +19,21 @@ from acessilia_toolbox.core.errors import (
     InvalidInputError,
 )
 from acessilia_toolbox.core.executor import CapabilityExecutor
+from acessilia_toolbox.core.parameters import decode_json_object, validate_parameters
 from acessilia_toolbox.core.pddl import domain_fragment, predicates_list
 from acessilia_toolbox.core.provider import ProviderRegistry
 
 TOOLBOX_PREFIX = "acessilia://"
 TOOL_CAPABILITY_PREFIX = "document.structure.extract"
+
+
+def _parse_parameters(value: object) -> dict[str, Any] | None:
+    """Preserve MCP's omitted/empty convention and legacy JSON-string input."""
+    if value is None or (isinstance(value, str) and not value):
+        return None
+    if isinstance(value, str):
+        return decode_json_object(value)
+    return validate_parameters(value)
 
 
 def _tool_from_capability(manifest: dict[str, Any], registered: list[str]) -> dict[str, Any]:
@@ -145,16 +155,10 @@ class ToolboxMCPServer:
         provider = arguments.get("provider")
         raw_params = arguments.get("parameters")
 
-        if not os.path.exists(file_path):
-            return [{"content": [{"type": "text", "text": f"File not found: {file_path}"}]}]
-
         try:
-            if isinstance(raw_params, str):
-                parameters = json.loads(raw_params) if raw_params else None
-            else:
-                parameters = raw_params
-            if parameters is not None and not isinstance(parameters, dict):
-                raise InvalidInputError("parameters must be a JSON object")
+            parameters = _parse_parameters(raw_params)
+            if not os.path.exists(file_path):
+                return [{"content": [{"type": "text", "text": f"File not found: {file_path}"}]}]
             result = self._executor.execute(
                 manifest.id,
                 Path(file_path).read_bytes(),
@@ -188,17 +192,14 @@ class ToolboxMCPServer:
         try:
             controls = {"provider", "parameters", "no_cache"}
             params = {k: v for k, v in arguments.items() if k not in controls}
-            nested = arguments.get("parameters")
-            if isinstance(nested, str):
-                nested = json.loads(nested) if nested else None
+            nested = _parse_parameters(arguments.get("parameters"))
             if nested is not None:
-                if not isinstance(nested, dict):
-                    raise InvalidInputError("parameters must be a JSON object")
                 if params.keys() & nested.keys():
                     raise InvalidInputError(
                         "duplicate flat and nested dataset parameters"
                     )
                 params.update(nested)
+            params = validate_parameters(params)
             result = self._executor.execute(
                 manifest.id,
                 b"{}",
