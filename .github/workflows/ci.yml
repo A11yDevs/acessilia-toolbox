@@ -81,6 +81,39 @@ jobs:
       - name: Reject unexpected skipped tests
         run: python scripts/check_no_skipped_tests.py core-storage-outage-results.xml
 
+  sdk-output-contract:
+    name: Invalid output stops SDK recovery
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: A11yDevs/acessilia
+          # Coordinated output-error classification and ADR-0040, Core PR #1044.
+          ref: 99c5f5658e87b70c33e5fb6854f4a41a321dd9db
+          path: .sdk-source
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Install isolated Toolbox and SDK environments
+        run: |
+          python -m venv .toolbox-output-venv
+          .toolbox-output-venv/bin/python -m pip install ".[api]" pytest
+          python -m venv .sdk-output-venv
+          .sdk-output-venv/bin/python -m pip install ./.sdk-source/libs/docstruct ./.sdk-source/libs/sdk
+      - name: Test real HTTP output failures and attempt counts
+        env:
+          ACESSILIA_SDK_PYTHON: ${{ github.workspace }}/.sdk-output-venv/bin/python
+        run: >-
+          .toolbox-output-venv/bin/python -m pytest tests/cross_project/test_output_contract.py
+          -v --junitxml=sdk-output-results.xml
+      - name: Reject unexpected skipped tests
+        run: python scripts/check_no_skipped_tests.py sdk-output-results.xml
+
   # During BHS a release branch only takes bug fixes (CONTRIBUTING.md, 5.1);
   # features, improvements and refactorings keep going to develop.
   release-scope:
@@ -158,6 +191,7 @@ jobs:
           python -m pytest tests/integration/test_n12_readiness.py
           tests/integration/test_artifact_persistence.py
           tests/integration/test_public_error_boundaries.py
+          tests/integration/test_output_validation_boundaries.py
           tests/integration/test_multipart_parameters.py
           tests/integration/test_parameter_form_review.py
           tests/integration/test_storage_readiness.py tests/integration/test_n06_readiness.py

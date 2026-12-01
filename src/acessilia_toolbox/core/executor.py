@@ -20,6 +20,7 @@ from acessilia_toolbox.core.artifact import (
 from acessilia_toolbox.core.capability import CapabilityRegistry
 from acessilia_toolbox.core.dispatch import AdapterFactory, invoke_provider, resolve_provider
 from acessilia_toolbox.core.errors import (
+    ConfigurationError,
     InvalidInputError,
     ProviderTimeoutError,
     ProviderUnavailableError,
@@ -28,6 +29,7 @@ from acessilia_toolbox.core.execution_cache import read_cached, write_cached
 from acessilia_toolbox.core.execution_input import prepare_execution_input
 from acessilia_toolbox.core.input_memory import check_in_memory_size, read_in_memory
 from acessilia_toolbox.core.operations import Operation, ensure_not_cancelled
+from acessilia_toolbox.core.output_validation import OutputValidator
 from acessilia_toolbox.core.provider import ProviderRegistry
 from acessilia_toolbox.core.request_validation import validate_input
 from acessilia_toolbox.core.result_builder import CapabilityResult, build_result
@@ -42,12 +44,16 @@ class CapabilityExecutor:
         *,
         cache: ExecutionCache | None = None,
         store: ArtifactStore | None = None,
+        output_validation: OutputValidator | None = None,
     ) -> None:
         self._capabilities = capabilities
         self._providers = providers
         self._adapter_factory = adapter_factory
         self._cache = cache or NullCache()
         self._store = store
+        self.output_validation = (
+            output_validation if output_validation is not None else OutputValidator()
+        )
 
     def execute(
         self,
@@ -74,6 +80,12 @@ class CapabilityExecutor:
         dispatch = resolve_provider(
             self._providers, self._adapter_factory, manifest.id, provider_id
         )
+        try:
+            self.output_validation.prepare(manifest, dispatch.descriptor.id)
+        except ConfigurationError:
+            ensure_not_cancelled(operation)
+            raise
+        ensure_not_cancelled(operation)
         prepared = prepare_execution_input(
             payload,
             manifest=manifest,
@@ -92,6 +104,10 @@ class CapabilityExecutor:
                 prepared.cache_key,
                 store=self._store,
                 allow_inline_json=not manifest.output.by_reference,
+                validate_document=lambda result: self.output_validation.check(
+                    manifest, dispatch.descriptor.id, result.document, source="cache",
+                    operation=operation,
+                ).document,
             )
             if cached is not None:
                 ensure_not_cancelled(operation)
@@ -124,6 +140,7 @@ class CapabilityExecutor:
             orientation=prepared.orientation,
             cache_key=prepared.cache_key,
             operation=operation,
+            output_validation=self.output_validation,
         )
 
         ensure_not_cancelled(operation)

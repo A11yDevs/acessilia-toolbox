@@ -96,6 +96,33 @@
                 }
             }
         },
+        "/v1/diagnostics/output-validation": {
+            "get": {
+                "tags": [
+                    "diagnostics"
+                ],
+                "summary": "Output Validation Diagnostics",
+                "description": "Process-local, payload-free counters for observe/enforce rollout.",
+                "operationId": "output_validation_diagnostics_v1_diagnostics_output_validation_get",
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OutputValidationSnapshot"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ]
+            }
+        },
         "/v1/capabilities": {
             "get": {
                 "tags": [
@@ -215,6 +242,16 @@
                             }
                         },
                         "description": "Unsupported Media Type"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
                     },
                     "502": {
                         "content": {
@@ -390,6 +427,16 @@
                         },
                         "description": "Unsupported Media Type"
                     },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    },
                     "502": {
                         "content": {
                             "application/json": {
@@ -541,6 +588,16 @@
                             }
                         },
                         "description": "Unsupported Media Type"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
                     },
                     "502": {
                         "content": {
@@ -709,6 +766,16 @@
                         },
                         "description": "Unsupported Media Type"
                     },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    },
                     "502": {
                         "content": {
                             "application/json": {
@@ -842,6 +909,16 @@
                         },
                         "description": "Unsupported Media Type"
                     },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    },
                     "502": {
                         "content": {
                             "application/json": {
@@ -958,6 +1035,16 @@
                             }
                         },
                         "description": "Unsupported Media Type"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
                     },
                     "502": {
                         "content": {
@@ -1109,6 +1196,16 @@
                         },
                         "description": "Unsupported Media Type"
                     },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    },
                     "502": {
                         "content": {
                             "application/json": {
@@ -1225,6 +1322,16 @@
                             }
                         },
                         "description": "Unsupported Media Type"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
                     },
                     "502": {
                         "content": {
@@ -3109,6 +3216,88 @@
                     "cancel_requested"
                 ],
                 "title": "OperationCancelResponse"
+            },
+            "OutputValidationPoint": {
+                "properties": {
+                    "capability": {
+                        "type": "string",
+                        "title": "Capability"
+                    },
+                    "provider": {
+                        "type": "string",
+                        "title": "Provider"
+                    },
+                    "schema": {
+                        "type": "string",
+                        "title": "Schema"
+                    },
+                    "source": {
+                        "type": "string",
+                        "enum": [
+                            "fresh",
+                            "cache"
+                        ],
+                        "title": "Source"
+                    },
+                    "outcome": {
+                        "type": "string",
+                        "enum": [
+                            "valid",
+                            "invalid",
+                            "exempt",
+                            "schema_error"
+                        ],
+                        "title": "Outcome"
+                    },
+                    "count": {
+                        "type": "integer",
+                        "minimum": 0.0,
+                        "title": "Count"
+                    }
+                },
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                    "capability",
+                    "provider",
+                    "schema",
+                    "source",
+                    "outcome",
+                    "count"
+                ],
+                "title": "OutputValidationPoint"
+            },
+            "OutputValidationSnapshot": {
+                "properties": {
+                    "mode": {
+                        "type": "string",
+                        "enum": [
+                            "observe",
+                            "enforce"
+                        ],
+                        "title": "Mode"
+                    },
+                    "metric": {
+                        "type": "string",
+                        "const": "toolbox_output_validation_total",
+                        "title": "Metric"
+                    },
+                    "points": {
+                        "items": {
+                            "$ref": "#/components/schemas/OutputValidationPoint"
+                        },
+                        "type": "array",
+                        "title": "Points"
+                    }
+                },
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                    "mode",
+                    "metric",
+                    "points"
+                ],
+                "title": "OutputValidationSnapshot"
             },
             "ProviderHealth": {
                 "properties": {
