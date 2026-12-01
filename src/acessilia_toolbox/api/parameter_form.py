@@ -24,7 +24,7 @@ def _uses_utf8(content_type: str) -> bool:
         return True
     try:
         return codecs.lookup(charset.decode("ascii")).name == "utf-8"
-    except (LookupError, UnicodeError):
+    except (LookupError, ValueError):
         return False
 
 
@@ -76,6 +76,12 @@ class ParameterFormRoute(APIRoute):
                     form = await parser.parse()
             except MultiPartException as exc:
                 raise HTTPException(status_code=400, detail=exc.message) from exc
+            except ValueError as exc:
+                # Match FastAPI's body-parse refusal for malformed declarations
+                # (for example a NUL in an envelope charset) without echoing it.
+                raise HTTPException(
+                    status_code=400, detail="There was an error parsing the body",
+                ) from exc
             # Cache the parsed form exactly as Request.form() does. FastAPI then
             # reuses it for binding and retains its usual UploadFile cleanup.
             request._form = form

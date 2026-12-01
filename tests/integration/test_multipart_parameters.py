@@ -70,6 +70,7 @@ def test_valid_parameter_text_reaches_execution_unchanged(client, monkeypatch, n
     (b'{"PRIVATE":"x"}', {"envelope_charset": "unknown-private-charset"}, "charset"),
     (b'{"PRIVATE":"x"}', {"part_type": "application/json; charset=iso-8859-1"}, "charset"),
     (b'{"PRIVATE":"x"}', {"part_type": "application/json; charset=unknown-private"}, "charset"),
+    (b'{"PRIVATE":"x"}', {"part_type": 'application/json; charset="utf-8\x00"'}, "charset"),
     (b'{"PRIVATE":"x"}', {"envelope_charset": "latin-1",
                            "part_type": "application/json; charset=utf-8"}, "charset"),
     (b'{"PRIVATE":"x"}', {"envelope_charset": "utf-8",
@@ -204,6 +205,18 @@ def test_parameter_part_size_limit_still_precedes_json_decoding(client):
     response = invoke(client, json.dumps({"x": "a" * (1024 * 1024)}).encode())
     assert response.status_code == 400
     assert "maximum size" in response.json()["detail"]
+    assert client.app.state.test_calls == []
+
+
+def test_malformed_envelope_charset_keeps_the_framework_body_parse_refusal(client):
+    from fastapi.testclient import TestClient
+
+    body, content_type = multipart(b"{}", envelope_charset='"utf-8\x00"')
+    response = TestClient(client.app, raise_server_exceptions=False).post(
+        ENDPOINT, content=body, headers={**HEADERS, "Content-Type": content_type},
+    )
+    assert response.status_code == 400
+    assert response.json() == {"detail": "There was an error parsing the body"}
     assert client.app.state.test_calls == []
 
 
