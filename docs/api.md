@@ -354,11 +354,17 @@ decoding. Stdio permits 67 container levels to account for the request,
 interactive argument objects allow 65. Tool parameters are still limited to
 64 levels after extraction/merging. This is a post-decoding bound; Python
 decoder recursion/number limits are converted to controlled errors as well.
-Malformed/ambiguous envelope JSON returns a sanitized `-32700` parse error
-with null id; a non-object or invalid request envelope returns `-32600`.
-Shape refusals preserve a valid decoded request id when available; an invalid
-id becomes null. Unsupported RPC parameter shapes return `-32602`.
-Stdio continues with subsequent lines after these parsing/shape refusals.
+Malformed envelope JSON returns a sanitized `-32700` parse error with null id;
+a non-object or invalid request envelope returns `-32600`. A syntactically
+valid envelope refused by the shared parameter policy (duplicate keys,
+non-finite numbers or overflow, invalid decoded Unicode, excessive nesting or a
+decoder number limit) returns `-32602` Invalid params with a whitelisted
+`data.reason` and null id. Shape refusals preserve a valid decoded request id
+when available; an invalid id becomes null. Unsupported RPC parameter shapes
+return `-32602` without reflecting values. Stdio continues with subsequent
+lines after these parsing/policy/shape refusals. Compatibility: an envelope
+that parsed but was rejected by this policy previously returned `-32700`; it
+now returns `-32602`. Malformed JSON remains `-32700`.
 Parameter failures inside tools keep the existing `Error:` text result; CLI
 uses `invalid_input` and exit code 1. REST keeps its `400 invalid_input` response
 and operation cleanup.
