@@ -337,9 +337,16 @@ strings. All paths use these rules:
   surrogate pairs and escaped controls (such as `\u0000`) are accepted; unpaired
   surrogates, a leading BOM and literal invalid JSON/control characters are
   refused. Unicode is preserved without normalization.
-- Nesting is limited to 64 decoded object/array containers on any path, counting
-  the root object. Decoder recursion failures also produce a controlled refusal.
-  This is a post-decoding bound, not a pre-decoding work or general memory limit.
+- Encoded parameter text is limited to 1 MiB (1,048,576 UTF-8 bytes) before
+  decoding. Nesting is limited to 64 decoded object/array containers on any
+  path, counting the root object. Decoded traversal is limited to 100,000
+  values, including repeated visits to a shared subtree. Decoder recursion
+  failures also produce a controlled refusal.
+- The byte limit is checked before parsing; depth and value limits apply after
+  decoding. The decoder materializes the document, so transport framing, request
+  buffers and process memory remain separate limits. Depth is not presented as a
+  general DoS or memory guarantee, and the value budget bounds traversal work,
+  not allocation inside the decoder.
 
 Text decoding rejects duplicate keys while the original pairs are available.
 Already-decoded MCP objects are checked for finite values, UTF-8-encodable
@@ -352,8 +359,12 @@ The stdio JSON-RPC envelope and interactive argument JSON also use strict
 decoding. Stdio permits 67 container levels to account for the request,
 `params` and `arguments` wrappers around a 64-level parameter object;
 interactive argument objects allow 65. Tool parameters are still limited to
-64 levels after extraction/merging. This is a post-decoding bound; Python
-decoder recursion/number limits are converted to controlled errors as well.
+64 levels after extraction/merging. The 1 MiB encoded limit applies to the
+entire stdio line, and the 100,000-value traversal budget applies to the
+decoded envelope. Any HTTP MCP ingress must enforce an equivalent request-body
+limit before parsing and then use this shared policy; depth alone is not a
+request-size or work bound. Python decoder recursion/number limits are
+converted to controlled errors as well.
 Malformed/ambiguous envelope JSON returns a sanitized `-32700` parse error
 with null id; a non-object or invalid request envelope returns `-32600`.
 Shape refusals preserve a valid decoded request id when available; an invalid
@@ -429,8 +440,8 @@ After authentication, operation scope and admission checks, parameters are
 validated once before input hashing or artifact retrieval. Refused parameters
 return `400 invalid_input` before provider execution. The existing `details`
 object gives a safe `reason`: `object`, `duplicate_keys`, `non_finite`, `unicode`,
-`charset` (unsupported wire charset), `depth`, `syntax` or a decoder `number`
-limit. Syntax errors also give numeric
+`charset` (unsupported wire charset), `bytes`, `depth`, `nodes`, `syntax` or a
+decoder `number` limit. Syntax errors also give numeric
 `line`/`column`; no raw values or field names are reflected. A preparation
 refusal releases the owner's operation entry and execution slot,
 allowing a corrected retry with the same identifiers. An invalid joining attempt
@@ -448,7 +459,8 @@ change as part of this parameter-policy correction.
 
 Compatibility: earlier unnamed requests could tolerate duplicate keys,
 non-finite numbers or invalid Unicode, and nesting behavior depended on the
-interpreter. Those inputs now receive 400 consistently. Valid existing objects
+interpreter. Parameter text and decoded traversal now also have encoded-byte
+and value budgets. Those inputs now receive 400 consistently. Valid existing objects
 keep their meaning; capability schemas, cache keys and uploaded document
 contracts are unchanged.
 
