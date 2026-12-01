@@ -36,22 +36,53 @@ allocation counts vary by interpreter and scheduling.
 | Case | Before | With default budgets |
 |---|---:|---:|
 | Small results, entries retained | 64 | 64 |
-| Small results, retained Python bytes | 464,906 | 333,730 |
+| Small results, retained Python bytes | 464,906 | 334,014 |
 | Structured results, entries retained | 64 | 56 |
 | Structured results, retained Python bytes | 71,210,010 | 33,419,642 |
-| Structured results, peak Python bytes | 72,378,930 | 36,313,397 |
-| Errors, retained Python bytes | 33,575,500 | 21,520 |
+| Structured results, peak Python bytes | 72,378,930 | 36,994,112 |
+| Errors, retained Python bytes | 33,575,500 | 21,432 |
 | Async waiters accepted / refused | 256 / 0 | 16 / 240 |
-| Waiter experiment, peak Python bytes | 352,632 | 483,797 |
+| Waiter experiment, peak Python bytes | 352,632 | 484,213 |
 | Upload hashes accepted / refused | 16 / 0 | 8 / 8 |
 | Peak hash workers | 16 | 8 |
-| Upload experiment, peak Python bytes | 28,387,347 | 17,745,226 |
+| Upload experiment, peak Python bytes | 28,387,347 | 17,771,395 |
 
 Waiter refusals themselves allocate short-lived exceptions/tasks: the experiment
 creates all 256 callers, so its total peak does **not** decrease. The registry
 bounds admitted waiting work; it does not limit incoming HTTP connections or the
 memory of refused callers. Likewise, serialization may allocate temporary
 objects; the 32 MiB budget measures retained JSON payloads, not RSS.
+
+## Serialization responsiveness
+
+The script also compares direct registry capture, capture through `run_blocking`
+(the REST success path), and synchronous replay restoration. Each case has three
+repetitions, with a 1 ms asynchronous heartbeat running throughout the work. This
+separate experiment does not use `tracemalloc`; work duration is the median and
+loop delay is the maximum heartbeat lateness across the repetitions. Responses
+are constructed before timing. The larger response has 16,384 blocks and
+4,696,867 compact wire bytes.
+
+| Wire bytes | Work | Median work (ms) | Maximum loop delay (ms) |
+|---:|---|---:|---:|
+| 584,003 | Direct capture | 27.6 | 28.1 |
+| 584,003 | Worker capture | 27.7 | 12.8 |
+| 584,003 | Replay restoration | 2.4 | 1.9 |
+| 4,696,867 | Direct capture | 236.1 | 236.9 |
+| 4,696,867 | Worker capture | 305.0 | 54.6 |
+| 4,696,867 | Replay restoration | 31.5 | 30.7 |
+
+Capture now prepares snapshots outside the global registry lock and publishes
+only after its final cancellation check. REST success capture runs in the draining
+worker wrapper while the owner keeps its execution slot, bounding concurrent
+capture by `TOOLBOX_MAX_CONCURRENT_EXECUTIONS`. Worker capture improves loop
+responsiveness in this sample without reducing total work time. GIL contention,
+synchronous replay/error capture and final HTTP serialization remain; this is
+not an event-loop latency guarantee or a production service SLO. Contention tests
+also verify unrelated begin/cancel calls during capture, and HTTP tests verify
+logical cancellation/disconnect without early slot release. Further replay/CPU
+work is [#232](https://github.com/A11yDevs/acessilia-toolbox/issues/232); low-cardinality
+pressure/latency instrumentation is [#233](https://github.com/A11yDevs/acessilia-toolbox/issues/233).
 
 ## Initial policy and verification
 

@@ -13,6 +13,7 @@ Calls without operation headers retain their existing independent execution path
 
 This enforces the retry invariant of accepted
 [ADR-0019](https://github.com/A11yDevs/acessilia/blob/develop/docs/adr/0019-operation-identifiers-and-cancellation.md)
+as amended by [ADR-0035](https://github.com/A11yDevs/acessilia/blob/develop/docs/adr/0035-cancellation-publication-boundary.md)
 and fixes [#173](https://github.com/A11yDevs/acessilia-toolbox/issues/173).
 It adds no capability version, public field, error code, storage or workflow
 state. The process-local registry retains only a private digest alongside the
@@ -80,8 +81,9 @@ capacity. Retries attached before the identity was sealed can receive that
 preparation refusal regardless of their input. Once released, a later request
 can become the owner and needs a new slot. Once handed off, success or failure is
 retained because work may have occurred. An identical retry receives that outcome;
-a changed retry is refused. Cancellation keeps the existing cooperative semantics and terminal id;
-it cannot turn a cancelled operation into new work.
+a changed retry is refused. Cancellation keeps the existing cooperative semantics
+and terminal id; while that entry is retained, a retry cannot turn a cancelled
+operation into new work. Eviction, expiry or restart ends that guarantee.
 
 The terminal transition under the registry lock determines the owner's response
 as well as retries: cancellation that wins returns `409 operation_cancelled` and
@@ -103,7 +105,7 @@ process-local guarantee.
 The operation's commit boundary is its terminal transition under the registry
 lock, not the first artifact write. If cancellation wins, the owner and matching
 retries receive `409 operation_cancelled`; the registry retains no successful
-result and does not start the provider again. If success commits first, a later
+result and, while that entry is retained, does not start the provider again. If success commits first, a later
 cancel request leaves that finished outcome intact.
 
 Artifact storage, cache writes and that transition are separate operations, not
@@ -128,7 +130,7 @@ REST still arbitrates the terminal outcome under the registry lock.
 | During JSON storage | That write may finish; later binary/cache writes are suppressed once cancellation is observed. |
 | During/between binary outputs | Completed/in-flight objects remain; subsequent writes stop at the next check. No partial successful response is returned. |
 | During a cache write | Its value may remain; the cancelled operation still withholds its result. |
-| After successful terminal commit | The finished result remains available to its owner and matching retries. |
+| After successful terminal commit | The owner and already-attached retries receive the finished result; later matching retries can replay it while the entry is retained. |
 
 No cancellation handler deletes output objects, metadata or cache entries to
 simulate rollback. Content and cache keys may be shared by other operations,
@@ -174,7 +176,7 @@ production throughput estimates.
 Terminal entries are evicted oldest-completion-first when either retention
 budget is exceeded. Expiry is lazy: registry access/completion prunes expired
 entries; an idle process has no cleanup timer. Running owners are never evicted.
-If a successful result cannot be serialized or exceeds the entire byte budget,
+If a successful result cannot be serialized/restored or exceeds the entire byte budget,
 the owner and retries already holding that operation receive it, but its id is
 immediately forgotten. Eviction/expiry does not invalidate an already-attached
 retry's outcome. A later cancel for a forgotten id returns 404, and a later
@@ -182,11 +184,29 @@ execution with that id can become a new owner. **No minimum replay window is
 guaranteed**, including for cancellation outcomes under retention pressure.
 
 Retained successes are JSON snapshots, restored into independent response
-objects for each retry. Failures retain sanitized snapshots of at most 4 KiB,
+objects for each retry. Model snapshots use aliases and a checked round trip;
+models with required excluded fields or incompatible validation/serialization
+aliases are delivered transiently instead of being retained. If a later replay
+restoration unexpectedly fails, it returns the existing `502 provider_execution_failed`
+without rerunning execution. Failures retain sanitized snapshots of at most 4 KiB,
 never exception instances, tracebacks, causes or arbitrary attributes. Ordinary
 central `ToolboxError` payloads keep their code/status/message/details; oversized
-or non-JSON details are omitted with a bounded message. Unexpected exceptions
-replay a generic 500 failure. The owner still receives its original failure.
+or non-JSON details are omitted while preserving a message that fits the budget.
+If the message or capture itself cannot be retained, a small generic typed error
+is used. Unexpected exceptions replay a generic 500 failure. The owner still
+receives its original failure.
+
+Optional replay capture runs before terminal publication and outside the registry
+lock. Capture failures, including allocation errors, use the transient-success or
+typed-error fallback. A control exception publishes a bounded interrupted outcome
+and still reaches its owner runtime. The final locked publication rechecks
+cancellation, updates retention accounting and wakes both waiter paths. Successful
+result capture runs in the draining worker wrapper, with the owner retaining
+its execution slot through publication. Thus capture concurrency is bounded by
+`TOOLBOX_MAX_CONCURRENT_EXECUTIONS`; a disconnected owner cannot release that
+slot while capture still runs. Error capture and replay restoration remain
+synchronous on the REST event loop. Worker GIL contention and final HTTP response
+serialization also remain; these limits are not a latency guarantee.
 
 A retry takes a join admission slot **before** identity preparation and releases
 it after replay, refusal or disconnect. Preparation takes its own nonblocking

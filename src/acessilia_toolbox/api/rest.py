@@ -181,8 +181,9 @@ async def _join_operation(operation: Operation, request: Request, fingerprint: s
         raise OperationCancelledError(
             "operation was cancelled", operation_id=operation.operation_id
         )
-    if operation.error is not None:
-        raise operation.error
+    error = operation.error
+    if error is not None:
+        raise error
     return operation.result
 
 
@@ -435,7 +436,10 @@ async def execute_capability(
                 operation=operation,
             )
         ensure_not_cancelled(operation)
-        _commit_success(request, operation, response)
+        if operation is not None:
+            # The owner keeps its execution slot until snapshot work drains.
+            # This bounds serialization concurrency without blocking the loop.
+            await run_blocking(_commit_success, request, operation, response)
         return response
     except BaseException as exc:
         if owner:
@@ -609,7 +613,8 @@ async def store_artifact(
         )
         reference = reference_of(stored)
         ensure_not_cancelled(operation)
-        _commit_success(request, operation, reference)
+        if operation is not None:
+            await run_blocking(_commit_success, request, operation, reference)
         return reference
     except BaseException as exc:
         if owner:

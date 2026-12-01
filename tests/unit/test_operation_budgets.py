@@ -22,6 +22,7 @@ from acessilia_toolbox.core.errors import (
     OperationNotFoundError,
     ProviderUnavailableError,
 )
+from acessilia_toolbox.core.operation_retention import ResultSnapshot
 from acessilia_toolbox.core.operations import Operation, OperationRegistry
 from acessilia_toolbox.providers.storage import FilesystemArtifactStore
 
@@ -210,8 +211,13 @@ def test_preparation_refusal_does_not_poison_operation_id(
 
 
 @pytest.mark.parametrize("route", ["execute", "store"])
+@pytest.mark.parametrize("capture_fault", [False, True])
 def test_join_refusal_and_disconnect_recover_while_provider_slots_are_full(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, route: str
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    route: str,
+    capture_fault: bool,
 ) -> None:
     registry = OperationRegistry(max_joiners=1, max_total_joiners=1, max_preparations=2)
     client.app.state.operations = registry
@@ -222,6 +228,13 @@ def test_join_refusal_and_disconnect_recover_while_provider_slots_are_full(
     original = getattr(runner, method)
     entered, release = threading.Event(), threading.Event()
     calls = 0
+
+    if capture_fault:
+
+        def broken(*args: Any, **kwargs: Any) -> None:
+            raise MemoryError("snapshot capture failed")
+
+        monkeypatch.setattr(ResultSnapshot, "capture", broken)
 
     def blocked(*args: Any, **kwargs: Any) -> Any:
         nonlocal calls
@@ -316,3 +329,32 @@ def test_environment_budgets_are_applied_and_invalid_values_refuse_startup(
     monkeypatch.setenv("TOOLBOX_OPERATION_TTL_SECONDS", "nonsense")
     with pytest.raises(ConfigurationError, match="TOOLBOX_OPERATION_TTL_SECONDS"):
         OperationRegistry.from_env()
+
+
+def test_every_environment_budget_reaches_its_runtime_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = {
+        "TOOLBOX_OPERATION_MAX_TERMINAL_ENTRIES": 2,
+        "TOOLBOX_OPERATION_MAX_TERMINAL_BYTES": 300,
+        "TOOLBOX_OPERATION_TTL_SECONDS": 7,
+        "TOOLBOX_OPERATION_MAX_JOINERS": 3,
+        "TOOLBOX_OPERATION_MAX_TOTAL_JOINERS": 5,
+        "TOOLBOX_OPERATION_MAX_PREPARATIONS": 4,
+    }
+    for variable, value in settings.items():
+        monkeypatch.setenv(variable, str(value))
+    registry = OperationRegistry.from_env()
+    # Configuration wiring is distinct from the pressure tests of each policy.
+    assert (
+        registry._max_terminal_entries,
+        registry._max_terminal_bytes,
+        registry._ttl_seconds,
+        registry._max_joiners,
+        registry._max_total_joiners,
+    ) == (2, 300, 7, 3, 5)
+    with ExitStack() as stack:
+        for _ in range(4):
+            stack.enter_context(registry.preparing())
+        with pytest.raises(ProviderUnavailableError), registry.preparing():
+            pytest.fail("environment preparation limit ignored")

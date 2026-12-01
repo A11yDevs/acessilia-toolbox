@@ -13,10 +13,12 @@ import platform
 import sys
 import tempfile
 import threading
+import time
 import tracemalloc
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -203,6 +205,50 @@ async def uploads() -> dict[str, int]:
     }
 
 
+async def serialization_latency(blocks: int, mode: str) -> dict[str, Any]:
+    """Compare caller-loop work with the worker path, including GIL contention."""
+    result = response(blocks)
+    durations: list[float] = []
+    delays: list[float] = []
+    for _ in range(3):
+        registry = OperationRegistry()
+        operation, _ = registry.begin(
+            "latency", task_id="bench", attempt_id=None, capability_id="demo.run"
+        )
+        if mode == "replay":
+            registry.finish(operation, "finished", result=result)
+        stopped = asyncio.Event()
+
+        async def heartbeat(stopped: asyncio.Event) -> None:
+            while not stopped.is_set():
+                start = time.perf_counter()
+                await asyncio.sleep(0.001)
+                delays.append(max(0, time.perf_counter() - start - 0.001) * 1000)
+
+        pending = asyncio.create_task(heartbeat(stopped))
+        await asyncio.sleep(0)
+        start = time.perf_counter()
+        try:
+            if mode == "worker":
+                await run_blocking(registry.finish, operation, "finished", result=result)
+            elif mode == "replay":
+                _ = operation.result
+            else:
+                registry.finish(operation, "finished", result=result)
+            durations.append((time.perf_counter() - start) * 1000)
+            await asyncio.sleep(0.001)
+        finally:
+            stopped.set()
+            await pending
+    return {
+        "blocks": blocks,
+        "wire_bytes": len(result.model_dump_json().encode()),
+        "mode": mode,
+        "median_work_ms": median(durations),
+        "max_loop_delay_ms": max(delays),
+    }
+
+
 async def main() -> None:
     result = {
         "python": platform.python_version(),
@@ -212,6 +258,11 @@ async def main() -> None:
         "frame_errors": retention("error-8MiB-frame", 4),
         "waiters": await waiters(),
         "uploads": await uploads(),
+        "serialization_latency": [
+            await serialization_latency(blocks, mode)
+            for blocks in [2048, 16384]
+            for mode in ["direct", "worker", "replay"]
+        ],
     }
     print(json.dumps(result, indent=2))
 

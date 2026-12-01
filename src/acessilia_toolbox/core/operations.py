@@ -61,6 +61,17 @@ OperationState = Literal[
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$")
 _TERMINAL = frozenset({"cancelled", "finished", "failed"})
 
+# Explicit names also let the .env.example completeness guard inspect settings
+# read through the shared parser below.
+OPERATION_ENV_DEFAULTS = {
+    "TOOLBOX_OPERATION_MAX_TERMINAL_ENTRIES": 64,
+    "TOOLBOX_OPERATION_MAX_TERMINAL_BYTES": 32 * 1024 * 1024,
+    "TOOLBOX_OPERATION_TTL_SECONDS": 900,
+    "TOOLBOX_OPERATION_MAX_JOINERS": 16,
+    "TOOLBOX_OPERATION_MAX_TOTAL_JOINERS": 128,
+    "TOOLBOX_OPERATION_MAX_PREPARATIONS": 8,
+}
+
 
 @dataclass
 class Operation:
@@ -159,20 +170,19 @@ class OperationRegistry:
 
     @classmethod
     def from_env(cls) -> OperationRegistry:
-        def setting(name: str, default: int) -> int:
-            variable = f"TOOLBOX_OPERATION_{name.upper()}"
+        def setting(variable: str) -> int:
             try:
-                return int(os.environ.get(variable, str(default)))
+                return int(os.environ.get(variable, str(OPERATION_ENV_DEFAULTS[variable])))
             except ValueError as exc:
                 raise ConfigurationError(f"{variable} must be a positive integer") from exc
 
         return cls(
-            max_terminal_entries=setting("max_terminal_entries", 64),
-            max_terminal_bytes=setting("max_terminal_bytes", 32 * 1024 * 1024),
-            ttl_seconds=setting("ttl_seconds", 900),
-            max_joiners=setting("max_joiners", 16),
-            max_total_joiners=setting("max_total_joiners", 128),
-            max_preparations=setting("max_preparations", 8),
+            max_terminal_entries=setting("TOOLBOX_OPERATION_MAX_TERMINAL_ENTRIES"),
+            max_terminal_bytes=setting("TOOLBOX_OPERATION_MAX_TERMINAL_BYTES"),
+            ttl_seconds=setting("TOOLBOX_OPERATION_TTL_SECONDS"),
+            max_joiners=setting("TOOLBOX_OPERATION_MAX_JOINERS"),
+            max_total_joiners=setting("TOOLBOX_OPERATION_MAX_TOTAL_JOINERS"),
+            max_preparations=setting("TOOLBOX_OPERATION_MAX_PREPARATIONS"),
         )
 
     @contextlib.contextmanager
@@ -368,28 +378,8 @@ class OperationRegistry:
         result: Any = None,
         error: BaseException | None = None,
     ) -> OperationState:
-        """Commit and return the authoritative terminal decision under the lock."""
-        with self._lock:
-            if operation.terminal:
-                return operation.state
-            if operation.cancel_event.is_set() or isinstance(error, OperationCancelledError):
-                state = "cancelled"
-            operation.state = state
-            operation.finished_at = time.time()
-            if state == "finished":
-                operation._result = ResultSnapshot.capture(result, self._max_terminal_bytes)
-                if operation._result is None:
-                    # Deliver the owner's response to already-attached callers,
-                    # but never retain an oversized/unserializable result by id.
-                    operation._transient_result = result
-                    self._operations.pop(operation.operation_id, None)
-            else:
-                operation._error = ErrorSnapshot.capture(_retained_error(operation, error))
-            if self._operations.get(operation.operation_id) is operation:
-                self._retain(operation)
-            self._signal(operation)
-            self._signal(operation, request_ready=True)
-            return state
+        """Prepare optional replay outside the lock, then arbitrate and publish atomically."""
+        return self._complete(operation, state, result=result, error=error)
 
     def release(self, operation: Operation, *, error: BaseException) -> None:
         """Finish an operation refused before execution without retaining its id.
@@ -402,21 +392,85 @@ class OperationRegistry:
         the error. A cancel still wins: the id stays terminal as ``cancelled``
         so a retry does not start work after the cancel.
         """
+        self._complete(operation, "failed", error=error, preparation=True)
+
+    def _complete(
+        self,
+        operation: Operation,
+        state: Literal["cancelled", "finished", "failed"],
+        *,
+        result: Any = None,
+        error: BaseException | None = None,
+        preparation: bool = False,
+    ) -> OperationState:
         with self._lock:
             if operation.terminal:
-                return
-            cancelled = operation.cancel_event.is_set()
-            operation.state = "cancelled" if cancelled else "failed"
-            operation.finished_at = time.time()
-            operation._error = ErrorSnapshot.capture(
-                _retained_error(operation, error, preparation=True)
+                return operation.state
+            if operation.cancel_event.is_set() or isinstance(error, OperationCancelledError):
+                state = "cancelled"
+
+        result_snapshot = None
+        error_snapshot = None
+        interruption = None
+        normalized = None
+        try:
+            if state == "finished":
+                result_snapshot = ResultSnapshot.capture(result, self._max_terminal_bytes)
+            elif state != "cancelled":
+                normalized = _retained_error(operation, error, preparation=preparation)
+                error_snapshot = ErrorSnapshot.capture(normalized)
+        except Exception:
+            # Capture can itself fail (including MemoryError). Optional replay
+            # must not change a produced success or strand a terminal owner.
+            if state != "finished":
+                error_snapshot = ErrorSnapshot.fallback(normalized)
+        except BaseException as exc:
+            # Publish a bounded unknown/refused outcome before propagating a
+            # control exception to its owner. Never retain the exception itself.
+            interruption = exc
+            state = "failed"
+            error_snapshot = ErrorSnapshot.fallback(
+                _retained_error(operation, exc, preparation=preparation)
             )
-            self._signal(operation)
-            self._signal(operation, request_ready=True)
-            if not cancelled:
-                self._operations.pop(operation.operation_id, None)
-                return
-            self._retain(operation)
+
+        with self._lock:
+            if not operation.terminal:
+                # Cancellation can arrive during capture. Only this final
+                # locked decision authorizes success, not the earlier snapshot.
+                if operation.cancel_event.is_set() or isinstance(error, OperationCancelledError):
+                    state = "cancelled"
+                if state == "cancelled":
+                    result_snapshot = None
+                    # Registry ids are validated ASCII without JSON delimiters;
+                    # cancellation publication needs no fallible serializer.
+                    error_snapshot = ErrorSnapshot(
+                        b'{"message":"operation was cancelled","details":{"operation_id":"'
+                        + operation.operation_id.encode("ascii")
+                        + b'"}}',
+                        OperationCancelledError,
+                    )
+                operation._result = result_snapshot
+                operation._error = error_snapshot
+                operation._transient_result = (
+                    result if state == "finished" and result_snapshot is None else None
+                )
+                operation.finished_at = time.time()
+                if self._operations.get(operation.operation_id) is operation:
+                    if (preparation and state != "cancelled") or (
+                        state == "finished" and result_snapshot is None
+                    ):
+                        self._operations.pop(operation.operation_id)
+                    else:
+                        self._retain(operation)
+                # Outcome and index/accounting are ready before terminal state
+                # is visible. Both readiness paths observe the same publication.
+                operation.state = state
+                self._signal(operation)
+                self._signal(operation, request_ready=True)
+            final = operation.state
+        if interruption is not None:
+            raise interruption
+        return final
 
     def get(self, operation_id: str) -> Operation | None:
         with self._lock:

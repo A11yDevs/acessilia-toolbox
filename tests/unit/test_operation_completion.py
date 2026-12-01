@@ -5,12 +5,15 @@ from __future__ import annotations
 import asyncio
 import io
 import threading
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock
 
 import httpx
 import pytest
 from fastapi import UploadFile
+from fastapi.testclient import TestClient
 from tests.unit.test_operation_request_identity import ENDPOINT, HEADERS, PAYLOAD, PDF, invoke
 from tests.unit.test_operation_request_identity import client as client
 
@@ -21,12 +24,86 @@ from acessilia_toolbox.core.errors import (
     ProviderUnavailableError,
     ToolboxError,
 )
+from acessilia_toolbox.core.operation_retention import ResultSnapshot
 from acessilia_toolbox.core.operations import OperationRegistry
 from acessilia_toolbox.providers.storage import FilesystemArtifactStore
 
 
 def entry(registry):
     return registry.begin("op", task_id="task", attempt_id=None, capability_id="demo.run")[0]
+
+
+@pytest.mark.parametrize("route", ["execute", "store"])
+@pytest.mark.parametrize("logical_cancel", [False, True], ids=["disconnect", "logical-cancel"])
+def test_snapshot_worker_keeps_loop_responsive_and_slot_until_completion(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    route: str,
+    logical_cancel: bool,
+) -> None:
+    registry = client.app.state.operations
+    slots = client.app.state.execution_slots = threading.BoundedSemaphore(1)
+    client.app.state.executor._store = FilesystemArtifactStore(tmp_path)
+    original = ResultSnapshot.capture
+    release = threading.Event()
+
+    async def run() -> None:
+        entered = asyncio.Event()
+        loop = asyncio.get_running_loop()
+
+        def blocked(*args: Any, **kwargs: Any) -> Any:
+            loop.call_soon_threadsafe(entered.set)
+            assert release.wait(10)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(ResultSnapshot, "capture", blocked)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(client.app), base_url="http://test"
+        ) as api:
+            owner = asyncio.create_task(
+                api.post(
+                    ENDPOINT if route == "execute" else "/v1/artifacts",
+                    headers=HEADERS,
+                    files={"file": ("doc.pdf", PAYLOAD, PDF)},
+                    data={"provider": "stub", "version": "1"} if route == "execute" else None,
+                )
+            )
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+                assert not owner.done()
+                assert not slots.acquire(blocking=False)
+                operation_id = HEADERS["X-Acessilia-Operation-Id"]
+                if logical_cancel:
+                    cancel = await asyncio.wait_for(
+                        api.post(
+                            f"/v1/operations/{operation_id}:cancel",
+                            headers=HEADERS,
+                        ),
+                        5,
+                    )
+                    assert cancel.status_code == 200
+                    assert cancel.json()["state"] == "cancel_requested"
+                else:
+                    owner.cancel()
+                    await asyncio.sleep(0)
+                    assert not owner.done()
+                    assert not slots.acquire(blocking=False)
+            finally:
+                release.set()
+                if logical_cancel:
+                    response = await owner
+                    assert response.status_code == 409
+                else:
+                    with pytest.raises(asyncio.CancelledError):
+                        await owner
+            operation = registry.get(HEADERS["X-Acessilia-Operation-Id"])
+            assert operation.state == ("cancelled" if logical_cancel else "finished")
+            assert operation.done_event.is_set()
+            assert slots.acquire(blocking=False)
+            slots.release()
+
+    asyncio.run(run())
 
 
 def test_unknown_size_input_check_is_drained_before_preparation_slot_release():
