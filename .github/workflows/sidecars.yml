@@ -127,6 +127,7 @@ jobs:
           cache-from: type=registry,ref=${{ steps.tags.outputs.image }}:buildcache
 
       - name: Run runtime smoke test
+        id: smoke
         env:
           SIDECAR: ${{ matrix.sidecar.name }}
         run: |
@@ -134,6 +135,8 @@ jobs:
           PORT="$(python3 scripts/smoke_sidecar.py --sidecar "${SIDECAR}" --print-port)"
           CONTAINER="smoke-${SIDECAR}"
           IMAGE="sidecar-smoke:${SIDECAR}"
+          IMAGE_ID="$(docker image inspect --format '{{.Id}}' "${IMAGE}")"
+          echo "image_id=${IMAGE_ID}" >> "$GITHUB_OUTPUT"
 
           cleanup() {
             local status=$?
@@ -143,24 +146,64 @@ jobs:
               echo "::endgroup::"
             fi
             docker rm -f "${CONTAINER}" >/dev/null 2>&1 || true
-            docker rmi -f "${IMAGE}" >/dev/null 2>&1 || true
             exit "$status"
           }
           trap cleanup EXIT
 
-          docker run -d --name "${CONTAINER}" -p "127.0.0.1:${PORT}:${PORT}" "${IMAGE}"
+          docker run -d --pull=never --name "${CONTAINER}" -p "127.0.0.1:${PORT}:${PORT}" "${IMAGE_ID}"
           python3 scripts/smoke_sidecar.py --sidecar "${SIDECAR}" --base-url "http://127.0.0.1:${PORT}"
 
       - name: Publish verified image
         id: publish
+        if: env.PUSH == 'true'
+        env:
+          IMAGE: ${{ steps.tags.outputs.image }}
+          IMAGE_ID: ${{ steps.smoke.outputs.image_id }}
+          TAGS: ${{ steps.tags.outputs.tags }}
+        run: |
+          set -euo pipefail
+          IFS=',' read -r -a TAG_LIST <<< "${TAGS}"
+          if [ "${#TAG_LIST[@]}" -eq 0 ]; then
+            echo "No tags generated for ${IMAGE}" >&2
+            exit 1
+          fi
+
+          for tag in "${TAG_LIST[@]}"; do
+            docker tag "${IMAGE_ID}" "${tag}"
+            docker push "${tag}"
+          done
+
+          # Every pushed tag came from the exact smoke-tested IMAGE_ID; capture
+          # the immutable manifest digest written by Docker after push.
+          DIGEST=""
+          for ref in $(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${IMAGE_ID}"); do
+            if [[ "${ref}" == "${IMAGE}@sha256:"* ]]; then
+              DIGEST="${ref#*@}"
+              break
+            fi
+          done
+          if [[ "${DIGEST}" != sha256:* ]]; then
+            echo "Failed to resolve pushed digest for ${IMAGE} from ${IMAGE_ID}" >&2
+            exit 1
+          fi
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+
+      - name: Clean up local smoke image
+        if: always()
+        env:
+          SIDECAR: ${{ matrix.sidecar.name }}
+        run: |
+          docker rmi -f "sidecar-smoke:${SIDECAR}" >/dev/null 2>&1 || true
+
+      - name: Export build cache
         if: env.PUSH == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ${{ matrix.sidecar.dockerfile }}
           platforms: linux/amd64
-          push: true
-          tags: ${{ steps.tags.outputs.tags }}
+          push: false
+          outputs: type=cacheonly
           labels: |
             org.opencontainers.image.title=acessilia-toolbox-${{ matrix.sidecar.name }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}

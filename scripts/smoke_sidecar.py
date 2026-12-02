@@ -13,6 +13,8 @@ import argparse
 import base64
 import io
 import json
+import math
+import struct
 import sys
 import time
 import urllib.error
@@ -20,6 +22,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import wave
+import zipfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -170,6 +173,68 @@ def wait_for_health(
         time.sleep(min(poll_interval_seconds, max(0.0, deadline - time.monotonic())))
 
 
+def _validate_docx(data: bytes) -> int:
+    """Verify a DOCX payload is a valid, uncorrupted OOXML ZIP archive."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
+            corrupt = zf.testzip()
+            if corrupt is not None:
+                raise SmokeCheckError(f"POST /render/docx: corrupt ZIP member {corrupt!r}")
+            names = set(zf.namelist())
+            required = {"[Content_Types].xml", "word/document.xml"}
+            missing = sorted(required - names)
+            if missing:
+                raise SmokeCheckError(f"POST /render/docx: missing OOXML members {missing}")
+            if not zf.read("word/document.xml").strip():
+                raise SmokeCheckError("POST /render/docx: word/document.xml is empty")
+            return len(names)
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise SmokeCheckError(f"POST /render/docx: invalid DOCX archive ({exc})") from exc
+
+
+def _validate_image(data: bytes, label: str) -> str:
+    """Verify bytes carry a valid raster image header and positive dimensions."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        if len(data) < 24 or data[12:16] != b"IHDR":
+            raise SmokeCheckError(f"{label}: truncated or malformed PNG header")
+        width, height = struct.unpack(">II", data[16:24])
+        if width <= 0 or height <= 0:
+            raise SmokeCheckError(f"{label}: invalid PNG dimensions {width}x{height}")
+        return f"png {width}x{height}"
+    if data.startswith(b"\xff\xd8"):
+        pos = 2
+        while pos + 4 <= len(data):
+            if data[pos] != 0xFF:
+                break
+            while pos < len(data) and data[pos] == 0xFF:
+                pos += 1
+            if pos >= len(data):
+                break
+            marker = data[pos]
+            pos += 1
+            if marker in (0xD8, 0xD9, 0x01) or 0xD0 <= marker <= 0xD7:
+                continue
+            if pos + 2 > len(data):
+                break
+            seg_len = struct.unpack(">H", data[pos : pos + 2])[0]
+            if seg_len < 2 or pos + seg_len > len(data):
+                break
+            if marker in (
+                0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+                0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF,
+            ) and seg_len >= 7:
+                height, width = struct.unpack(">HH", data[pos + 3 : pos + 7])
+                if width > 0 and height > 0:
+                    return f"jpeg {width}x{height}"
+            pos += seg_len
+        raise SmokeCheckError(f"{label}: malformed JPEG without valid SOF dimensions")
+    if len(data) >= 16 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return f"webp {len(data)}B"
+    if len(data) >= 16 and data[:4] in (b"II*\x00", b"MM\x00*"):
+        return f"tiff {len(data)}B"
+    raise SmokeCheckError(f"{label}: decoded bytes are not a recognized image ({data[:12]!r})")
+
+
 def check_pdf_ua_render(base_url: str, timeout: float, request: HttpRequester) -> str:
     version = _get_json(request, base_url, "/version", timeout=min(30.0, timeout), label="/version")
     _require_non_empty_str(version, "version", "/version")
@@ -211,12 +276,10 @@ def check_pdf_ua_render(base_url: str, timeout: float, request: HttpRequester) -
         timeout=timeout,
     )
     _require_status(docx_resp, 200, "POST /render/docx")
-    if not docx_resp.body.startswith(b"PK") or len(docx_resp.body) < 500:
-        raise SmokeCheckError(
-            f"POST /render/docx: invalid DOCX archive ({len(docx_resp.body)} bytes)"
-        )
+    members = _validate_docx(docx_resp.body)
     return (
-        f"pandoc={pandoc_ver}, pdf={len(pdf_resp.body)}B (ua-1), docx={len(docx_resp.body)}B"
+        f"pandoc={pandoc_ver}, pdf={len(pdf_resp.body)}B (ua-1), "
+        f"docx={len(docx_resp.body)}B ({members} files)"
     )
 
 
@@ -250,8 +313,13 @@ def check_verapdf_validate(base_url: str, timeout: float, request: HttpRequester
     failures = report.get("failures")
     if not isinstance(summary, dict) or not isinstance(failures, list) or not failures:
         raise SmokeCheckError(f"POST /validate: expected non-empty failures list, got {report!r}")
+    failed_rules = summary.get("failed_rules")
+    if type(failed_rules) is not int or failed_rules <= 0:
+        raise SmokeCheckError(
+            f"POST /validate: expected positive integer summary.failed_rules, got {failed_rules!r}"
+        )
     return (
-        f"verapdf={verapdf_ver}, failed_rules={summary.get('failed_rules')}, "
+        f"verapdf={verapdf_ver}, failed_rules={failed_rules}, "
         f"failures={len(failures)}"
     )
 
@@ -285,8 +353,24 @@ def check_math_speech(base_url: str, timeout: float, request: HttpRequester) -> 
     )
     _require_status(speak_resp, 200, "POST /speak")
     spoken = speak_resp.json()
+    if not isinstance(spoken, dict):
+        raise SmokeCheckError("POST /speak: expected JSON object")
+    if spoken.get("language") != "pt-BR":
+        raise SmokeCheckError(
+            f"POST /speak: expected language='pt-BR', got {spoken.get('language')!r}"
+        )
+    if spoken.get("braille_code") != "CMU":
+        raise SmokeCheckError(
+            f"POST /speak: expected braille_code='CMU', got {spoken.get('braille_code')!r}"
+        )
     speech = _require_non_empty_str(spoken, "speech", "POST /speak")
+    if "sobre" not in speech.lower():
+        raise SmokeCheckError(
+            f"POST /speak: expected pt-BR fraction speech containing 'sobre', got {speech!r}"
+        )
     braille = _require_non_empty_str(spoken, "braille", "POST /speak")
+    if not any("\u2800" <= ch <= "\u28ff" for ch in braille):
+        raise SmokeCheckError(f"POST /speak: expected Unicode Braille cells, got {braille!r}")
     return f"mathjax={mathjax_ver}, mathcat={mathcat_ver}, speech={speech!r}, braille={braille!r}"
 
 
@@ -318,9 +402,11 @@ def check_rapidocr_orient(base_url: str, timeout: float, request: HttpRequester)
         decoded = base64.b64decode(encoded, validate=True)
     except Exception as exc:
         raise SmokeCheckError(f"POST /orient: invalid image_base64: {exc}") from exc
-    if not decoded:
-        raise SmokeCheckError("POST /orient: decoded image_base64 is empty")
-    return f"engine={engine_ver}, angle={angle}, stage={stage}, image={len(decoded)}B"
+    image_info = _validate_image(decoded, "POST /orient")
+    return (
+        f"engine={engine_ver}, angle={angle}, stage={stage}, "
+        f"image={image_info} ({len(decoded)}B)"
+    )
 
 
 def _check_formula_predict(
@@ -350,8 +436,21 @@ def _check_formula_predict(
         raise SmokeCheckError("POST /predict: expected JSON object")
     latex = _require_non_empty_str(data, "latex", "POST /predict")
     bbox = data.get("bbox")
-    if not isinstance(bbox, list) or len(bbox) != 4:
-        raise SmokeCheckError(f"POST /predict: expected 4-element bbox, got {bbox!r}")
+    if (
+        not isinstance(bbox, list)
+        or len(bbox) != 4
+        or not all(
+            isinstance(coord, (int, float))
+            and not isinstance(coord, bool)
+            and math.isfinite(coord)
+            for coord in bbox
+        )
+        or bbox[2] <= bbox[0]
+        or bbox[3] <= bbox[1]
+    ):
+        raise SmokeCheckError(
+            f"POST /predict: expected 4 finite numeric bbox coords [x0,y0,x1,y1], got {bbox!r}"
+        )
     return f"latex={latex!r}, bbox={bbox}"
 
 
@@ -537,7 +636,7 @@ def check_piper_tts(base_url: str, timeout: float, request: HttpRequester) -> st
         with wave.open(io.BytesIO(resp.body), "rb") as wf:
             frames = wf.getnframes()
             rate = wf.getframerate()
-    except wave.Error as exc:
+    except (wave.Error, EOFError, struct.error) as exc:
         raise SmokeCheckError(f"POST /synthesize: invalid WAV payload: {exc}") from exc
     if frames <= 0 or rate <= 0:
         raise SmokeCheckError(f"POST /synthesize: empty WAV audio (frames={frames}, rate={rate})")
@@ -557,6 +656,10 @@ class SidecarSpec:
     check: Callable[[str, float, HttpRequester], str]
 
 
+# Container ports mirror each sidecar Dockerfile's EXPOSE/ENTRYPOINT port.
+# Note: rapid-latex-ocr and nougat both expose container port 5004; each matrix
+# job runs in its own runner, and local multi-container tests should map
+# distinct host ports.
 SIDECAR_SPECS: dict[str, SidecarSpec] = {
     "pdf-ua-render": SidecarSpec(
         name="pdf-ua-render",
@@ -665,11 +768,16 @@ def run_smoke(
             ),
             request=request,
         )
-    return spec.check(
-        normalized_url,
-        request_timeout if request_timeout is not None else float(spec.request_timeout_seconds),
-        request,
-    )
+    try:
+        return spec.check(
+            normalized_url,
+            request_timeout if request_timeout is not None else float(spec.request_timeout_seconds),
+            request,
+        )
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise SmokeCheckError(
+            f"transport error during smoke check: {type(exc).__name__}: {exc}"
+        ) from exc
 
 
 def main(argv: list[str] | None = None) -> int:
