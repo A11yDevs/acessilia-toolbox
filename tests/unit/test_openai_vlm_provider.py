@@ -386,6 +386,32 @@ def test_concurrency_is_limited_per_provider() -> None:
     assert not second._slots.acquire(blocking=False)
 
 
+def test_capability_slot_wait_is_bounded_and_released() -> None:
+    adapter = provider_with(
+        lambda request: chat_response("ok"), max_concurrency=1, slot_wait_seconds=0.01
+    )
+    assert adapter._slots.acquire(blocking=False)
+    try:
+        with pytest.raises(ProviderTimeoutError, match=r"had no free slot within 0\.01s"):
+            run(adapter, "document.ocr.page")
+    finally:
+        adapter._slots.release()
+
+    assert run(adapter, "document.ocr.page").document["markdown"] == "ok"
+
+
+def test_capability_slot_is_released_after_a_provider_error() -> None:
+    adapter = provider_with(
+        lambda request: httpx.Response(503, json={"error": "unavailable"}),
+        max_concurrency=1,
+        slot_wait_seconds=0,
+    )
+    with pytest.raises(ProviderExecutionError):
+        run(adapter, "document.ocr.page")
+    assert adapter._slots.acquire(blocking=False)
+    adapter._slots.release()
+
+
 def test_versions_name_the_declared_weights() -> None:
     adapter = OpenAiCompatibleVlmProvider(descriptor())
     assert adapter.versions() == {"provider": "test-weights", "model": "qwen3-vl-8b"}
