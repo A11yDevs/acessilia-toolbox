@@ -6,7 +6,7 @@ import contextlib
 import logging
 import os
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from typing import Annotated, Any, BinaryIO, cast
 from urllib.parse import quote
 
@@ -77,10 +77,21 @@ router = APIRouter(
     prefix="/v1", dependencies=[Depends(require_api_key)], route_class=ParameterFormRoute,
 )
 
+def _dataset_admission(request: Request) -> Iterator[None]:
+    """Give every dedicated dataset request one shared execution slot."""
+    slots = request.app.state.execution_slots
+    if not slots.acquire(blocking=False):
+        raise ProviderUnavailableError("execution capacity exhausted; retry later")
+    try:
+        yield
+    finally:
+        slots.release()
+
+
 # Dataset router: authenticated dataset access endpoints.
 dataset_router = APIRouter(
     prefix="/v1/datasets",
-    dependencies=[Depends(require_api_key)],
+    dependencies=[Depends(require_api_key), Depends(_dataset_admission)],
     tags=["datasets"],
 )
 

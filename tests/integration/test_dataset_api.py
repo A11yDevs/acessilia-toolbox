@@ -239,6 +239,34 @@ class TestDatasetAPI:
         assert isinstance(data, list)
         assert data[0]["id"] == "stub-ds"
 
+    def test_dataset_routes_share_the_execution_admission_limit(self, client: TestClient) -> None:
+        slots = client.app.state.execution_slots
+        acquired = 0
+        try:
+            while slots.acquire(blocking=False):
+                acquired += 1
+            assert acquired >= 1
+            resp = client.get("/v1/datasets")
+            assert resp.status_code == 503
+        finally:
+            for _ in range(acquired):
+                slots.release()
+
+        assert client.get("/v1/datasets").status_code == 200
+
+    def test_dataset_sync_is_admitted_before_provider_work(self, client: TestClient) -> None:
+        slots = client.app.state.execution_slots
+        acquired = 0
+        try:
+            while slots.acquire(blocking=False):
+                acquired += 1
+            assert acquired >= 1
+            resp = client.post("/v1/datasets/stub-ds/sync")
+            assert resp.status_code == 503
+        finally:
+            for _ in range(acquired):
+                slots.release()
+
     def test_describe_dataset(self, client: TestClient) -> None:
         resp = client.get("/v1/datasets/stub-ds")
         assert resp.status_code == 200
