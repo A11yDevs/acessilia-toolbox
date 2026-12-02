@@ -45,7 +45,10 @@ Storage readiness follows the write policy of the store actually in use:
 
 - A writable primary makes storage ready in every fallback mode.
 - After primary failure, a writable fallback makes storage ready only in
-  `local` or `shared` mode. In `disabled` mode, storage remains unavailable.
+  `local` or `shared` mode **and** only when the primary failed with an eligible
+  availability error (timeout, communication or recognized service outage).
+  Permission/credential/configuration, service-rejection and internal failures
+  cannot be masked by a healthy secondary; storage remains unavailable.
 - If both backends are unavailable for writes, storage is unavailable.
 - Without a usable S3 configuration, the filesystem can be the sole primary;
   `TOOLBOX_ARTIFACT_FALLBACK_MODE=disabled` does not disable its writes.
@@ -82,8 +85,12 @@ a second probe to explain its status. S3 checks write permission using a fixed,
 immutable object; bucket access alone does not prove upload permission.
 
 This write probe does not verify artifact readability. Existing backup artifacts
-remain readable even in `disabled` mode. Readiness is a cached observation, not a
-guarantee about every future request or every provider. The current Compose
+remain readable after a missing object or an eligible availability failure, in
+every mode including `disabled`; permanent configuration, service-rejection and
+internal failures stop the read instead of searching the backup. Readiness is a
+cached observation, not a guarantee about every future request or every provider.
+A `/v1/ready` 503 is a readiness verdict; it does not replace the artifact
+operation's own 500/502/503 error classification. The current Compose
 healthchecks use `/v1/health`; they do not switch routing based on this change.
 
 ### Capability catalogue: `providers` and `declared_providers`
@@ -581,6 +588,12 @@ Errors should be machine-readable and distinguish:
 
 Errors must not leak credentials or sensitive provider internals.
 
+Controlled S3 operation errors use the existing error envelope: configuration and
+internal failures return 500, service rejections return `502 provider_execution_failed`,
+and recognized availability failures retain 503. They do not all permit storage
+fallback, inline success or consumer retry. See the [S3 failure policy](s3-failure-policy.md)
+for the classification, readiness behavior and Core/SDK compatibility assessment.
+
 ### Artifact writes: `POST /v1/artifacts`
 
 Expected filesystem write failures (permissions, read-only storage, exhausted
@@ -589,14 +602,16 @@ I/O timeouts, or unsupported/exhausted publication and locking primitives) retur
 `503 provider_unavailable`. S3 availability failures use the same error code.
 Both adapters use stable public messages. The filesystem keeps exception details
 and paths in server logs. S3 operation-failure events identify the operation,
-exception type, allowlisted
+exception type, bounded classification kind, allowlisted
 service code and valid numeric HTTP status without copying driver text or
 tracebacks, which can contain credentials or signed URLs. S3 readiness also uses
 sanitized events for bucket checks and publication failures. Embedded callers
 and tests can inspect the original chained cause; routine operator logs remain
-limited to safe fields. Existing error classification is tracked separately in
-[#215](https://github.com/A11yDevs/acessilia-toolbox/issues/215). Input-validation
-and unexpected programming errors retain their existing handling. Uploads
+limited to safe fields. S3 configuration failures stop with `500 configuration_error`;
+unexpected SDK/body failures stop with `500 internal_error`, preserving the cause
+without allowing successful fallback or inline publication. The complete mapping
+and compatibility assessment are in the [S3 failure policy](s3-failure-policy.md).
+Local input validation retains its existing handling. Uploads
 attempt their actual write; cached readiness is not a prerequisite or a
 guarantee of success.
 

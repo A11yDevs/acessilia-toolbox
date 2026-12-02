@@ -57,17 +57,15 @@ def assert_readiness(response, expected, *, backend, mode, code=None):
 
 @pytest.mark.parametrize("mode", ["disabled", "local", "shared"])
 @pytest.mark.parametrize("primary_writable", [False, True])
-@pytest.mark.parametrize("fallback_writable", [False, True])
 def test_failover_http_readiness_agrees_with_uploads(
-    client, mode, primary_writable, fallback_writable,
+    client, mode, primary_writable,
 ):
     primary, fallback = s3_store(), s3_store()
     existing = fallback.put(b"previously stored", filename="old.txt")
     primary._client.writable = primary_writable
-    fallback._client.writable = fallback_writable
     failover = FailoverArtifactStore(primary, fallback, fallback_mode=mode)
     use_store(client, failover)
-    expected = primary_writable or (mode != "disabled" and fallback_writable)
+    expected = primary_writable
 
     assert_readiness(
         client.get("/v1/ready"), expected, backend="s3" if expected else None, mode=mode,
@@ -76,7 +74,11 @@ def test_failover_http_readiness_agrees_with_uploads(
     uploaded = client.post(
         "/v1/artifacts", files={"file": ("new.txt", b"new content", "text/plain")}
     )
-    assert uploaded.status_code == (200 if expected else 503)
+    assert uploaded.status_code == (200 if expected else 500)
+    if not expected:
+        assert uploaded.json()["code"] == "configuration_error"
+        # A healthy backup never receives content after a permanent failure.
+        assert fallback._client.put_calls == 1
     assert client.get(f"/v1/artifacts/{existing.artifact_id}").content == b"previously stored"
     metadata = client.get(f"/v1/artifacts/{existing.artifact_id}/metadata")
     assert metadata.status_code == 200
@@ -84,17 +86,17 @@ def test_failover_http_readiness_agrees_with_uploads(
 
 
 @pytest.mark.parametrize("mode", ["disabled", "local", "shared"])
-@pytest.mark.parametrize("primary_writable", [False, True])
+@pytest.mark.parametrize("primary_available", [False, True])
 def test_filesystem_fallback_diagnosis_matches_effective_write_backend(
-    client, store, mode, primary_writable,
+    client, store, mode, primary_available,
 ):
     primary = s3_store()
-    primary._client.writable = primary_writable
+    primary._client.available = primary_available
     existing = store.put(b"backup artifact")
     failover = FailoverArtifactStore(primary, store, fallback_mode=mode)
     use_store(client, failover)
-    expected = primary_writable or mode != "disabled"
-    backend = "s3" if primary_writable else "filesystem" if expected else None
+    expected = primary_available or mode != "disabled"
+    backend = "s3" if primary_available else "filesystem" if expected else None
 
     assert_readiness(
         client.get("/v1/ready"), expected, backend=backend, mode=mode,
@@ -208,7 +210,7 @@ def test_http_status_and_diagnosis_share_the_cached_write_evaluation(
     initial = client.get("/v1/ready")
     assert_readiness(initial, True, backend="s3", mode=mode)
     assert primary._client.head_calls == primary._client.put_calls == 1
-    primary._client.writable = False
+    primary._client.available = False
     clock[0] += 4.9
     assert client.get("/v1/ready").json() == initial.json()
     assert primary._client.head_calls == primary._client.put_calls == 1
@@ -220,13 +222,14 @@ def test_http_status_and_diagnosis_share_the_cached_write_evaluation(
         outage, expected, backend="filesystem" if expected else None, mode=mode,
         code=None if expected else "write_unavailable",
     )
-    assert primary._client.head_calls == primary._client.put_calls == 2
-    primary._client.writable = True
+    assert primary._client.head_calls == 2
+    assert primary._client.put_calls == 1  # The failed bucket check stops before the write probe.
+    primary._client.available = True
     assert client.get("/v1/ready").json() == outage.json()
-    assert primary._client.head_calls == primary._client.put_calls == 2
+    assert primary._client.head_calls == 2 and primary._client.put_calls == 1
     clock[0] += 5.0
     assert_readiness(client.get("/v1/ready"), True, backend="s3", mode=mode)
-    assert primary._client.head_calls == primary._client.put_calls == 3
+    assert primary._client.head_calls == 3 and primary._client.put_calls == 2
 
 
 def test_readiness_examples_and_legacy_payloads_match_the_model():

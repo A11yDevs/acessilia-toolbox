@@ -59,7 +59,7 @@ def test_unwritable_filesystem_returns_503_and_retains_the_named_failure(
     client, store, monkeypatch, mode, number,
 ):
     primary = s3_store()
-    primary._client.writable = False
+    primary._client.available = False
     effective = store if mode == "primary" else FailoverArtifactStore(
         primary, store, fallback_mode=mode
     )

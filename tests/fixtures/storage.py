@@ -2,6 +2,8 @@
 
 from io import BytesIO
 
+from botocore.exceptions import ClientError
+
 from acessilia_toolbox.providers.storage import S3ArtifactStore
 
 
@@ -43,9 +45,9 @@ class FakeS3Client:
         }
 
 
-class MissingObjectError(Exception):
+class MissingObjectError(ClientError):
     def __init__(self) -> None:
-        self.response = {"Error": {"Code": "NoSuchKey"}}
+        super().__init__({"Error": {"Code": "NoSuchKey"}}, "GetObject")
 
 
 class ByteBody:
@@ -72,13 +74,9 @@ class PermissionS3(FakeS3Client):
     def put_object(self, **kwargs):
         self.put_calls += 1
         if not self.writable:
-            error = Exception("read-only policy")
-            error.response = {"Error": {"Code": "AccessDenied"}}
-            raise error
+            raise ClientError({"Error": {"Code": "AccessDenied"}}, "PutObject")
         if kwargs.get("IfNoneMatch") == "*" and kwargs["Key"] in self.objects:
-            error = Exception("already exists")
-            error.response = {"Error": {"Code": "PreconditionFailed"}}
-            raise error
+            raise ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
         return super().put_object(**kwargs)
 
 

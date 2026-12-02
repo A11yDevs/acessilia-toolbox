@@ -15,7 +15,11 @@ from pydantic import ValidationError
 
 from acessilia_toolbox.core.artifact import ArtifactStore, ExecutionCache
 from acessilia_toolbox.core.capability import CapabilityManifest
-from acessilia_toolbox.core.errors import ProviderUnavailableError, ToolboxError
+from acessilia_toolbox.core.errors import (
+    ArtifactNotFoundError,
+    InvalidInputError,
+    ProviderUnavailableError,
+)
 from acessilia_toolbox.core.loggers import EXECUTOR_LOGGER
 from acessilia_toolbox.core.provider import ProviderDescriptor
 from acessilia_toolbox.core.result_builder import CapabilityResult
@@ -157,7 +161,7 @@ def _servable_cached(
             return _without_storage_location(result)
         LOG.info("required cached outputs could not be verified: %s", exc.message)
         return None
-    except ToolboxError as exc:
+    except (ArtifactNotFoundError, InvalidInputError) as exc:
         LOG.info("cached outputs could not be verified; executing again: %s", exc.message)
         return None
 
