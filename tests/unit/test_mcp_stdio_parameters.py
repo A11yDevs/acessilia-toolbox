@@ -11,22 +11,30 @@ from tests.fixtures.parameters import nested, recording_mcp
 LIST = '{"jsonrpc":"2.0","id":42,"method":"tools/list"}'
 
 
-@pytest.mark.parametrize("line,code", [
-    ('{"jsonrpc":"2.0","id":1,"method":"tools/list","method":"PRIVATE"}', -32700),
+@pytest.mark.parametrize("line,code,reason", [
+    ('{"jsonrpc":"2.0","id":1,"method":"tools/list","method":"PRIVATE"}',
+     -32602, "duplicate_keys"),
     ('{"jsonrpc":"2.0","method":"tools/call","params":{"arguments":'
-     '{"parameters":{"PRIVATE":1,"PRIVATE":2}}}}', -32700),
-    ('{"jsonrpc":"2.0","method":"tools/call","params":{"arguments":NaN}}', -32700),
-    ('{"jsonrpc":"2.0","method":"tools/call","params":{"arguments":{"x":1e999}}}', -32700),
-    ('{"jsonrpc":"2.0","method":"tools/list","PRIVATE":"\\ud800"}', -32700),
-    ('{"PRIVATE":', -32700),
-    ('[]', -32600), ('null', -32600), ('{"method":"tools/list"}', -32600),
-    ('{"jsonrpc":"2.0","method":[]}', -32600),
-    ('{"jsonrpc":"2.0","id":{},"method":"tools/list"}', -32600),
+     '{"parameters":{"PRIVATE":1,"PRIVATE":2}}}}', -32602, "duplicate_keys"),
+    ('{"jsonrpc":"2.0","method":"tools/call","params":{"arguments":NaN}}',
+     -32602, "non_finite"),
+    ('{"jsonrpc":"2.0","method":"tools/call","params":{"arguments":{"x":1e999}}}',
+     -32602, "non_finite"),
+    ('{"jsonrpc":"2.0","method":"tools/list","PRIVATE":"\\ud800"}',
+     -32602, "unicode"),
+    ('{"PRIVATE":', -32700, None),
+    ('[]', -32600, None), ('null', -32600, None), ('{"method":"tools/list"}', -32600, None),
+    ('{"jsonrpc":"2.0","method":[]}', -32600, None),
+    ('{"jsonrpc":"2.0","id":{},"method":"tools/list"}', -32600, None),
 ])
-def test_invalid_envelope_is_private_and_does_not_stop_stdio(monkeypatch, line, code):
+def test_invalid_envelope_is_private_and_does_not_stop_stdio(monkeypatch, line, code, reason):
     server = Mock(list_tools=Mock(return_value=[]))
     bad, good = exchange(monkeypatch, [line, LIST], server)
     assert bad["error"]["code"] == code and bad["id"] is None
+    if reason is None:
+        assert "data" not in bad["error"]
+    else:
+        assert bad["error"]["data"] == {"reason": reason}
     assert "PRIVATE" not in json.dumps(bad)
     assert good == {"jsonrpc": "2.0", "id": 42, "result": {"tools": []}}
     server.call_tool.assert_not_called()
@@ -70,7 +78,8 @@ def test_rpc_wrappers_do_not_reduce_the_parameter_depth_budget(monkeypatch, dept
         if encoded:
             assert response["result"]["content"][0]["text"].startswith("Error:")
         else:
-            assert response["error"]["code"] == -32700
+            assert response["error"]["code"] == -32602
+            assert response["error"]["data"] == {"reason": "depth"}
 
 
 def test_legacy_string_duplicate_keys_are_refused_inside_the_tool(monkeypatch):
