@@ -30,7 +30,11 @@ from acessilia_toolbox.api.parameter_form import (
     strict_parameter_form,
     validate_parameter_wire,
 )
-from acessilia_toolbox.api.parameters import MAX_PARAMETER_DEPTH
+from acessilia_toolbox.api.parameters import (
+    MAX_PARAMETER_BYTES,
+    MAX_PARAMETER_DEPTH,
+    MAX_PARAMETER_NODES,
+)
 from acessilia_toolbox.api.parameters import parse_parameters as _parse_parameters
 from acessilia_toolbox.api.schemas import (
     CapabilityDetail,
@@ -374,9 +378,9 @@ async def execute_capability(
     parameters: Annotated[str | None, Form(alias=PARAMETER_FIELD, description=(
         "Strict UTF-8 field in multipart or URL-encoded forms (only UTF-8 charsets); "
         "JSON object with unique keys, "
-        "finite numbers, UTF-8 encodable decoded strings "
-        "and at most "
-        f"{MAX_PARAMETER_DEPTH} container levels"
+        "finite numbers, UTF-8 encodable decoded strings, at most "
+        f"{MAX_PARAMETER_DEPTH} container levels, {MAX_PARAMETER_BYTES} encoded "
+        f"bytes and {MAX_PARAMETER_NODES} decoded values"
     ))] = None,
     language: Annotated[str, Form()] = "pt-BR",
     version: Annotated[int | None, Form()] = None,
