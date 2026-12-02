@@ -13,6 +13,7 @@ import json
 import shutil
 import tempfile
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -29,8 +30,16 @@ from acessilia_toolbox.core.operations import Operation, ensure_not_cancelled
 from acessilia_toolbox.core.preprocessing import OrientationResult, orientation_payload
 from acessilia_toolbox.core.provenance import ExecutionProvenance
 from acessilia_toolbox.core.provider import ProviderDescriptor
+from acessilia_toolbox.core.version_constraints import normalize_version_value
 
 LOG = EXECUTOR_LOGGER
+
+
+def effective_reported_version(extraction: ExtractionResult) -> str:
+    """Single source of truth for envelope and manifest extractor version (#210)."""
+    if not getattr(extraction, "version_verified", True):
+        return "unknown"
+    return normalize_version_value(extraction.version) or "unknown"
 
 
 class CapabilityResult(BaseModel):
@@ -59,10 +68,11 @@ def build_result(
     parameters: Mapping[str, Any] | None,
     versions: Mapping[str, str],
     orientation: OrientationResult | None,
-    cache_key: str,
+    cache_key: str | None,
     operation: Operation | None,
 ) -> CapabilityResult:
     """Normalize the provider output, persist its artifacts and build provenance."""
+    provenance_version = effective_reported_version(extraction)
     # Capabilities that return a plain dict or list (e.g. pdf.split,
     # dataset.list) skip the processing-manifest builder and use the
     # document directly.
@@ -70,6 +80,11 @@ def build_result(
         document_payload = extraction.document
         artifact_suffix = f"{Path(filename).stem}.json"
     else:
+        manifest_extraction = (
+            replace(extraction, version=provenance_version)
+            if extraction.version != provenance_version
+            else extraction
+        )
         # The builder reads the source from disk to derive size and digest, so
         # the in-memory payload is staged under its original name.
         with tempfile.TemporaryDirectory() as staging:
@@ -82,7 +97,7 @@ def build_result(
                 execution_payload.seek(0)
                 with source.open("wb") as staged:
                     shutil.copyfileobj(execution_payload, staged, length=1024 * 1024)
-            document = build_processing_manifest(source, extraction, language=language)
+            document = build_processing_manifest(source, manifest_extraction, language=language)
         document_payload = document.model_dump(mode="json", by_alias=True)
         artifact_suffix = f"{Path(filename).stem}.structured-document.json"
 
@@ -142,7 +157,7 @@ def build_result(
             capability=manifest.id,
             capability_version=manifest.version,
             provider=descriptor.id,
-            provider_version=extraction.version,
+            provider_version=provenance_version,
             input_fingerprints=[input_fingerprint],
             output_fingerprints=[artifact.artifact_id for artifact in artifacts],
             parameters_hash=fingerprint_parameters(parameters),

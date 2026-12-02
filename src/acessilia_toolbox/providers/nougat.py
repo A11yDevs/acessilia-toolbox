@@ -29,6 +29,7 @@ class NougatProvider:
     """Calls a Nougat service over HTTP and returns an extraction result."""
 
     supports_streaming_input = True
+    version_policy = "verified"
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
@@ -58,6 +59,7 @@ class NougatProvider:
             completed_at=completed_at,
             duration_ms=round((perf_counter() - started_clock) * 1000),
             version=server_version or self.descriptor.version,
+            version_verified=bool(server_version),
             configuration={
                 "extractor": "nougat",
                 "base_url": self.base_url,
@@ -66,12 +68,14 @@ class NougatProvider:
             },
         )
 
-    def versions(self) -> dict[str, str]:
+    def reported_versions(self) -> dict[str, str] | None:
         with self._client(timeout=10.0) as client:
             reported = self._server_version(client)
-        return {
-            "provider": reported or self.descriptor.version,
-        }
+        return {"provider": reported} if reported else None
+
+    def versions(self) -> dict[str, str]:
+        reported = self.reported_versions()
+        return reported if reported is not None else {"provider": self.descriptor.version}
 
     def health(self) -> ProviderHealth:
         checked_at = datetime.now(UTC)
@@ -139,8 +143,9 @@ class NougatProvider:
             if response.status_code == 200:
                 data = response.json()
                 if isinstance(data, dict):
-                    return str(data.get("version") or data.get("nougat_version") or "")
-                return str(data)
+                    raw = data.get("version") or data.get("nougat_version")
+                    return raw.strip() if isinstance(raw, str) and raw.strip() else ""
+                return data.strip() if isinstance(data, str) and data.strip() else ""
         except Exception:
             pass
-        return self.descriptor.version
+        return ""

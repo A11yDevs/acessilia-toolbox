@@ -1,4 +1,25 @@
-"""HTTP adapter for MinerU 4's self-hosted V1 parsing API."""
+"""HTTP adapter for MinerU 4's self-hosted V1 parsing API.
+
+The Compose sidecar runs ``mineru-kit api-server --tier basic`` (ONNX on CPU,
+Torch on GPU). On MinerU 4, ``/v1/file_parse`` is tier-driven rather than
+accepting legacy 2.1 boolean switches: the ``basic`` tier runs small-model
+layout detection, OCR, table HTML extraction, and equation recognition (LaTeX).
+
+To keep ``document.structure.extract`` structural so specialized
+``math.recognize`` providers compete on formulas (#169), ``MineruProvider``
+defaults ``formula_enable`` to ``False`` as a normalization retention policy:
+MinerU 4's basic tier still executes formula recognition on the server, and the
+adapter omits recognized LaTeX from block-level ``formula`` elements while
+preserving their detected region geometry and reading order. Inline
+``equation_inline`` spans embedded inside prose paragraphs remain in text
+because they lack standalone crop geometry for ``math.recognize``. Pass
+``formula_enable=True`` in descriptor config or request parameters to retain
+block-level LaTeX. Sibling layout and OCR adapters (``MineruLayoutProvider``,
+``MineruOcrProvider``) keep ``default_formula_enable = True`` to preserve their
+own contracts. Table structure (``table_enable=True``) remains on until
+``table.recognize@2`` (#170); requesting ``table_enable=False`` is explicitly
+rejected.
+"""
 
 from __future__ import annotations
 
@@ -6,12 +27,13 @@ import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from time import perf_counter, sleep
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, ClassVar
 from urllib.parse import quote
 
 import httpx
 
 from acessilia_toolbox.core.errors import (
+    InvalidInputError,
     ProviderExecutionError,
     ProviderTimeoutError,
     ProviderUnavailableError,
@@ -25,15 +47,67 @@ PARSE_PATH = "/v1/file_parse"
 HEALTH_PATH = "/v1/health"
 
 
+def _bool_option(value: Any, *, name: str, default: bool) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    raise InvalidInputError(f"parameter '{name}' must be a boolean")
+
+
+def _int_option(value: Any, *, name: str, default: int) -> int:
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise InvalidInputError(f"parameter '{name}' must be an integer")
+    return value
+
+
 class MineruProvider:
     """Call MinerU's isolated API; normalize its MiddleJson into the shared contract."""
 
     supports_streaming_input = True
+    version_policy: ClassVar[str] = "verified"
+    default_formula_enable: ClassVar[bool] = False
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
         self.base_url = (descriptor.endpoint or "").rstrip("/")
         self.config: dict[str, Any] = dict(descriptor.config)
+
+    def effective_options(
+        self, parameters: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Merge descriptor config and request parameters into effective options."""
+        options = {**self.config, **dict(parameters or {})}
+        table_enable = _bool_option(
+            options.get("table_enable"), name="table_enable", default=True
+        )
+        if not table_enable:
+            raise InvalidInputError(
+                "MinerU 4 basic tier does not support disabling table_enable (tracked in #170)"
+            )
+        effective: dict[str, Any] = {
+            "tier": str(options.get("tier", "basic")),
+            "ocr_mode": str(options.get("ocr_mode", "auto")),
+            "formula_enable": _bool_option(
+                options.get("formula_enable"),
+                name="formula_enable",
+                default=self.default_formula_enable,
+            ),
+            "table_enable": True,
+        }
+        if "page_range" in options and options["page_range"] is not None:
+            effective["page_range"] = str(options["page_range"])
+        elif "start_page_id" in options or "end_page_id" in options:
+            start = _int_option(
+                options.get("start_page_id"), name="start_page_id", default=0
+            ) + 1
+            end = _int_option(
+                options.get("end_page_id"), name="end_page_id", default=99999
+            ) + 1
+            effective["page_range"] = f"{start}-{end}" if end < 99999 else f"{start}-r1"
+        return effective
 
     def execute(
         self,
@@ -46,34 +120,51 @@ class MineruProvider:
     ) -> ExtractionResult:
         started_at = datetime.now(UTC)
         clock = perf_counter()
+        effective = self.effective_options(parameters)
         with self._client() as client:
-            document = self._parse(client, payload, filename, media_type, parameters)
+            document = self._parse(client, payload, filename, media_type, effective)
             metadata = document.get("metadata")
             producer = metadata.get("producer") if isinstance(metadata, Mapping) else None
-            version = (
-                producer.get("version") if isinstance(producer, Mapping) else None
-            ) or self.descriptor.version
+            raw_version = producer.get("version") if isinstance(producer, Mapping) else None
+            reported_version = (
+                raw_version.strip()
+                if isinstance(raw_version, str) and raw_version.strip()
+                else ""
+            )
+            version = reported_version or self.descriptor.version
 
         return ExtractionResult(
-            document=MineruDocument(document),
+            document=MineruDocument(
+                document, include_formula_latex=bool(effective["formula_enable"])
+            ),
             backend="mineru",
             started_at=started_at,
             completed_at=datetime.now(UTC),
             duration_ms=round((perf_counter() - clock) * 1000),
             version=str(version),
+            version_verified=bool(reported_version),
+            reported_components={},
             configuration={
                 "extractor": "mineru-v1",
                 "base_url": self.base_url,
                 "capability": capability_id,
-                "component_versions": {"mineru": str(version)},
+                "component_versions": (
+                    {"mineru": reported_version} if reported_version else {}
+                ),
                 **dict(parameters or {}),
+                **effective,
             },
         )
 
-    def versions(self) -> dict[str, str]:
+    def reported_versions(self) -> dict[str, str] | None:
+        """Query MinerU's live version, returning None when the probe fails."""
         with self._client(timeout=10.0) as client:
             version = self._server_version(client)
-        return {"provider": version or self.descriptor.version}
+        return {"provider": version} if version else None
+
+    def versions(self) -> dict[str, str]:
+        reported = self.reported_versions()
+        return reported if reported is not None else {"provider": self.descriptor.version}
 
     def health(self) -> ProviderHealth:
         checked_at = datetime.now(UTC)
@@ -108,22 +199,17 @@ class MineruProvider:
         payload: bytes | BinaryIO,
         filename: str,
         media_type: str,
-        parameters: Mapping[str, Any] | None,
+        effective: Mapping[str, Any],
     ) -> dict[str, Any]:
-        options = {**self.config, **dict(parameters or {})}
         query: dict[str, Any] = {
-            "tier": str(options.get("tier", "basic")),
-            "ocr_mode": str(options.get("ocr_mode", "auto")),
+            "tier": str(effective["tier"]),
+            "ocr_mode": str(effective["ocr_mode"]),
             "output_formats": "middle_json",
             "response_format": "json",
             "wait_timeout": min(3600, max(1, int(self.descriptor.timeout_seconds))),
         }
-        if "page_range" in options:
-            query["page_range"] = str(options["page_range"])
-        elif "start_page_id" in options or "end_page_id" in options:
-            start = int(options.get("start_page_id", 0)) + 1
-            end = int(options.get("end_page_id", 99999)) + 1
-            query["page_range"] = f"{start}-{end}" if end < 99999 else f"{start}-r1"
+        if "page_range" in effective:
+            query["page_range"] = str(effective["page_range"])
 
         try:
             response = client.post(
@@ -245,7 +331,8 @@ class MineruProvider:
             response = response or client.get(HEALTH_PATH)
             response.raise_for_status()
             info = response.json()
-            return str(info.get("version") or "") if isinstance(info, dict) else ""
+            raw = info.get("version") if isinstance(info, dict) else None
+            return raw.strip() if isinstance(raw, str) and raw.strip() else ""
         except (httpx.HTTPError, ValueError):
             return ""
 
