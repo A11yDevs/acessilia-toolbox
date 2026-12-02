@@ -166,6 +166,14 @@ def test_precondition_missing_winner_exhausts_budget_as_write_unavailable(
     assert isinstance(caught.value.__cause__, ArtifactNotFoundError)
     assert store._client.put_calls == 3
     assert store._client.head_calls == 3
+    classified = [
+        record.getMessage()
+        for record in caplog.records
+        if "object storage write failed" in record.getMessage()
+    ]
+    assert len(classified) == 1
+    assert "kind=precondition" in classified[0]
+    assert "PreconditionFailed" in classified[0]
 
 
 @pytest.mark.parametrize("streamed", [False, True])
@@ -336,3 +344,44 @@ def test_readiness_post_precondition_lookup_timeout_logs_the_driver_once(
     assert "kind=timeout" in classified[0]
     assert "kind=internal" not in caplog.text
     assert "private.test" not in caplog.text
+
+
+def test_standalone_readiness_logs_an_exhausted_conditional_race_once(
+    monkeypatch, caplog,
+):
+    class Client(FakeS3Client):
+        put_calls = 0
+        head_calls = 0
+
+        def head_bucket(self, **kwargs):
+            return {}
+
+        def put_object(self, **kwargs):
+            self.put_calls += 1
+            raise _service_error("PreconditionFailed", 412)
+
+        def head_object(self, **kwargs):
+            self.head_calls += 1
+            raise _service_error("NoSuchKey", 404, "HeadObject")
+
+    monkeypatch.setattr("acessilia_toolbox.providers.storage.time.sleep", lambda _: None)
+    store = _store_with(Client())
+
+    observation = storage_readiness(store)
+
+    assert observation.ready is False
+    assert observation.unavailability_code == "write_unavailable"
+    assert observation._fallback_eligible is True
+    assert store._client.put_calls == 3
+    assert store._client.head_calls == 3
+    classified = [
+        record.getMessage()
+        for record in caplog.records
+        if "object storage " in record.getMessage()
+    ]
+    assert len(classified) == 1
+    assert "object storage write failed" in classified[0]
+    assert "kind=precondition" in classified[0]
+    assert "PreconditionFailed" in classified[0]
+    assert not any(record.exc_info for record in caplog.records)
+    assert "private backend detail" not in caplog.text

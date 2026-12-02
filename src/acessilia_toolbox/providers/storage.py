@@ -331,6 +331,9 @@ class S3ArtifactStore:
                     except ArtifactNotFoundError as missing:
                         if attempt < 2:
                             continue
+                        # The bounded race is exhausted: keep the write error,
+                        # but leave one sanitized diagnostic for readiness.
+                        self._log_failure(exc, "write", classified)
                         raise ProviderUnavailableError(
                             "object storage write failed"
                         ) from missing
@@ -635,9 +638,10 @@ def storage_readiness(store: ArtifactStore | None) -> StorageReadiness:
         except Exception as exc:
             if isinstance(store, S3ArtifactStore):
                 # _failure() already emitted the single classified driver
-                # diagnostic; do not classify a write wrapper a second time.
+                # diagnostic for normalized errors. An exception escaping the
+                # normalizer still gets one sanitized line, never a traceback.
                 if not isinstance(exc, ToolboxError):
-                    LOG.warning("storage readiness probe failed for backend s3", exc_info=True)
+                    store._log_failure(exc, "readiness")
             else:
                 LOG.warning(
                     "storage readiness probe failed for backend %s",

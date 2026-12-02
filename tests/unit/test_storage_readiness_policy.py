@@ -305,3 +305,37 @@ def test_failover_cache_covers_loss_recovery_and_both_backends_down(monkeypatch,
     assert (primary._client.head_calls, fallback._client.head_calls) == calls
     clock[0] += 5.0
     assert storage_readiness(store).ready
+
+
+def test_s3_readiness_sanitizes_unexpected_probe_preparation_failures(
+    monkeypatch, caplog,
+):
+    private = "PRIVATE_STORAGE_MARKER https://access:secret@private.test/bucket"
+    primary, fallback = s3_store(), s3_store()
+
+    def failed(_payload):
+        raise TypeError(private)
+
+    # The fingerprint is computed before the S3 exception boundary, so this
+    # exercises an escape path that never reaches put_object().
+    monkeypatch.setattr(storage, "fingerprint_bytes", failed)
+    store = FailoverArtifactStore(primary, fallback, fallback_mode="local")
+
+    observation = storage_readiness(store)
+
+    assert observation.ready is False
+    assert observation.unavailability_code == "write_unavailable"
+    assert observation._fallback_eligible is False
+    assert primary._client.head_calls == 1
+    assert primary._client.put_calls == 0
+    assert fallback._client.head_calls == 0
+    assert fallback._client.put_calls == 0
+    classified = [
+        record.getMessage()
+        for record in caplog.records
+        if "object storage readiness failed" in record.getMessage()
+    ]
+    assert len(classified) == 1
+    assert "TypeError" in classified[0] and "kind=internal" in classified[0]
+    assert not any(record.exc_info for record in caplog.records)
+    assert "private.test" not in caplog.text and "secret" not in caplog.text
