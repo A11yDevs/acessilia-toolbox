@@ -5,7 +5,7 @@ normalization and before artifact/cache writes or return. Restored execution-cac
 documents pass the same boundary before storage verification or return. This
 implements [#117](https://github.com/A11yDevs/acessilia-toolbox/issues/117), coordinated
 with [Core/SDK PR #1044](https://github.com/A11yDevs/acessilia/pull/1044) and its
-[ADR-0040](https://github.com/A11yDevs/acessilia/blob/99c5f5658e87b70c33e5fb6854f4a41a321dd9db/docs/adr/0040-provider-output-validation.md).
+[ADR-0040](https://github.com/A11yDevs/acessilia/blob/6dac5acbfedd446f5766bbcfe31f7e19bdb44ca7/docs/adr/0040-provider-output-validation.md).
 
 ## Rollout
 
