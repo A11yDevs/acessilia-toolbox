@@ -38,7 +38,8 @@ Python rebuild and works identically on every Debian-based Python image.
    build, for whichever multiarch triplet (`x86_64-linux-gnu` / `aarch64-linux-gnu`)
    matches the image's own `uname -m` — resolved at build time, not hardcoded, so the
    same `Dockerfile` is correct on both `amd64` and `arm64` buildx targets.
-5. Immediately asserts `sqlite3.sqlite_version_info >= (3, 51, 3)` inside that same
+5. Explicitly rejects the build unless both the Python module and SQL engine report
+   SQLite `>= 3.51.3` inside that same
    `RUN` layer, so a broken override fails the image build itself, not just the
    runtime guard later.
 
@@ -63,7 +64,7 @@ actually changing what it loads.
 
 | Layer | What | Where |
 | --- | --- | --- |
-| Build-time | `assert sqlite_version_info >= (3,51,3)` right after the override | `Dockerfile`, `base` stage |
+| Build-time | Explicit module + SQL-engine version rejection after the override | `Dockerfile`, `base` stage |
 | Process startup (fail-closed) | `require_supported_sqlite_version()` — explicit `raise`, never `assert`, so `python -O` cannot disable it | `durable_operations_policy.py`, called from `DurableOperationStore.__init__` via the app factory |
 | Runtime, per call | `inspect_effective_sqlite_version()` queries **three** independent signals on the same ephemeral `:memory:` connection: `sqlite3.sqlite_version_info` (C module init), `SELECT sqlite_version()` (live engine), and `SELECT sqlite_source_id()` (upstream commit/timestamp provenance) | same module |
 | Operational diagnostics | `sqlite_source_id` surfaced on `SqliteRuntimeInfo`, `DurableStoreReadiness`, `DurableStoreObservabilitySnapshot`, and `DurableOperationStore.inspect_pragmas()["sqlite_source_id"]` | `durable_operations.py`, `durable_operations_observability.py` |
@@ -218,7 +219,7 @@ journal the same way:
    do not assume the same pinned version without checking Core's own floor
    requirement.
 2. In Core's own `base`/runtime stage, add the same `COPY --from=sqlite-build ...` +
-   arch-detection `install` + `ldconfig` + build-time assert block. No other change is
+   arch-detection `install` + `ldconfig` + explicit build-time version check. No other change is
    required to Core's image: this works for **any** process that imports the stdlib
    `sqlite3` module, including ones that have never heard of the Toolbox.
 3. Core needs its own equivalent of

@@ -144,19 +144,24 @@ def durable_store(request: Request) -> DurableOperationStore | None:
     ``operation_id`` are driven by this store instead of the process-local
     ``OperationRegistry`` (#255); see ``acessilia_toolbox.api.durable_wiring``.
     """
-    store: DurableOperationStore | None = getattr(request.app.state, "durable_operations", None)
+    store: DurableOperationStore | None = getattr(
+        request.state, "bound_durable_store", getattr(request.app.state, "durable_operations", None)
+    )
     return store
 
 
-def operational_authority(request: Request, response: Response) -> None:
+def operational_authority(
+    request: Request,
+    response: Response,
+    expected: Annotated[str | None, Header(alias=AUTHORITY_ID_EXPECTED_HEADER)] = None,
+    alias: Annotated[str | None, Header(alias=LEGACY_AUTHORITY_ID_EXPECTED_HEADER)] = None,
+    profile: Annotated[str | None, Header(alias=OPERATIONS_PROFILE_HEADER)] = None,
+) -> None:
     """Runs after authentication, before preparation, against the admitting store."""
-    expected = request.headers.get(AUTHORITY_ID_EXPECTED_HEADER)
-    alias = request.headers.get(LEGACY_AUTHORITY_ID_EXPECTED_HEADER)
     if expected is not None and alias is not None and expected != alias:
         raise InvalidInputError("conflicting expected authority headers")
     expected = expected if expected is not None else alias
     request.state.expected_authority_id = expected
-    profile = request.headers.get(OPERATIONS_PROFILE_HEADER)
     if profile is not None and profile != OPERATIONS_PROFILE:
         raise InvalidInputError("unsupported operations profile")
     if (
@@ -167,6 +172,7 @@ def operational_authority(request: Request, response: Response) -> None:
     ):
         return
     store = durable_store(request)
+    request.state.bound_durable_store = store
     if store is None:
         if (
             expected is not None
@@ -183,7 +189,12 @@ def operational_authority(request: Request, response: Response) -> None:
     store.operational_identity(expected)
 
 
-@router.get("/operations/authority", dependencies=[Depends(operational_authority)])
+@router.get(
+    "/operations/authority",
+    dependencies=[Depends(operational_authority)],
+    responses=ERROR_RESPONSES,
+    tags=["operations"],
+)
 def get_operational_authority(request: Request) -> dict[str, str]:
     return {
         "contract_version": OPERATIONS_PROFILE,
@@ -191,29 +202,47 @@ def get_operational_authority(request: Request) -> dict[str, str]:
     }
 
 
-@router.get("/operations/{operation_id}", dependencies=[Depends(operational_authority)])
-def get_operation_status(operation_id: str, request: Request) -> dict[str, Any]:
+@router.get(
+    "/operations/{operation_id}",
+    dependencies=[Depends(operational_authority)],
+    responses=ERROR_RESPONSES,
+    tags=["operations"],
+)
+def get_operation_status(
+    operation_id: str,
+    request: Request,
+    task_id: Annotated[str | None, Header(alias=TASK_ID_HEADER)] = None,
+) -> dict[str, Any]:
     store = durable_store(request)
     assert store is not None
     record = store.get_operation(
         operation_id,
-        task_id=validate_identifier(request.headers.get(TASK_ID_HEADER), "task_id"),
+        task_id=validate_identifier(task_id, "task_id"),
         expected_authority_id=request.state.expected_authority_id,
     )
     store.reconcile()
     record = store.get_operation(
         operation_id,
-        task_id=validate_identifier(request.headers.get(TASK_ID_HEADER), "task_id"),
+        task_id=validate_identifier(task_id, "task_id"),
         expected_authority_id=request.state.expected_authority_id,
     )
     return status_payload(record)
 
 
-@router.get("/operations/{operation_id}/result", dependencies=[Depends(operational_authority)])
-def get_operation_result(operation_id: str, request: Request) -> dict[str, Any]:
+@router.get(
+    "/operations/{operation_id}/result",
+    dependencies=[Depends(operational_authority)],
+    responses=ERROR_RESPONSES,
+    tags=["operations"],
+)
+def get_operation_result(
+    operation_id: str,
+    request: Request,
+    task_id: Annotated[str | None, Header(alias=TASK_ID_HEADER)] = None,
+) -> dict[str, Any]:
     store = durable_store(request)
     assert store is not None
-    task_id = validate_identifier(request.headers.get(TASK_ID_HEADER), "task_id")
+    task_id = validate_identifier(task_id, "task_id")
     expected = request.state.expected_authority_id
     result = replay_response(store, operation_id, task_id=task_id, expected_authority_id=expected)
     status = status_payload(

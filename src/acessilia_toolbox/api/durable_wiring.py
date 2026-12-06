@@ -25,7 +25,7 @@ Identity surface for Core (see ``docs/durable-operations-store.md``):
 - Response header ``X-Acessilia-Authority-Id``: the current store's bound,
   opaque ``store_metadata.authority_id``, set on every durable-backed
   execute/cancel response, success or error.
-- Request header ``X-Acessilia-Authority-Id-Expected`` (optional): a
+- Request header ``X-Acessilia-Expected-Authority-Id`` (optional): a
   previously observed authority id. A mismatch fails closed with
   ``409 authority_mismatch`` before any admission/mutation. Its absence is
   treated as inconclusive, never as a positive confirmation that this is the
@@ -44,7 +44,10 @@ from typing import TYPE_CHECKING, Any, BinaryIO
 
 from acessilia_toolbox.api.blocking import drain_task, run_blocking
 from acessilia_toolbox.api.schemas import ExecutionResponse, OperationCancelResponse
-from acessilia_toolbox.core.durable_operations_policy import OperationWaitTimeoutError
+from acessilia_toolbox.core.durable_operations_policy import (
+    OperationWaitTimeoutError,
+    StaleOwnershipError,
+)
 from acessilia_toolbox.core.errors import (
     OperationCancelledError,
     ProviderExecutionError,
@@ -138,15 +141,16 @@ class _DurableCancelProxy:
 
     @property
     def cancel_requested(self) -> bool:
-        try:
-            record = self._durable.get_operation(
-                self._acquired.operation_id,
-                task_id=self._acquired.task_id,
-                expected_authority_id=self._acquired.authority_id,
-            )
-        except ToolboxError:
-            # Unknown authority must stop publication, never permit it.
-            raise
+        record = self._durable.get_operation(
+            self._acquired.operation_id,
+            task_id=self._acquired.task_id,
+            expected_authority_id=self._acquired.authority_id,
+        )
+        if not record.cancel_requested and (
+            record.state != "running"
+            or record.ownership_generation != self._acquired.ownership_generation
+        ):
+            raise StaleOwnershipError("durable execution no longer owns publication")
         return record.cancel_requested
 
 

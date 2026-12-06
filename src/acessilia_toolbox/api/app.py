@@ -110,11 +110,9 @@ def create_app(
     @app.exception_handler(ToolboxError)
     async def _toolbox_error(request: Request, error: ToolboxError) -> JSONResponse:
         response = JSONResponse(status_code=error.http_status, content=error.to_payload())
-        # Fail-closed identity surface (#255): report the durable store's bound
-        # authority even on an error response (e.g. authority_mismatch,
-        # operation_conflict), since that is exactly when a caller needs it.
-        # Every durable error that discloses identity carries it in `details`;
-        # this never adds the header for legacy, identity-free errors.
+        # Only the authenticated operational dependency may establish identity.
+        # Unknown storage and pre-auth errors never get a positive binding from
+        # arbitrary exception details.
         authority_id = getattr(request.state, "authority_id", None)
         if authority_id is not None:
             response.headers["X-Acessilia-Authority-Id"] = str(authority_id)
