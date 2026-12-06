@@ -1516,6 +1516,16 @@ class DurableOperationStore:
         owns the ``running`` operation with ``StaleOwnershipError`` without mutating
         the operational record. If ``cancel_requested`` was persisted prior to terminal
         commit, cancellation wins and no successful output payload is retained.
+
+        AR-01: ``outcome="finished"`` requires a recoverable result representation
+        (``result_inline`` and/or ``result_artifact_id``); a ``finished`` call with
+        both absent raises ``InvalidInputError`` and leaves the operation ``running``
+        instead of persisting ``finished``/``available`` with nothing to recover.
+        This store never streams or re-opens artifact payloads inside the SQLite
+        transaction: for a result delivered by reference, the calling operational
+        adapter must independently verify the referenced artifact's existence and
+        retention protection (e.g. via its own artifact store) BEFORE invoking
+        ``complete_attempt``, entirely outside this short write transaction.
         """
         authority_id = self._ensure_initialized()
         op_id = validate_identifier(operation_id, "operation_id")
@@ -1576,6 +1586,25 @@ class DurableOperationStore:
             effective_outcome: TerminalOperationState = (
                 "cancelled" if row["cancel_requested_at"] is not None else outcome
             )
+
+            # AR-01: a 'finished' outcome must carry a recoverable result representation.
+            # Persisted cancellation is arbitrated above and always takes precedence, so this
+            # never fires for an operation whose cancellation already won; otherwise, refusing
+            # here (before any UPDATE) leaves the operation 'running' and the physical attempt
+            # untouched, so the worker can retry or report an explicit failure/cancellation
+            # instead of silently committing effective success with nothing to recover.
+            if (
+                effective_outcome == "finished"
+                and result_inline is None
+                and canonical_out_artifact is None
+            ):
+                raise InvalidInputError(
+                    "finished completion requires a recoverable result_inline or "
+                    "result_artifact_id; refusing to persist finished/available with no "
+                    "result representation",
+                    field="result_inline",
+                )
+
             result_exp = ts + self.config.retention.result_ttl_s
             marker_exp = ts + self.config.retention.marker_ttl_s
 

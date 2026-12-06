@@ -30,6 +30,16 @@ standard-library `sqlite3` in WAL mode with zero external services, zero message
 - **Direct transactional acquisition (`DO-01`):** Workers acquire eligible `queued` records
   directly from `operations` via partial index `idx_operations_queued` without an external
   broker or dual-write queue boundary.
+- **No effective success without a recoverable result (`AR-01`):** `complete_attempt()`
+  refuses (`InvalidInputError`, HTTP `400`) to persist `state='finished'` with
+  `result_availability='available'` when both `result_inline` and `result_artifact_id` are
+  absent; the operation is left `running` and the physical attempt untouched rather than
+  committing success with nothing to recover. Persisted cancellation (`ADR-0035`) is
+  arbitrated first and always wins regardless of this check. For a result delivered by
+  reference, verifying the referenced artifact's existence and retention protection is the
+  calling operational adapter's responsibility, performed with its own artifact store
+  strictly BEFORE calling `complete_attempt` — never inside the short SQLite write
+  transaction, which never streams or re-opens artifact payloads.
 
 ## 2. Startup Guard for Upstream SQLite >= 3.51.3
 

@@ -39,6 +39,7 @@ from acessilia_toolbox.core.durable_operations import (
     StaleOwnershipError,
     durable_command_fingerprint,
 )
+from acessilia_toolbox.core.durable_operations_observability import CheckpointRecord
 from acessilia_toolbox.core.errors import (
     ConfigurationError,
     InvalidInputError,
@@ -623,6 +624,151 @@ def test_minimum_observability_covers_all_seven_dimensions(tmp_path: Path) -> No
         # Verify payload-free, low-cardinality snapshot (no operation_id / worker_id leak).
         assert "op-obs-1" not in str(payload)
         assert "w1" not in str(payload)
+    finally:
+        store.close()
+
+
+def test_ar01_finished_without_result_refused_but_cancellation_still_wins(
+    tmp_path: Path,
+) -> None:
+    """AR-01: refuse effective success with no recoverable result; cancellation precedence holds."""
+    store = _make_store(tmp_path)
+    try:
+        t0 = 1_700_700_000.0
+
+        # Op 1: worker reports 'finished' with neither result_inline nor result_artifact_id.
+        store.admit(operation_id="op-no-result", task_id="t1", now=t0, **_cmd(1))
+        w1 = store.acquire_next(worker_id="w1", now=t0)
+        assert w1 is not None
+        with pytest.raises(InvalidInputError) as exc_info:
+            store.complete_attempt(
+                operation_id=w1.operation_id,
+                ownership_generation=w1.ownership_generation,
+                worker_id="w1",
+                outcome="finished",
+                now=t0 + 1.0,
+            )
+        assert exc_info.value.details["field"] == "result_inline"
+
+        # The operation is untouched: still 'running', same fenced generation, worker can retry.
+        still_running = store.get_operation("op-no-result", task_id="t1")
+        assert still_running.state == "running"
+        assert still_running.ownership_generation == w1.ownership_generation
+
+        # Retrying with a real inline result succeeds normally.
+        done = store.complete_attempt(
+            operation_id=w1.operation_id,
+            ownership_generation=w1.ownership_generation,
+            worker_id="w1",
+            outcome="finished",
+            result_inline={"latex": "ok"},
+            now=t0 + 2.0,
+        )
+        assert done.state == "finished"
+        assert done.result_availability == "available"
+
+        # Op 2: cancellation persisted before the worker's late 'finished' call with no result
+        # either -> cancellation still wins; this is NOT the AR-01 refusal case.
+        store.admit(operation_id="op-cancel-no-result", task_id="t1", now=t0, **_cmd(2))
+        w2 = store.acquire_next(worker_id="w2", now=t0)
+        assert w2 is not None
+        store.request_cancel("op-cancel-no-result", task_id="t1", now=t0 + 1.0)
+        cancelled = store.complete_attempt(
+            operation_id=w2.operation_id,
+            ownership_generation=w2.ownership_generation,
+            worker_id="w2",
+            outcome="finished",
+            now=t0 + 2.0,
+        )
+        assert cancelled.state == "cancelled"
+        assert cancelled.result_availability == "withheld_cancelled"
+
+        # Op 3: a by-reference result (artifact id only, no inline) is accepted.
+        store.admit(operation_id="op-by-reference", task_id="t1", now=t0, **_cmd(3))
+        w3 = store.acquire_next(worker_id="w3", now=t0)
+        assert w3 is not None
+        by_ref = store.complete_attempt(
+            operation_id=w3.operation_id,
+            ownership_generation=w3.ownership_generation,
+            worker_id="w3",
+            outcome="finished",
+            result_artifact_id=f"sha256:{99:064x}",
+            now=t0 + 1.0,
+        )
+        assert by_ref.state == "finished"
+        assert by_ref.result_artifact_id == f"sha256:{99:064x}"
+    finally:
+        store.close()
+
+
+def test_ar02_checkpoint_record_stalled_considers_incomplete_progress_and_wal_absence() -> None:
+    """AR-02: ``stalled`` flags PASSIVE's silent incomplete progress, not just ``busy != 0``."""
+    complete = CheckpointRecord(
+        mode="PASSIVE", busy=0, log_frames=10, checkpointed_frames=10,
+        duration_ms=0.1, recorded_at=0.0,
+    )
+    assert complete.stalled is False
+    assert complete.wal_absent is False
+
+    # PASSIVE mode stops early to avoid blocking: busy stays 0 even though it left frames
+    # unchecked. Pre-AR-02, `.stalled` (busy != 0 only) silently missed this case.
+    passive_incomplete = CheckpointRecord(
+        mode="PASSIVE", busy=0, log_frames=10, checkpointed_frames=4,
+        duration_ms=0.1, recorded_at=0.0,
+    )
+    assert passive_incomplete.stalled is True
+    assert passive_incomplete.wal_absent is False
+
+    busy_blocked = CheckpointRecord(
+        mode="TRUNCATE", busy=1, log_frames=10, checkpointed_frames=10,
+        duration_ms=0.1, recorded_at=0.0,
+    )
+    assert busy_blocked.stalled is True
+
+    # No WAL to checkpoint (not in WAL mode, or the attempt itself errored) uses SQLite's `-1`
+    # sentinel for both frame counts; this must never be misreported as a stall.
+    wal_absent = CheckpointRecord(
+        mode="PASSIVE", busy=0, log_frames=-1, checkpointed_frames=-1,
+        duration_ms=0.1, recorded_at=0.0,
+    )
+    assert wal_absent.wal_absent is True
+    assert wal_absent.stalled is False
+
+    nothing_to_do = CheckpointRecord(
+        mode="PASSIVE", busy=0, log_frames=0, checkpointed_frames=0,
+        duration_ms=0.1, recorded_at=0.0,
+    )
+    assert nothing_to_do.wal_absent is False
+    assert nothing_to_do.stalled is False
+
+
+def test_ar02_passive_checkpoint_under_reader_snapshot_reports_incomplete_progress(
+    tmp_path: Path,
+) -> None:
+    """AR-02 integration: a real PASSIVE checkpoint lagging a reader's snapshot is a stall."""
+    store = _make_store(tmp_path)
+    try:
+        t0 = 1_700_800_000.0
+        store.admit(operation_id="op-passive-1", task_id="t1", now=t0, **_cmd(1))
+
+        reader = sqlite3.connect(str(tmp_path / "ops.db"), isolation_level=None)
+        try:
+            reader.execute("BEGIN DEFERRED;")
+            reader.execute("SELECT COUNT(*) FROM operations;").fetchone()
+            for idx in range(2, 12):
+                store.admit(
+                    operation_id=f"op-passive-{idx}", task_id="t1", now=t0 + idx, **_cmd(idx)
+                )
+            lagging = store.run_checkpoint(mode="PASSIVE", now=t0 + 15.0)
+            assert lagging.busy == 0
+            assert lagging.checkpointed_frames < lagging.log_frames
+            assert lagging.stalled is True
+        finally:
+            reader.execute("COMMIT;")
+            reader.close()
+
+        caught_up = store.run_checkpoint(mode="PASSIVE", now=t0 + 16.0)
+        assert caught_up.stalled is False
     finally:
         store.close()
 

@@ -82,8 +82,21 @@ class CheckpointRecord:
     recorded_at: float
 
     @property
+    def wal_absent(self) -> bool:
+        """``PRAGMA wal_checkpoint`` reports no WAL to checkpoint via SQLite's ``-1``
+        sentinel (not in WAL mode, or the checkpoint attempt itself errored)."""
+        return self.log_frames < 0 or self.checkpointed_frames < 0
+
+    @property
     def stalled(self) -> bool:
-        return self.busy != 0
+        """AR-02: a stall is explicit lock contention (``busy != 0``) OR incomplete
+        progress (``checkpointed_frames < log_frames``). ``PASSIVE`` mode can stop
+        early to avoid blocking and report ``busy == 0`` despite leaving frames
+        unchecked, so ``busy`` alone under-reports stalls for the default mode.
+        Absence of a WAL to checkpoint (``wal_absent``) is never a stall."""
+        if self.wal_absent:
+            return False
+        return self.busy != 0 or self.checkpointed_frames < self.log_frames
 
 
 @dataclass(frozen=True)
