@@ -11,13 +11,19 @@ from typing import Annotated, Any, BinaryIO, cast
 from urllib.parse import quote
 
 import httpx
-from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, UploadFile
-from fastapi.responses import JSONResponse, Response
+from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, Response, UploadFile
+from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from acessilia_toolbox import __version__
 from acessilia_toolbox.api.auth import require_api_key
 from acessilia_toolbox.api.blocking import run_blocking
+from acessilia_toolbox.api.durable_wiring import (
+    AUTHORITY_ID_EXPECTED_HEADER,
+    AUTHORITY_ID_HEADER,
+    admit_and_run,
+    cancel_via_durable_store,
+)
 from acessilia_toolbox.api.operation_identity import (
     artifact_identity,
     execution_binding,
@@ -48,6 +54,8 @@ from acessilia_toolbox.api.schemas import (
 from acessilia_toolbox.core.artifact import ArtifactRef, ArtifactReference, reference_of
 from acessilia_toolbox.core.capability import CapabilityRegistry
 from acessilia_toolbox.core.dataset_bindings import DATASET_REST_BINDINGS
+from acessilia_toolbox.core.durable_operations import DurableOperationStore
+from acessilia_toolbox.core.durable_operations_policy import validate_identifier
 from acessilia_toolbox.core.errors import (
     DatasetNotFoundError,
     InvalidInputError,
@@ -114,6 +122,17 @@ ATTEMPT_ID_HEADER = "X-Acessilia-Attempt-Id"
 def operations(request: Request) -> OperationRegistry:
     registry: OperationRegistry = request.app.state.operations
     return registry
+
+
+def durable_store(request: Request) -> DurableOperationStore | None:
+    """The opt-in durable operational store, or ``None`` when not configured.
+
+    When present, execution/cancellation for requests carrying an
+    ``operation_id`` are driven by this store instead of the process-local
+    ``OperationRegistry`` (#255); see ``acessilia_toolbox.api.durable_wiring``.
+    """
+    store: DurableOperationStore | None = getattr(request.app.state, "durable_operations", None)
+    return store
 
 
 @router.get("/diagnostics/output-validation", response_model=OutputValidationSnapshot,
@@ -401,6 +420,7 @@ async def execute_capability(
     capability_id: str,
     runner: Annotated[CapabilityExecutor, Depends(executor)],
     request: Request,
+    response: Response,
     file: Annotated[UploadFile | None, File(description="Document to process")] = None,
     artifact_id: Annotated[str | None, Form(description="Stored input")] = None,
     provider: Annotated[str | None, Form()] = None,
@@ -417,7 +437,29 @@ async def execute_capability(
     operation_id: Annotated[str | None, Header(alias=OPERATION_ID_HEADER)] = None,
     task_id: Annotated[str | None, Header(alias=TASK_ID_HEADER)] = None,
     attempt_id: Annotated[str | None, Header(alias=ATTEMPT_ID_HEADER)] = None,
+    expected_authority_id: Annotated[
+        str | None, Header(alias=AUTHORITY_ID_EXPECTED_HEADER)
+    ] = None,
 ) -> ExecutionResponse:
+    durable = durable_store(request)
+    if operation_id is not None and durable is not None:
+        result = await _execute_capability_durable(
+            request,
+            runner,
+            capability_id,
+            file=file,
+            artifact_id=artifact_id,
+            provider=provider,
+            parameters=parameters,
+            language=language,
+            version=version,
+            no_cache=no_cache,
+            operation_id=operation_id,
+            task_id=task_id,
+            expected_authority_id=expected_authority_id,
+        )
+        response.headers[AUTHORITY_ID_HEADER] = durable.authority_id
+        return result
     slots = request.app.state.execution_slots
     operation, owner = _begin_operation(
         request,
@@ -468,7 +510,7 @@ async def execute_capability(
             )
             ensure_not_cancelled(operation)
             execution_started = True
-            response = await _execute_prepared(
+            result = await _execute_prepared(
                 runner,
                 capability_id,
                 payload,
@@ -485,8 +527,8 @@ async def execute_capability(
         if operation is not None:
             # The owner keeps its execution slot until snapshot work drains.
             # This bounds serialization concurrency without blocking the loop.
-            await run_blocking(_commit_success, request, operation, response)
-        return response
+            await run_blocking(_commit_success, request, operation, result)
+        return result
     except BaseException as exc:
         if owner:
             _record_failure(request, operation, exc, execution_started=execution_started)
@@ -495,6 +537,68 @@ async def execute_capability(
         admission.close()
         if owner:
             slots.release()
+
+
+async def _execute_capability_durable(
+    request: Request,
+    runner: CapabilityExecutor,
+    capability_id: str,
+    *,
+    file: UploadFile | None,
+    artifact_id: str | None,
+    provider: str | None,
+    parameters: str | None,
+    language: str,
+    version: int | None,
+    no_cache: bool,
+    operation_id: str,
+    task_id: str | None,
+    expected_authority_id: str | None,
+) -> ExecutionResponse:
+    """Admission/execution/cancellation driven by the durable store (#255).
+
+    Mirrors the legacy owner path's input resolution (``_operation_input``,
+    ``_execution_input``) exactly, but delegates identity, idempotent replay,
+    ownership and terminal commit to ``DurableOperationStore`` instead of
+    ``OperationRegistry``: see ``acessilia_toolbox.api.durable_wiring``.
+    """
+    durable = durable_store(request)
+    assert durable is not None  # caller already checked
+    bound_task_id = validate_identifier(task_id, "task_id")
+    validate_parameter_wire(request)
+    parsed = _parse_parameters(parameters)
+    manifest = capabilities(request).get(capability_id, version)
+    descriptor = providers(request).resolve(manifest.id, provider)
+    source = await _operation_input(file, artifact_id)
+    with contextlib.ExitStack() as stack:
+        payload, filename, media_type = await _execution_input(
+            runner,
+            stack,
+            file,
+            artifact_id,
+            capability_id=capability_id,
+            upload_checked=True,
+        )
+        return await admit_and_run(
+            durable=durable,
+            runner=runner,
+            slots=request.app.state.execution_slots,
+            capability_id=capability_id,
+            provider_id=descriptor.id,
+            capability_version=manifest.version,
+            contract_binding=manifest.binding_data(),
+            provider_binding=descriptor.model_dump(mode="json"),
+            operation_id=operation_id,
+            task_id=bound_task_id,
+            source=source,
+            payload=payload,
+            filename=filename,
+            media_type=media_type,
+            parameters=parsed,
+            language=language,
+            no_cache=no_cache,
+            expected_authority_id=expected_authority_id,
+        )
 
 
 async def _execution_input(
@@ -577,7 +681,11 @@ async def _execute_prepared(
 def cancel_operation(
     operation_id: str,
     request: Request,
+    response: Response,
     task_id: Annotated[str | None, Header(alias=TASK_ID_HEADER)] = None,
+    expected_authority_id: Annotated[
+        str | None, Header(alias=AUTHORITY_ID_EXPECTED_HEADER)
+    ] = None,
 ) -> OperationCancelResponse:
     """Request cancellation; never claim the provider stopped computing.
 
@@ -586,6 +694,16 @@ def cancel_operation(
     transition. Already-started artifact/cache writes may remain; an existing
     successful or failed terminal outcome is left intact.
     """
+    durable = durable_store(request)
+    if durable is not None:
+        result = cancel_via_durable_store(
+            durable,
+            operation_id,
+            task_id=validate_identifier(task_id, "task_id"),
+            expected_authority_id=expected_authority_id,
+        )
+        response.headers[AUTHORITY_ID_HEADER] = durable.authority_id
+        return result
     try:
         operation = operations(request).cancel(operation_id, task_id=task_id)
     except OperationNotFoundError:

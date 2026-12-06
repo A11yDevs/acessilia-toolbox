@@ -1422,6 +1422,151 @@ class DurableOperationStore:
             tx_ms=tx_ms,
         )
 
+    def acquire(
+        self,
+        *,
+        operation_id: str,
+        task_id: str,
+        worker_id: str,
+        lease_ttl_s: float = 30.0,
+        upstream_deadline_s: float = 120.0,
+        max_physical_concurrency: int = 4,
+        expected_authority_id: str | None = None,
+        now: float | None = None,
+    ) -> AcquiredWork | None:
+        """Directly acquire one specific ``queued`` operation (targeted variant of
+        :meth:`acquire_next`).
+
+        Lets a caller that just admitted (or is retrying) a known ``operation_id``
+        claim exactly that record as its own worker, instead of the oldest eligible
+        ``queued`` row store-wide. This avoids a synchronous request-is-worker caller
+        ever executing and returning a *different* operation's command than the one
+        its own HTTP request resolved. Returns ``None`` (no mutation) when the
+        operation is not currently an unclaimed ``queued`` row (already claimed,
+        cancelled, or terminal) or physical capacity is saturated; the caller falls
+        back to reading the authoritative state instead of blindly retrying.
+        """
+        require_supported_sqlite_version()
+        authority_id = self._check_expected_authority(expected_authority_id)
+        op_id = validate_identifier(operation_id, "operation_id")
+        bound_task_id = validate_identifier(task_id, "task_id")
+        bound_worker_id = validate_identifier(worker_id, "worker_id")
+        if not math.isfinite(lease_ttl_s) or lease_ttl_s <= 0:
+            raise InvalidInputError("lease_ttl_s must be positive and finite", field="lease_ttl_s")
+        if not math.isfinite(upstream_deadline_s) or upstream_deadline_s <= 0:
+            raise InvalidInputError(
+                "upstream_deadline_s must be positive and finite", field="upstream_deadline_s"
+            )
+        if isinstance(max_physical_concurrency, bool) or max_physical_concurrency < 1:
+            raise InvalidInputError(
+                "max_physical_concurrency must be >= 1", field="max_physical_concurrency"
+            )
+
+        ts = time.time() if now is None else now
+        t0 = time.perf_counter()
+
+        with self._write_tx() as cur:
+            slots = self._count_physical_slots(cur, authority_id, ts)
+            if slots.total_occupied >= max_physical_concurrency:
+                return None
+
+            candidate = cur.execute(
+                """
+                SELECT * FROM operations
+                WHERE authority_id = ? AND operation_id = ?
+                """,
+                (authority_id, op_id),
+            ).fetchone()
+            if (
+                candidate is None
+                or candidate["task_id"] != bound_task_id
+                or candidate["state"] != "queued"
+                or candidate["cancel_requested_at"] is not None
+            ):
+                return None
+
+            new_gen = int(candidate["ownership_generation"]) + 1
+            new_attempt_num = int(candidate["execution_attempt_number"]) + 1
+            attempt_id = f"att_{uuid.uuid4().hex}"
+            lease_exp = ts + lease_ttl_s
+            upstream_deadline = ts + upstream_deadline_s
+
+            res = cur.execute(
+                """
+                UPDATE operations
+                SET state = 'running',
+                    ownership_generation = ?,
+                    execution_attempt_number = ?,
+                    current_attempt_id = ?,
+                    current_worker_id = ?,
+                    lease_expires_at = ?,
+                    updated_at = ?
+                WHERE authority_id = ?
+                  AND operation_id = ?
+                  AND state = 'queued'
+                  AND cancel_requested_at IS NULL
+                  AND ownership_generation = ?
+                """,
+                (
+                    new_gen,
+                    new_attempt_num,
+                    attempt_id,
+                    bound_worker_id,
+                    lease_exp,
+                    ts,
+                    authority_id,
+                    op_id,
+                    candidate["ownership_generation"],
+                ),
+            )
+            if res.rowcount != 1:
+                return None
+
+            cur.execute(
+                """
+                INSERT INTO execution_attempts (
+                    attempt_id, authority_id, operation_id,
+                    ownership_generation, execution_attempt_number,
+                    worker_id, provider_binding_json,
+                    started_at, lease_expires_at, upstream_deadline_at,
+                    physical_state
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE')
+                """,
+                (
+                    attempt_id,
+                    authority_id,
+                    op_id,
+                    new_gen,
+                    new_attempt_num,
+                    bound_worker_id,
+                    candidate["provider_binding_json"],
+                    ts,
+                    lease_exp,
+                    upstream_deadline,
+                ),
+            )
+
+        tx_ms = (time.perf_counter() - t0) * 1000.0
+        self._metrics.record_latency("acquire", tx_ms, is_write=True)
+        self._observe_wal_growth()
+        return AcquiredWork(
+            authority_id=authority_id,
+            operation_id=op_id,
+            task_id=bound_task_id,
+            capability_id=str(candidate["capability_id"]),
+            capability_version=int(candidate["capability_version"]),
+            provider_id=str(candidate["provider_id"]),
+            command_payload=json.loads(candidate["command_payload_json"]),
+            provider_binding=json.loads(candidate["provider_binding_json"]),
+            ownership_generation=new_gen,
+            execution_attempt_number=new_attempt_num,
+            attempt_id=attempt_id,
+            worker_id=bound_worker_id,
+            lease_expires_at=lease_exp,
+            upstream_deadline_at=upstream_deadline,
+            tx_ms=tx_ms,
+        )
+
     def renew_lease(
         self,
         *,

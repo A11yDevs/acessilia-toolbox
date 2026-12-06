@@ -27,7 +27,7 @@ from acessilia_toolbox.core.errors import (
 )
 from acessilia_toolbox.core.loggers import EXECUTOR_LOGGER
 from acessilia_toolbox.core.normalization.models import ProcessingManifest
-from acessilia_toolbox.core.operations import Operation, ensure_not_cancelled
+from acessilia_toolbox.core.operations import CancellableOperation, ensure_not_cancelled
 from acessilia_toolbox.core.schema_refs import DESCRIPTORS, EXTERNAL, schema_filename
 from acessilia_toolbox.operations.text_normalization import NormalizationResult
 from acessilia_toolbox.operations.text_repetition import RepetitionGuardResult
@@ -160,7 +160,7 @@ class OutputValidator:
 
     def check(
         self, manifest: CapabilityManifest, provider: str, document: Any, *, source: Source,
-        operation: Operation | None = None,
+        operation: CancellableOperation | None = None,
     ) -> CheckedOutput:
         """Validate a private snapshot of the JSON that will actually be published."""
         ensure_not_cancelled(operation)

@@ -150,3 +150,99 @@ Keep these three evidence classes strictly separate:
    - Integrated Core `#639` / `#640` / Toolbox `#255` HTTP qualification (`#735`) and
      separate authorization before enabling durable operations by default or activating
      ADR-0040 `enforce`.
+
+## 7. REST Wiring and Operational Identity (#255 identity + execution/state/cancellation)
+
+This section documents the slice built on top of §1–§6: wiring REST execution, idempotent
+status (via replay) and cancellation to this store instead of the process-local
+`OperationRegistry`, plus the authenticated identity surface Core can rely on. Implemented in
+`acessilia_toolbox.api.durable_wiring` and wired into `acessilia_toolbox.api.rest`
+(`execute_capability`, `cancel_operation`). **Still opt-in and additive**: unchanged unless both
+`TOOLBOX_DURABLE_OPERATIONS_DB` is set AND the caller sends `X-Acessilia-Operation-Id`; every
+other call keeps today's `OperationRegistry`/stateless behavior exactly as before.
+
+### 7.1 Operational identity (`store_metadata.authority_id`)
+
+- **Opaque, store-bound, persisted:** generated once as `tbx-<16 hex chars>` on first
+  `initialize()` of an empty database and persisted in `store_metadata`; every later open of
+  the SAME database file rebinds to that SAME value (stable across process restart and
+  in-place upgrade). An explicitly configured `authority_id` that disagrees with what is
+  already persisted fails closed (`AuthorityMismatchError`, `409`) rather than silently
+  rebinding.
+- **Distinct for independently initialized databases:** two databases that were EACH created
+  fresh (never sharing bytes) always get different generated ids — verified in
+  `tests/unit/test_durable_identity_and_targeted_acquire.py::test_fresh_independent_stores_bind_distinct_authority_ids`.
+- **Known, explicit limitation for byte-level clones/restores:** because the id is persisted
+  INSIDE the database file, a `cp`/snapshot-restore of a populated database's file (including
+  its `-wal`/`-shm` sidecars) inherits the SAME authority_id as its origin — identity derived
+  purely from file content cannot itself distinguish "the same store after a restore" from "a
+  different store that happens to be a clone." This is not fixed by this change; it is
+  verified and documented as a limitation in
+  `test_file_clone_inherits_authority_but_expected_header_detects_the_swap`. What DOES protect
+  a caller against this is §7.2's fail-closed `expected_authority_id` check: a client that
+  observed the ORIGINAL authority before the file was swapped for a clone/restore of a
+  genuinely different store refuses to admit against it, instead of silently treating the
+  swapped-in store as a continuation.
+- **Diagnostic build/OS fingerprint is a SEPARATE, non-authoritative signal:**
+  `durable_operations_policy.diagnostic_build_fingerprint()` reports `git_commit`, `image_tag`,
+  `toolbox_version`, `python_version`, `platform` and the effective loaded SQLite version, for
+  human/observability correlation only. It is NEVER compared for admission/fail-closed
+  decisions and two stores with identical authority_id can report different fingerprints (a
+  rolling upgrade) just as two stores with the SAME fingerprint (same container image) bind
+  genuinely distinct authorities.
+
+### 7.2 Authenticated identity surface for Core
+
+Both headers are additive and apply only to the authenticated `execute`/`cancel` endpoints when
+a durable store is configured:
+
+| Header | Direction | Semantics |
+|---|---|---|
+| `X-Acessilia-Authority-Id` | Response | The current store's bound `authority_id`. Set on every durable-backed `execute`/`cancel` response, **including error responses** (e.g. `409 authority_mismatch`, `409 operation_conflict`, `503 operation_authority_unavailable`) via the global `ToolboxError` handler reading `error.details["authority_id"]`, since an error is exactly when a caller most needs to know which authority answered. |
+| `X-Acessilia-Authority-Id-Expected` | Request (optional) | A previously observed `authority_id`. A mismatch fails closed BEFORE any admission/mutation (`409 authority_mismatch`) against the SAME store performing the admission. **Absence is inconclusive, never a positive binding**: an omitted header does not assert or confirm continuity with any prior call — it simply runs the call without that check, identical to a client that has never observed an authority before. |
+
+A client establishes a baseline by reading `X-Acessilia-Authority-Id` from any successful
+durable-backed response, then supplies it as `X-Acessilia-Authority-Id-Expected` on later calls
+it needs to land on the SAME operational authority as before (for example before trusting that
+an idempotent replay/cancellation targets the operation it originally submitted).
+
+### 7.3 REST execution/cancellation wiring architecture (pilot scope)
+
+- **Request-is-worker, not a worker pool:** the single-host pilot keeps REST's existing
+  synchronous model. The HTTP request that admits a NEW operation (`DurableOperationStore.admit`)
+  immediately claims it with the new, targeted `DurableOperationStore.acquire(operation_id=...)`
+  — a variant of `acquire_next` that claims exactly the named `queued` row instead of the
+  store-wide oldest one, so one HTTP request can never end up executing and returning a
+  *different* operation's command. It then calls the SAME `CapabilityExecutor.execute` used by
+  the legacy path and commits one authoritative terminal outcome via `complete_attempt`.
+- **Cooperative cancellation against durable state:** `operations.ensure_not_cancelled` (used
+  throughout `executor.py`/`result_builder.py`/`output_validation.py`) now accepts the new
+  structural `CancellableOperation` protocol instead of the concrete in-memory `Operation`
+  class. A small `_DurableCancelProxy` satisfies it by reading `cancel_requested` from the
+  durable record at each checkpoint — one extra WAL read per checkpoint (cheap, concurrent with
+  writers) rather than a free in-memory flag, and unlike the legacy flag this is never a second,
+  driftable copy of the authoritative cancellation state.
+- **Concurrent retries that do not win the claim poll instead of waiting in-process:** the
+  legacy registry's instant async notify/joiner machinery (with its own budgets) is NOT
+  reproduced here. A retry whose `acquire` loses the race (or an admission for an operation
+  already `running`/`reconciling`) polls `get_operation` every 100&nbsp;ms up to a 130&nbsp;s
+  bound, then replays the terminal result once it lands. This trades a little latency for a
+  much smaller surface, and is an explicit scope decision for this pilot, not a claim that it
+  matches legacy's latency.
+- **`execution_slots` capacity is still shared and still enforced** across both paths (legacy
+  and durable); it is a plain `threading.BoundedSemaphore` unrelated to operation identity, so
+  reusing it is not the same as depending on `OperationRegistry` for identity/state.
+- **Replayed results are inline-only in this pilot:** a terminal `finished` outcome whose
+  result was persisted BY REFERENCE (`result_artifact_id`, no `result_inline`) is not replayable
+  through this REST wiring yet (`ProviderExecutionError`); every automated test here produces
+  small inline JSON results, which is the common case today.
+- **One intentional behavioral divergence from the legacy registry:** a conflicting retry
+  (same `operation_id`, different command) gets the durable store's own `409 operation_conflict`
+  instead of the legacy registry's `400 invalid_input`. Both leave the original command/outcome
+  untouched; only the error code/status differs. Documented and asserted in
+  `test_conflicting_retry_is_a_durable_operation_conflict_not_invalid_input`.
+- **No separate preparation-concurrency budget on the durable path**: unlike the legacy
+  registry's `preparing()` semaphore, input hashing for the durable path is not independently
+  bounded in this pilot (only `execution_slots` bounds actual provider execution). Acceptable
+  for a pilot; worth revisiting before wider rollout.
+
