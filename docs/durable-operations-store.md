@@ -46,15 +46,21 @@ standard-library `sqlite3` in WAL mode with zero external services, zero message
 SQLite versions below upstream `3.51.3` lack the WAL-reset corruption fix. Before creating
 directories, opening the database file, reporting readiness, or acquiring work:
 
-- `inspect_effective_sqlite_version()` inspects both `sqlite3.sqlite_version_info` and
-  `SELECT sqlite_version()` on an ephemeral `:memory:` connection to verify the effective
-  loaded `libsqlite3` binary at runtime.
+- `inspect_effective_sqlite_version()` inspects `sqlite3.sqlite_version_info`,
+  `SELECT sqlite_version()`, and `SELECT sqlite_source_id()` on the same ephemeral
+  `:memory:` connection to verify the effective loaded `libsqlite3` binary and its
+  upstream provenance at runtime, taking the conservative minimum of the
+  module-reported and engine-queried version so a partial spoof of either signal
+  cannot pass.
 - `require_supported_sqlite_version()` raises `SqliteVersionUnsupportedError`
   (`ConfigurationError`, HTTP `500 configuration_error`) explicitly via conditional logic —
   never `assert`, so `python -O` cannot disable it.
 - `check_durable_store_readiness()` and `DurableOperationStore.readiness()` return
   `ready=False` (`reason="sqlite_version_unsupported"`) before touching the database path,
-  and `/v1/ready` returns HTTP `503` when an opt-in durable store is unhealthy.
+  and `/v1/ready` returns HTTP `503` when an opt-in durable store is unhealthy. Both
+  readiness objects, the observability snapshot, and `inspect_pragmas()` surface
+  `sqlite_source_id` for operational cross-checking against sqlite.org's published
+  release info (see `docs/sqlite-qualification.md`).
 - Vendor backports on older upstream SQLite versions are not implicitly accepted.
 
 ## 3. Conservative Physical Capacity Accounting (`DO-03`)
@@ -130,8 +136,15 @@ Keep these three evidence classes strictly separate:
    `DO-03`, retention phases, artifact protection, observability, and abrupt process crash
    recovery (`os._exit(137)` / `os._exit(0)`).
 3. **Deployment qualification (pending, NOT satisfied by this store alone):**
-   - Pinned production container build shipping upstream SQLite `>= 3.51.3` with verifiable
-     provenance (`python:3.12-slim` currently ships `3.46.1`, which the startup guard rejects).
+   - **Container build qualification addressed:** `Dockerfile` now compiles the official
+     sqlite.org amalgamation release (checksum-verified against the distributor's own
+     published SHA3-256) and overwrites the below-floor system `libsqlite3.so.0`
+     (`python:3.12-slim`/Debian trixie ships `3.46.1`) with it, with the effective loaded
+     library independently verified at build time, process startup, and per-process
+     diagnostics (`sqlite_source_id` provenance). Real (non-mocked), Docker-driven
+     positive/negative evidence and the reusable procedure for Core's own journal are in
+     `docs/sqlite-qualification.md`; automated coverage in
+     `tests/integration/test_sqlite_wal_qualification.py` (opt-in, heavy).
    - Dedicated host-reboot and power-loss qualification on target local POSIX storage
      (strictly separate from process-crash tests).
    - Integrated Core `#639` / `#640` / Toolbox `#255` HTTP qualification (`#735`) and

@@ -148,6 +148,7 @@ class DurableStoreObservabilitySnapshot:
     disk: DiskMetrics
     leases: LeaseMetrics
     uncertain_states: UncertainStateMetrics
+    sqlite_source_id: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -163,6 +164,7 @@ class DurableStoreReadiness:
     disk_headroom_ok: bool | None
     detail: str | None = None
     minimum_sqlite_version: str = MINIMUM_SQLITE_VERSION_STR
+    sqlite_source_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

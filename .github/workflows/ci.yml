@@ -1,11 +1,8 @@
 name: CI
 
 on:
+  # Stacked Draft PRs need the same checks before they target develop.
   pull_request:
-    branches:
-      - main
-      - develop
-      - 'release/**'
   push:
     branches:
       - main
