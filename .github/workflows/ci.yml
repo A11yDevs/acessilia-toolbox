@@ -114,6 +114,42 @@ jobs:
       - name: Reject unexpected skipped tests
         run: python scripts/check_no_skipped_tests.py sdk-output-results.xml
 
+  core-durable-boundary:
+    name: Core durable boundary over real HTTP
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: A11yDevs/acessilia
+          ref: 19474f2ced6f98b7fb2b6517b27e8fa3c62006a3
+          path: .core-boundary-source
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Record exact source revisions
+        run: |
+          git rev-parse HEAD
+          git -C .core-boundary-source rev-parse HEAD
+      - name: Build the qualified production image
+        run: docker build --target production --tag toolbox-boundary:ci .
+      - name: Install the HTTP test driver
+        run: python -m pip install ".[api]" pytest
+      - name: Verify actual Core journal and SDK against durable Toolbox
+        env:
+          ACESSILIA_CORE_ROOT: ${{ github.workspace }}/.core-boundary-source
+          TOOLBOX_DURABLE_TEST_IMAGE: toolbox-boundary:ci
+        run: >-
+          python -m pytest tests/cross_project/test_core_durable_boundary.py
+          -v -s --junitxml=core-boundary-results.xml
+      - name: Reject unexpected skipped tests
+        run: python scripts/check_no_skipped_tests.py core-boundary-results.xml
+
   # During BHS a release branch only takes bug fixes (CONTRIBUTING.md, 5.1);
   # features, improvements and refactorings keep going to develop.
   release-scope:

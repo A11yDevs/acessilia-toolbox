@@ -1072,6 +1072,7 @@
                         "description": "Gateway Timeout"
                     },
                     "413": {
+                        "description": "Content Too Large",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1086,8 +1087,7 @@
                                     "title": "Response 413 Execute Capability V1 Capabilities  Capability Id  Execute Post"
                                 }
                             }
-                        },
-                        "description": "Content Too Large"
+                        }
                     },
                     "422": {
                         "description": "Validation Error",
@@ -1459,6 +1459,7 @@
                         "description": "Gateway Timeout"
                     },
                     "413": {
+                        "description": "Content Too Large",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1473,8 +1474,7 @@
                                     "title": "Response 413 Store Artifact V1 Artifacts Post"
                                 }
                             }
-                        },
-                        "description": "Content Too Large"
+                        }
                     },
                     "422": {
                         "description": "Validation Error",

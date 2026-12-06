@@ -48,10 +48,16 @@ def docker(*args: str) -> str:
 
 
 class Server:
-    def __init__(self, path: Path, *, mode: str | None = None, build: str = "before") -> None:
+    def __init__(
+        self, path: Path, *, mode: str | None = None, build: str = "before",
+        core_root: Path | None = None,
+        core_volume: str | None = None,
+    ) -> None:
         self.path = path
         self.mode = mode
         self.build = build
+        self.core_root = core_root
+        self.core_volume = core_volume
         self.container = ""
         self.client: httpx.Client
 
@@ -59,6 +65,16 @@ class Server:
         env = ["-e", f"GIT_COMMIT={self.build}"]
         if self.mode is not None:
             env += ["-e", f"TOOLBOX_OUTPUT_VALIDATION={self.mode}"]
+        if self.core_root is not None:
+            env += [
+                "--mount", f"type=bind,source={self.core_root},target=/core,readonly",
+                "-e", "TOOLBOX_MAX_CONCURRENT_EXECUTIONS=1",
+            ]
+        if self.core_volume is not None:
+            env += [
+                "--mount", f"type=volume,source={self.core_volume},target=/durable",
+                "-e", "DURABLE_HTTP_CORE_JOURNAL=/durable/core/history.db",
+            ]
         self.container = docker(
             "create",
             "--cpus=2",
@@ -78,7 +94,8 @@ class Server:
             "-e",
             "TOOLBOX_API_KEY=real-http-test",
             "-e",
-            "TOOLBOX_DURABLE_OPERATIONS_DB=/state/ops.db",
+            "TOOLBOX_DURABLE_OPERATIONS_DB="
+            + ("/durable/ops.db" if self.core_volume else "/state/ops.db"),
             "-e",
             "TOOLBOX_DURABLE_MIN_FREE_DISK_BYTES=0",
             *env,
@@ -86,7 +103,8 @@ class Server:
             "python",
             "-m",
             "uvicorn",
-            "tests.fixtures.durable_http_server:create_test_app",
+            "tests.fixtures.core_boundary_server:create_test_app" if self.core_root
+            else "tests.fixtures.durable_http_server:create_test_app",
             "--factory",
             "--host",
             "0.0.0.0",

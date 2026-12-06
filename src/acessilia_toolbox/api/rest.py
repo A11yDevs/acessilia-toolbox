@@ -119,7 +119,8 @@ ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
 
 UPLOAD_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     **ERROR_RESPONSES,
-    413: {"model": ErrorResponse | UploadLimitResponse},
+    # Keep the published document stable across HTTPStatus phrase changes.
+    413: {"model": ErrorResponse | UploadLimitResponse, "description": "Content Too Large"},
 }
 
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
