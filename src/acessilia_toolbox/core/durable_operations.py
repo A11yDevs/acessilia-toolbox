@@ -357,6 +357,7 @@ def check_durable_store_readiness(config: DurableStoreConfig) -> DurableStoreRea
             reason="sqlite_version_unsupported",
             authority_id=config.authority_id,
             sqlite_version=runtime.engine_version,
+            sqlite_source_id=runtime.source_id,
             wal_mode=False,
             disk_headroom_ok=None,
             detail=(
@@ -374,6 +375,7 @@ def check_durable_store_readiness(config: DurableStoreConfig) -> DurableStoreRea
             reason="storage_path_unavailable",
             authority_id=config.authority_id,
             sqlite_version=runtime.engine_version,
+            sqlite_source_id=runtime.source_id,
             wal_mode=False,
             disk_headroom_ok=False,
             detail=str(exc),
@@ -384,6 +386,7 @@ def check_durable_store_readiness(config: DurableStoreConfig) -> DurableStoreRea
             reason="disk_headroom_exhausted",
             authority_id=config.authority_id,
             sqlite_version=runtime.engine_version,
+            sqlite_source_id=runtime.source_id,
             wal_mode=False,
             disk_headroom_ok=False,
             detail=(
@@ -398,6 +401,7 @@ def check_durable_store_readiness(config: DurableStoreConfig) -> DurableStoreRea
             reason="store_not_initialized",
             authority_id=config.authority_id,
             sqlite_version=runtime.engine_version,
+            sqlite_source_id=runtime.source_id,
             wal_mode=False,
             disk_headroom_ok=True,
             detail=f"durable operation store has not been initialized at {db_path.name}",
@@ -423,6 +427,7 @@ def check_durable_store_readiness(config: DurableStoreConfig) -> DurableStoreRea
                 reason="authority_mismatch",
                 authority_id=authority_id,
                 sqlite_version=runtime.engine_version,
+                sqlite_source_id=runtime.source_id,
                 wal_mode=wal_ok,
                 disk_headroom_ok=True,
                 detail="persisted authority_id does not match configured authority_id",
@@ -433,6 +438,7 @@ def check_durable_store_readiness(config: DurableStoreConfig) -> DurableStoreRea
                 reason="wal_mode_required",
                 authority_id=authority_id,
                 sqlite_version=runtime.engine_version,
+                sqlite_source_id=runtime.source_id,
                 wal_mode=False,
                 disk_headroom_ok=True,
                 detail="durable operation store is not in WAL journal mode",
@@ -442,6 +448,7 @@ def check_durable_store_readiness(config: DurableStoreConfig) -> DurableStoreRea
             reason=None,
             authority_id=authority_id,
             sqlite_version=runtime.engine_version,
+            sqlite_source_id=runtime.source_id,
             wal_mode=True,
             disk_headroom_ok=True,
         )
@@ -451,6 +458,7 @@ def check_durable_store_readiness(config: DurableStoreConfig) -> DurableStoreRea
             reason="persistence_unavailable",
             authority_id=config.authority_id,
             sqlite_version=runtime.engine_version,
+            sqlite_source_id=runtime.source_id,
             wal_mode=False,
             disk_headroom_ok=True,
             detail=str(exc),
@@ -609,6 +617,7 @@ class DurableOperationStore:
                 row = self._conn.execute(f"PRAGMA {name};").fetchone()
                 pragmas[name] = row[0] if row is not None else None
             pragmas["sqlite_version"] = self._runtime_info.engine_version
+            pragmas["sqlite_source_id"] = self._runtime_info.source_id
             pragmas["authority_id"] = self._authority_id
             return pragmas
 
@@ -632,6 +641,7 @@ class DurableOperationStore:
                 reason="sqlite_version_unsupported",
                 authority_id=self._authority_id,
                 sqlite_version=runtime.engine_version,
+                sqlite_source_id=runtime.source_id,
                 wal_mode=False,
                 disk_headroom_ok=None,
                 detail=(
@@ -645,6 +655,7 @@ class DurableOperationStore:
                 reason="store_closed" if self._closed else "store_not_initialized",
                 authority_id=self._authority_id,
                 sqlite_version=runtime.engine_version,
+                sqlite_source_id=runtime.source_id,
                 wal_mode=False,
                 disk_headroom_ok=None,
             )
@@ -658,6 +669,7 @@ class DurableOperationStore:
                 reason="storage_path_unavailable",
                 authority_id=self._authority_id,
                 sqlite_version=runtime.engine_version,
+                sqlite_source_id=runtime.source_id,
                 wal_mode=False,
                 disk_headroom_ok=False,
                 detail=str(exc),
@@ -668,6 +680,7 @@ class DurableOperationStore:
                 reason="disk_headroom_exhausted",
                 authority_id=self._authority_id,
                 sqlite_version=runtime.engine_version,
+                sqlite_source_id=runtime.source_id,
                 wal_mode=False,
                 disk_headroom_ok=False,
                 detail=(
@@ -689,6 +702,7 @@ class DurableOperationStore:
                     reason="persistence_unavailable",
                     authority_id=self._authority_id,
                     sqlite_version=runtime.engine_version,
+                    sqlite_source_id=runtime.source_id,
                     wal_mode=False,
                     disk_headroom_ok=True,
                     detail=str(exc),
@@ -699,6 +713,7 @@ class DurableOperationStore:
                 reason="wal_mode_required",
                 authority_id=self._authority_id,
                 sqlite_version=runtime.engine_version,
+                sqlite_source_id=runtime.source_id,
                 wal_mode=False,
                 disk_headroom_ok=True,
             )
@@ -708,6 +723,7 @@ class DurableOperationStore:
             reason=None,
             authority_id=self._authority_id,
             sqlite_version=runtime.engine_version,
+            sqlite_source_id=runtime.source_id,
             wal_mode=True,
             disk_headroom_ok=True,
         )
@@ -2365,6 +2381,7 @@ class DurableOperationStore:
         return DurableStoreObservabilitySnapshot(
             authority_id=authority_id,
             sqlite_version=self._runtime_info.engine_version,
+            sqlite_source_id=self._runtime_info.source_id,
             captured_at=ts,
             contention=self._metrics.contention_snapshot(),
             latency_ms=self._metrics.latency_snapshot(),

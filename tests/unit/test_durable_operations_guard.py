@@ -52,12 +52,39 @@ def test_inspect_effective_sqlite_version_queries_live_library() -> None:
     conn = sqlite3.connect(":memory:")
     try:
         engine_ver = conn.execute("SELECT sqlite_version();").fetchone()[0]
+        source_id = conn.execute("SELECT sqlite_source_id();").fetchone()[0]
     finally:
         conn.close()
     assert runtime.version == sqlite3.sqlite_version
     assert runtime.engine_version == engine_ver
     assert runtime.meets_minimum is (sqlite3.sqlite_version_info[:3] >= (3, 51, 3))
     assert runtime.minimum_version == "3.51.3"
+    # Provenance: source_id is the exact upstream commit/timestamp the loaded
+    # libsqlite3 was built from — real query against the live process, no mocking.
+    assert runtime.source_id == source_id
+    assert runtime.source_id != ""
+
+
+def test_require_supported_sqlite_version_real_host_reports_live_source_id() -> None:
+    """Exercises the guard against whatever libsqlite3 this process actually loaded.
+
+    No monkeypatch: on a host already shipping upstream SQLite >= 3.51.3 this
+    passes against the real engine and asserts the real source_id was captured;
+    on an older host it is expected to raise (covered by the parametrized
+    rejection tests above using known-bad fixture versions, since this repo's
+    CI/dev hosts are not guaranteed to meet the floor without the qualified
+    container image built in ``Dockerfile``).
+    """
+    if sqlite3.sqlite_version_info[:3] < (3, 51, 3):
+        pytest.skip("host libsqlite3 is below the floor; see docs/sqlite-qualification.md")
+    info = require_supported_sqlite_version()
+    conn = sqlite3.connect(":memory:")
+    try:
+        live_source_id = conn.execute("SELECT sqlite_source_id();").fetchone()[0]
+    finally:
+        conn.close()
+    assert info.source_id == live_source_id
+    assert info.source_id != ""
 
 
 @pytest.mark.parametrize(

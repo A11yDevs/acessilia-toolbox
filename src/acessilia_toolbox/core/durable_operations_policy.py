@@ -172,6 +172,12 @@ class SqliteRuntimeInfo:
     engine_version: str
     meets_minimum: bool
     minimum_version: str = MINIMUM_SQLITE_VERSION_STR
+    #: ``SELECT sqlite_source_id()`` on the same ephemeral connection: the exact
+    #: upstream commit/timestamp the loaded library was built from. A vendor backport
+    #: can report a spoofed ``engine_version`` string but cannot reproduce the
+    #: upstream source_id of a genuine >= 3.51.3 release, so this is the provenance
+    #: signal operators cross-check against sqlite.org's published release info.
+    source_id: str = ""
 
 
 def _parse_sqlite_version(version_str: str) -> tuple[int, int, int]:
@@ -188,9 +194,10 @@ def _parse_sqlite_version(version_str: str) -> tuple[int, int, int]:
 def inspect_effective_sqlite_version() -> SqliteRuntimeInfo:
     """Query the effective loaded libsqlite3 without opening any filesystem database.
 
-    Checks both ``sqlite3.sqlite_version_info`` (C module initialization from
-    ``sqlite3_libversion()``) and ``SELECT sqlite_version()`` on an ephemeral
-    in-memory connection to verify the live SQLite engine runtime.
+    Checks ``sqlite3.sqlite_version_info`` (C module initialization from
+    ``sqlite3_libversion()``), ``SELECT sqlite_version()``, and
+    ``SELECT sqlite_source_id()`` on the same ephemeral in-memory connection to
+    verify the live SQLite engine runtime and its upstream provenance.
     """
     module_version = str(sqlite3.sqlite_version)
     module_info = tuple(int(part) for part in sqlite3.sqlite_version_info[:3])
@@ -203,6 +210,7 @@ def inspect_effective_sqlite_version() -> SqliteRuntimeInfo:
     conn = sqlite3.connect(":memory:")
     try:
         row = conn.execute("SELECT sqlite_version();").fetchone()
+        source_id_row = conn.execute("SELECT sqlite_source_id();").fetchone()
     finally:
         conn.close()
     if row is None or not isinstance(row[0], str):
@@ -213,6 +221,11 @@ def inspect_effective_sqlite_version() -> SqliteRuntimeInfo:
         )
     engine_version = row[0]
     engine_info = _parse_sqlite_version(engine_version)
+    source_id = (
+        source_id_row[0]
+        if source_id_row is not None and isinstance(source_id_row[0], str)
+        else ""
+    )
     # Use the conservative minimum of both observations so a partial spoof cannot pass.
     effective_info = min((module_info[0], module_info[1], module_info[2]), engine_info)
     meets_minimum = effective_info >= MINIMUM_SQLITE_VERSION
@@ -221,6 +234,7 @@ def inspect_effective_sqlite_version() -> SqliteRuntimeInfo:
         version_info=effective_info,
         engine_version=engine_version,
         meets_minimum=meets_minimum,
+        source_id=source_id,
     )
 
 
@@ -237,9 +251,11 @@ def require_supported_sqlite_version() -> SqliteRuntimeInfo:
             "durable SQLite WAL operational store requires upstream SQLite "
             f">= {MINIMUM_SQLITE_VERSION_STR} (WAL-reset corruption fix), "
             f"but effective loaded library is {info.engine_version} "
-            f"(module={info.version}); vendor backports are not implicitly accepted",
+            f"(module={info.version}, source_id={info.source_id!r}); "
+            "vendor backports are not implicitly accepted",
             effective_sqlite_version=info.engine_version,
             module_sqlite_version=info.version,
+            effective_sqlite_source_id=info.source_id,
             minimum_sqlite_version=MINIMUM_SQLITE_VERSION_STR,
         )
     return info
