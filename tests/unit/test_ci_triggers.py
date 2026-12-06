@@ -25,7 +25,7 @@ def test_http_and_sdk_jobs_pin_final_core_cancellation_revision() -> None:
             if step.get("with", {}).get("repository") == "A11yDevs/acessilia"
         ]
         assert len(companion) == 1
-        assert companion[0]["ref"] == "bb73aa7db38d79e257192ce8293e636a5a06d9e2"
+        assert companion[0]["ref"] == "00a4da21ba64c1d7abf6889633dc4a9b9d77ace8"
     boundary = jobs["core-durable-boundary"]
     assert any(
         "test_core_cancellation_boundary.py" in step.get("run", "") for step in boundary["steps"]

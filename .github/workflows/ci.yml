@@ -90,7 +90,7 @@ jobs:
         with:
           repository: A11yDevs/acessilia
           # Final Core #1086, including canonical durable cancellation evidence.
-          ref: bb73aa7db38d79e257192ce8293e636a5a06d9e2
+          ref: 00a4da21ba64c1d7abf6889633dc4a9b9d77ace8
           path: .sdk-source
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
@@ -125,7 +125,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: A11yDevs/acessilia
-          ref: bb73aa7db38d79e257192ce8293e636a5a06d9e2
+          ref: 00a4da21ba64c1d7abf6889633dc4a9b9d77ace8
           path: .core-boundary-source
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
