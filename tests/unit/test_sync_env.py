@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from acessilia_toolbox.core.durable_operations_policy import DURABLE_STORE_ENV_DEFAULTS
 from acessilia_toolbox.core.operations import OPERATION_ENV_DEFAULTS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -199,7 +200,7 @@ def test_repository_example_has_no_duplicates(sync_env):
 
 
 def _undeclared_settings(sync_env, example: str) -> set[str]:
-    read = set(OPERATION_ENV_DEFAULTS)
+    read = set(OPERATION_ENV_DEFAULTS) | set(DURABLE_STORE_ENV_DEFAULTS)
     for path in (REPO_ROOT / "src").rglob("*.py"):
         read |= set(
             re.findall(

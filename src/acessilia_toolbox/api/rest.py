@@ -316,7 +316,31 @@ def ready(request: Request, provider: str | None = None) -> JSONResponse:
             )
         except Exception:
             LOG.warning("readiness storage diagnosis validation failed", exc_info=True)
-    healthy = all(checks.values())
+    durable_ready = True
+    durable_target = getattr(request.app.state, "durable_operations", None)
+    if durable_target is not None:
+        from acessilia_toolbox.core.durable_operations import (
+            DurableStoreConfig,
+            check_durable_store_readiness,
+        )
+
+        try:
+            durable_status = (
+                check_durable_store_readiness(durable_target)
+                if isinstance(durable_target, DurableStoreConfig)
+                else durable_target.readiness()
+            )
+            durable_ready = durable_status.ready
+            if not durable_ready:
+                LOG.warning(
+                    "readiness durable operational store check failed: reason=%s detail=%s",
+                    durable_status.reason,
+                    durable_status.detail,
+                )
+        except Exception:
+            durable_ready = False
+            LOG.warning("readiness durable operational store check failed", exc_info=True)
+    healthy = all(checks.values()) and durable_ready
     payload = ReadinessResponse(
         status="ready" if healthy else "unavailable",
         checks=ReadinessChecks(**checks),
