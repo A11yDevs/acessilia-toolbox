@@ -242,6 +242,10 @@ survives restart and suppresses reacquisition; possibly active work continues co
 capacity until explicit physical termination evidence is supplied. This synchronous pilot
 has no standalone background dispatcher: a queued operation requires an identical request
 to execute, and an orphaned attempt requires reconciliation/evidence before safe retry.
+Named `POST /v1/artifacts` uploads are refused before admission when the durable
+store is enabled, rather than creating an independent volatile operation. Upload input
+without operation headers, then use its immutable artifact reference for identified
+capability execution. Default non-durable deployments keep their legacy upload path.
 Raw-upload bytes are not persisted as a recoverable input artifact. Immutable artifact
 references are the contractual input for future asynchronous interoperability; upload
 retries also bind filename/media type and are not declared cross-mode equivalent.

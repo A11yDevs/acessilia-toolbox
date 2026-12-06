@@ -202,6 +202,12 @@ def test_real_http_restart_upgrade_clone_restore_and_replacement(server: Server)
 
 def test_auth_unknown_authority_scope_and_legacy_profile(server: Server) -> None:
     authority = server.identity()
+    upload = server.client.post(
+        "/v1/artifacts", files={"file": ("doc.pdf", b"%PDF-test", "application/pdf")}
+    )
+    assert upload.status_code == 503
+    assert upload.json()["details"]["admission_committed"] is False
+    assert not (server.path / "calls").exists()
     anonymous = httpx.get(server.client.base_url.join("/v1/operations/authority"))
     assert anonymous.status_code == 401 and AUTHORITY not in anonymous.headers
     wrong_key = server.client.get(

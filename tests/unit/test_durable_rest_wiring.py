@@ -147,6 +147,22 @@ def test_upload_identity_keeps_filename_distinct(client) -> None:
     assert len(client.app.state.test_calls) == 1
 
 
+def test_named_artifact_upload_refuses_instead_of_creating_volatile_operation(client) -> None:
+    class ForbiddenRegistry:
+        def __getattr__(self, name):
+            raise AssertionError(f"durable deployment fell back to volatile state: {name}")
+
+    client.app.state.operations = ForbiddenRegistry()
+    response = client.post(
+        "/v1/artifacts",
+        files={"file": ("doc.pdf", PAYLOAD, PDF)},
+        headers=HEADERS,
+    )
+    assert response.status_code == 503
+    assert response.json()["code"] == "operation_authority_unavailable"
+    assert response.json()["details"]["admission_committed"] is False
+
+
 def test_http_owner_renews_lease_while_provider_is_running(client, monkeypatch) -> None:
     from acessilia_toolbox.api import durable_wiring
 

@@ -900,6 +900,13 @@ async def store_artifact(
     The stored record (with ``uri`` and ``filename``) stays readable on
     ``GET /v1/artifacts/{id}/metadata``.
     """
+    if operation_id is not None and durable_store(request) is not None:
+        raise OperationAuthorityUnavailableError(
+            "identified artifact uploads are unsupported by the durable REST pilot; "
+            "upload input without operation headers before identified capability execution",
+            admission_committed=False,
+            refusal_stage="pre_admission",
+        )
     slots = request.app.state.execution_slots
     operation, owner = _begin_operation(
         request,
