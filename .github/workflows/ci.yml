@@ -92,8 +92,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: A11yDevs/acessilia
-          # Coordinated output-error classification and ADR-0040, Core PR #1044.
-          ref: 6dac5acbfedd446f5766bbcfe31f7e19bdb44ca7
+          # Coordinated output-error classification and ADR-0040, Core PR #1044
+          # merged into develop.
+          ref: f5fab9d21ed0ebe6b302b711409fcaf6ae605a99
           path: .sdk-source
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0

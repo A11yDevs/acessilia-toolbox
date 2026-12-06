@@ -4,8 +4,9 @@ The capability executor validates the published JSON document after provider
 normalization and before artifact/cache writes or return. Restored execution-cache
 documents pass the same boundary before storage verification or return. This
 implements [#117](https://github.com/A11yDevs/acessilia-toolbox/issues/117), coordinated
-with [Core/SDK PR #1044](https://github.com/A11yDevs/acessilia/pull/1044) and its
-[ADR-0040](https://github.com/A11yDevs/acessilia/blob/6dac5acbfedd446f5766bbcfe31f7e19bdb44ca7/docs/adr/0040-provider-output-validation.md).
+with [Core/SDK PR #1044](https://github.com/A11yDevs/acessilia/pull/1044) (merged into
+Core `develop` at `f5fab9d21ed0ebe6b302b711409fcaf6ae605a99`) and its
+[ADR-0040](https://github.com/A11yDevs/acessilia/blob/f5fab9d21ed0ebe6b302b711409fcaf6ae605a99/docs/adr/0040-provider-output-validation.md).
 
 ## Rollout
 
