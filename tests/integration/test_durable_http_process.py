@@ -320,5 +320,7 @@ def test_observe_remains_process_default(server: Server) -> None:
     assert observed.json()["document"] == {"invalid": True}
     late = server.client.post("/v1/operations/op-http:cancel")
     assert late.json()["state"] == "finished" and not late.json()["cancel_requested"]
-    versioned = server.client.post("/v1/operations/op-http:cancel", headers=PROFILE)
+    versioned = server.client.post(
+        "/v1/operations/op-http:cancel", headers={**PROFILE, EXPECTED: server.identity()}
+    )
     validate_contract(versioned, "operation-cancel-response")

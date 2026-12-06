@@ -166,6 +166,18 @@ def operational_authority(
     if profile is not None and profile != OPERATIONS_PROFILE:
         raise InvalidInputError("unsupported operations profile")
     if (
+        profile == OPERATIONS_PROFILE
+        and request.method == "POST"
+        and request.url.path.endswith(":cancel")
+        and expected is None
+    ):
+        # Candidate cancellation must name the previously observed store BEFORE
+        # mutation. Legacy callers retain their optional-header contract.
+        raise InvalidInputError(
+            "expected authority is required for candidate cancellation",
+            field="expected_authority_id",
+        )
+    if (
         request.url.path.endswith(":execute")
         and request.headers.get(OPERATION_ID_HEADER) is None
         and expected is None

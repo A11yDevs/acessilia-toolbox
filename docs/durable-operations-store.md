@@ -231,13 +231,22 @@ identity. Public health/readiness diagnostics do not establish a client binding.
 | Request `X-Acessilia-Authority-Id-Expected` | Compatibility alias for the initial unpublished Draft; conflicting canonical/alias values return `400 invalid_input`. Core should use the canonical spelling. |
 | `GET /v1/operations/{operation_id}` | Authenticated, immutable `X-Acessilia-Task-Id` scope; versioned state, terminal/cancellation flags, physical accounting, attempt and retention metadata. |
 | `GET /v1/operations/{operation_id}/result` | Recover the retained result without rerunning providers or reopening original input; terminal failures retain their typed HTTP error and `details.state`/`details.terminal`. |
-| `POST /v1/operations/{operation_id}:cancel` | Same durable record. Unversioned calls retain the strict legacy response; `X-Acessilia-Operations-Profile: operations.v1-candidate` returns orthogonal durable state/terminal/cancel flags. |
+| `POST /v1/operations/{operation_id}:cancel` | Same durable record. Unversioned calls retain the strict legacy response and optional expected-authority header; `X-Acessilia-Operations-Profile: operations.v1-candidate` requires an expected-authority header before mutation and returns orthogonal durable state/terminal/cancel flags. |
 
 A consumer discovers the authority, journals it with the operation correlation, then
 sends `X-Acessilia-Expected-Authority-Id` on execute/query/result/cancel. A missing expected
 header is not continuity proof; unknown/missing identity and unavailable lookup remain
 inconclusive, never permission to replay against an independent store. A 404 is a scoped
 snapshot, not proof that an earlier ambiguous submission cannot still commit.
+
+Candidate cancellation without an expected authority returns `400 invalid_input` before
+calling the store. Both accepted header spellings bind the same request-local store;
+replacing the app's configured store during the request cannot redirect the mutation.
+The store also checks authority and immutable task scope before changing cancellation
+state. Authentication failure, unknown live identity, a scoped 404 or a store write-lock
+timeout do not mark the operation terminal or release physical capacity. A transport
+timeout or lost response remains ambiguous: clients must recover against the bound
+authority rather than infer that cancellation committed or execution stopped.
 
 `docs/openapi.json` includes these additive routes and input headers. Status, result and
 versioned cancellation JSON are checked against vendored schemas from contractual
