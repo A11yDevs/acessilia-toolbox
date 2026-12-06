@@ -102,7 +102,9 @@ jobs:
       - name: Install isolated Toolbox and SDK environments
         run: |
           python -m venv .toolbox-output-venv
-          .toolbox-output-venv/bin/python -m pip install ".[api]" pytest
+          # storage: test_output_contract.py imports DictCache from
+          # test_executor.py, which also imports botocore for unrelated S3 cases.
+          .toolbox-output-venv/bin/python -m pip install ".[api,storage]" pytest
           python -m venv .sdk-output-venv
           .sdk-output-venv/bin/python -m pip install ./.sdk-source/libs/docstruct ./.sdk-source/libs/sdk
       - name: Test real HTTP output failures and attempt counts
