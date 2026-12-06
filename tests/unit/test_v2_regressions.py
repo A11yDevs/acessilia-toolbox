@@ -20,6 +20,7 @@ from docstruct.tables.ast import (
 from fastapi import FastAPI, Request
 from starlette.datastructures import UploadFile
 from starlette.requests import Request as StarletteRequest
+from starlette.responses import Response
 from tests.unit.test_executor import MANIFEST, PAYLOAD, StubProvider
 
 from acessilia_toolbox.api.rest import _read_upload, execute_capability, retrieve_artifact
@@ -380,6 +381,7 @@ def test_slow_execution_does_not_block_event_loop():
                             ),
                         }
                     ),
+                    response=Response(),
                     file=UploadFile(io.BytesIO(PAYLOAD), filename="doc.pdf"),
                     artifact_id=None,
                     provider=None,
