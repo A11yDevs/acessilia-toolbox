@@ -1,5 +1,35 @@
 # Project Constitution
 
+[Brazilian Portuguese](constitution.pt-br.md)
+
+- **Amendment version:** A01–A03@1.
+- **Ratification:** 2026-12-06, explicitly ratified by the maintainer.
+- **Scope:** the explicitly adopted, versioned, opt-in pilot profile described in
+  Core [ADR-0041](https://github.com/A11yDevs/acessilia/blob/marceloakira/adr-pilot-logical-commitment/docs/adr/0041-pilot-logical-commitment.md)
+  ([integration PR #1096](https://github.com/A11yDevs/acessilia/pull/1096)).
+  Statelessness regarding workflow, planning, agent sessions and semantic decisions,
+  Core logical and agentic sovereignty, and executor substitutability remain
+  architectural invariants. The concrete persistence and topology exception is
+  limited to that pilot; it does not rewrite other profiles.
+
+The original clauses remain below. Dated A01–A03 addenda clarify their application
+within the pilot and preserve their history. Operational persistence requires an
+explicitly adopted versioned contract declaring its scope, authority, bounded
+retention, recovery guarantees and failure domain. Persistence mechanisms remain
+technology-independent architectural choices; SQLite is selected only for this
+pilot, not as a permanent requirement. The Core application's persistence and the
+Toolbox operational persistence have independent databases, volumes and authorities.
+**Single-host is the persistence boundary of each component separately**; it
+requires neither Core/Toolbox co-location nor shared databases, volumes or
+authorities. It does not guarantee survival of host or disk loss.
+
+Compatible stateless replicas and horizontal scalability remain architectural
+objectives. Core [ADR-0006](https://github.com/A11yDevs/acessilia/blob/develop/docs/adr/0006-availability-and-failover.md)
+is the canonical availability/failover decision; A04–A05 belong there,
+separately from A01–A03 here, with the pilot reconciliation in ADR-0041. These
+amendments authorize no implementation, deployment or gate activation and claim
+no implemented or qualified availability guarantee.
+
 ## Identity
 
 **Name:** Acessilia Toolbox  
@@ -7,6 +37,18 @@
 capabilities to agentic systems.  
 **Primary interfaces:** REST and MCP.  
 **Planning interoperability:** PDDL capability semantics.
+
+### A01 — Identity addendum (A01–A03@1; ratified 2026-12-06)
+
+> Stateless exposure means that workflow, planning, agent-session state and
+> semantic decisions remain exclusively with the Agentic Core. Executors are
+> substitutable. A deployment may retain bounded authoritative operational
+> records independently of a particular executor instance; those records do not
+> transfer logical consumption or commitment authority from the Core.
+
+Applicability: architectural invariant; concrete persistence and topology are
+limited to the explicitly adopted pilot profile and the component boundaries
+specified above (ADR-0041, A01).
 
 ## Objective
 
@@ -38,6 +80,19 @@ authoritative application state.
 
 Permitted ephemeral state includes connection pools, short-lived health
 caches, metrics buffers, and circuit-breaker state.
+
+#### A02 — Principle 2 addendum (A01–A03@1; ratified 2026-12-06)
+
+> “Decision state” here means agent/logical semantic decision state, not
+> operational admission, execution ownership, cancellation arbitration or terminal
+> result. Executor-instance state remains ephemeral. Authoritative operational
+> persistence belongs to the deployment's qualified persistence boundary and must
+> survive executor replacement within its declared failure domain. Retained
+> records do not make the Toolbox owner of workflow, planning or logical effects.
+
+Applicability: statelessness and substitutability remain invariants; the pilot
+qualifies process replacement on each component's own single-host persistence
+boundary, not host/disk-loss survival (ADR-0041, A02).
 
 ### 3. Capability before provider
 
@@ -73,6 +128,21 @@ under agent control.
 - Operational cache/locks → external services such as Valkey/Redis when
   needed.
 - Toolbox → stateless facade and execution boundary.
+
+#### A03 — Principle 6 addendum (A01–A03@1; ratified 2026-12-06)
+
+> Agent/workflow state and logical decisions/effects/progress belong to the Core
+> or its persistence layer. Authoritative operational admission, command binding,
+> execution, cancellation and result/payload-reference-digest records belong to
+> the Toolbox deployment's operational persistence, with limited retention.
+> Artifacts remain in their owner store; cache/locks are not authoritative results.
+> The pilot selects SQLite for Core and Toolbox in independent databases and
+> authorities. No executor may acquire Core semantic authority through this store.
+
+Applicability: ownership separation is invariant; SQLite single-host is the
+bounded pilot technology/topology, not a permanent architectural requirement.
+Each component retains its own persistence boundary; neither co-location nor
+shared databases, volumes or authorities are required (ADR-0041, A03).
 
 ### 7. Multiple interfaces, one capability contract
 
@@ -172,3 +242,14 @@ and Brazilian Portuguese as the primary supported languages.
 - Tests and documentation accompany behavior changes.
 - Documentation published as a `*.pt-br.md` mirror must have a sibling English
   source; the mirror is never the only copy.
+
+## Amendment history
+
+- **Historical baseline:** the previously unversioned constitution at
+  [2c5e2885](https://github.com/A11yDevs/acessilia-toolbox/blob/2c5e2885655b245556861dacc4ed4a93933b40d0/docs/constitution.md).
+  Its original clauses are preserved above.
+- **A01–A03@1 — 2026-12-06:** maintainer explicitly ratified the Identity and
+  principles 2/6 addenda from Core ADR-0041, with single-host scoped to each
+  component's independent persistence boundary. Added the complete pt-BR mirror.
+  A04–A05 belong to the canonical Core ADR-0006; no implementation or rollout is
+  authorized by this record.
