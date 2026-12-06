@@ -145,6 +145,11 @@ try:
                 outcome="finished",
                 result_inline={"latex": f"x_{work.operation_id}"},
             )
+            store.confirm_attempt_terminated(
+                attempt_id=work.attempt_id,
+                evidence_kind="provider_termination_confirmed",
+                evidence_detail="local synchronous fixture computation completed",
+            )
             processed += 1
         except OperationAuthorityUnavailableError:
             busy_errors += 1
@@ -346,6 +351,14 @@ os._exit(137)
         assert replay.created is False
         assert replay.state == "finished"
         assert replay.result_inline == {"latex": "E=mc^2"}
+        assert replay.physical_execution == "possibly_active"
+        # This fixture computed locally in the joined child (no remote HTTP
+        # provider). Its observed exit is evidence for its own physical work.
+        assert store.confirm_worker_terminated(
+            worker_id="api-sync-worker",
+            evidence_kind="worker_exit_confirmed",
+            evidence_detail="joined local computation subprocess with exit code 0",
+        ) == 1
 
         # Reconcile expires lease -> op-crash-2 stays reconciling because DO-03 requires evidence.
         rec1 = store.reconcile(max_physical_concurrency=1)

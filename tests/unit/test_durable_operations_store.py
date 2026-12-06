@@ -221,6 +221,32 @@ def test_admission_replay_conflict_cross_task_and_authority_mismatch(tmp_path: P
         wrong_auth.close()
 
 
+def test_local_physical_confirmation_is_independent_of_logical_failure(tmp_path: Path) -> None:
+    store = _make_store(tmp_path)
+    try:
+        store.admit(operation_id="op-local", task_id="t1", **_cmd(1))
+        work = store.acquire_next(worker_id="local-worker")
+        assert work is not None
+        assert store.confirm_attempt_terminated(
+            attempt_id=work.attempt_id,
+            evidence_kind="provider_termination_confirmed",
+            evidence_detail="local supervisor joined the provider process after terminating it",
+        )
+        failed = store.complete_attempt(
+            operation_id=work.operation_id,
+            ownership_generation=work.ownership_generation,
+            worker_id=work.worker_id,
+            outcome="failed",
+            error={"code": "provider_timeout", "http_status": 504, "message": "local deadline"},
+        )
+        assert failed.state == "failed"
+        assert failed.error["code"] == "provider_timeout"
+        assert failed.physical_execution == "drained"
+        assert store.count_physical_slots_in_use().total_occupied == 0
+    finally:
+        store.close()
+
+
 def test_conservative_do03_deadline_never_confirms_physical_stop_without_evidence(
     tmp_path: Path,
 ) -> None:
@@ -394,7 +420,14 @@ def test_fencing_clock_boundary_and_reconcile_outcomes(tmp_path: Path) -> None:
         )
         assert done.state == "finished"
         assert done.result_inline == {"latex": "x^2 + y^2 = z^2"}
-        assert done.physical_execution == "drained"
+        assert done.physical_execution == "possibly_active"
+        assert store.confirm_attempt_terminated(
+            attempt_id=w2.attempt_id,
+            evidence_kind="provider_termination_confirmed",
+            evidence_detail="local fixture computation returned its result",
+            now=t0 + 24.0,
+        )
+        assert store.get_operation("op-fence", task_id="t1").physical_execution == "drained"
 
         # Non-repeatable operation losing lease transitions to terminal failed (outcome uncertain).
         store.admit(
@@ -457,6 +490,12 @@ def test_explicit_retention_windows_window_bounded_dedup_and_artifact_protection
             outcome="finished",
             result_inline={"latex": "\\int_0^1 x dx"},
             result_artifact_id=out_art,
+            now=t0 + 2.0,
+        )
+        store.confirm_attempt_terminated(
+            attempt_id=w1.attempt_id,
+            evidence_kind="provider_termination_confirmed",
+            evidence_detail="local fixture completed publication",
             now=t0 + 2.0,
         )
 

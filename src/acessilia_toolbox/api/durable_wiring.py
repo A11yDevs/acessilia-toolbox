@@ -291,6 +291,14 @@ async def _run_and_complete(
         outcome="finished",
         result_inline=response.model_dump(mode="json"),
     )
+    # An actual successful synchronous result is evidence even if cancellation
+    # won logical arbitration. Returning an exception is never this evidence.
+    await run_blocking(
+        durable.confirm_attempt_terminated,
+        attempt_id=acquired.attempt_id,
+        evidence_kind="provider_termination_confirmed",
+        evidence_detail="synchronous provider execution returned a completed result",
+    )
     if record.state == "cancelled":
         raise OperationCancelledError(
             "operation was cancelled", operation_id=acquired.operation_id
@@ -301,7 +309,7 @@ async def _run_and_complete(
 async def _complete_failed(
     durable: DurableOperationStore, acquired: AcquiredWork, exc: BaseException
 ) -> bool:
-    """Best-effort terminal commit for a failed attempt; returns whether it lost to cancel."""
+    """Arbitrate logical failure/cancellation without claiming remote physical stop."""
     try:
         record = await run_blocking(
             durable.complete_attempt,
@@ -330,6 +338,7 @@ async def admit_and_run(
     durable: DurableOperationStore,
     runner: CapabilityExecutor,
     slots: threading.BoundedSemaphore,
+    max_physical_concurrency: int,
     capability_id: str,
     provider_id: str,
     capability_version: int,
@@ -380,11 +389,24 @@ async def admit_and_run(
             operation_id=operation_id,
             task_id=task_id,
             worker_id=f"reqw-{uuid.uuid4().hex[:12]}",
+            max_physical_concurrency=max_physical_concurrency,
             expected_authority_id=expected_authority_id,
         )
         if acquired is None:
             slots.release()
             slot_held = False
+            current = await run_blocking(
+                durable.get_operation,
+                operation_id,
+                task_id=task_id,
+                expected_authority_id=expected_authority_id,
+            )
+            if current.state == "queued":
+                raise ProviderUnavailableError(
+                    "physical execution capacity exhausted; retry later",
+                    operation_id=operation_id,
+                    terminal=False,
+                )
             await _await_durable_terminal(
                 durable, operation_id, task_id=task_id, expected_authority_id=expected_authority_id
             )

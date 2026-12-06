@@ -1754,6 +1754,11 @@ class DurableOperationStore:
         the operational record. If ``cancel_requested`` was persisted prior to terminal
         commit, cancellation wins and no successful output payload is retained.
 
+        This arbitrates the logical outcome ONLY. Returning/raising from an HTTP
+        client does not prove that remote work stopped. Physical capacity remains
+        charged until confirm_attempt_terminated/confirm_worker_terminated receives
+        independent evidence, even for a terminal failed/cancelled operation.
+
         AR-01: ``outcome="finished"`` requires a recoverable result representation
         (``result_inline`` and/or ``result_artifact_id``); a ``finished`` call with
         both absent raises ``InvalidInputError`` and leaves the operation ``running``
@@ -1923,20 +1928,18 @@ class DurableOperationStore:
                     authority_id=authority_id,
                 )
 
-            # Worker returned from provider call -> direct physical evidence of completion.
+            # Logical completion is not physical termination evidence (DO-03).
+            # In particular, an HTTP timeout can leave remote computation active.
             cur.execute(
                 """
                 UPDATE execution_attempts
-                SET physical_state = 'COMPLETED',
-                    termination_evidence_kind = 'worker_completed',
-                    termination_evidence_detail = 'fenced worker completed attempt',
-                    finished_at = ?
+                SET physical_state = 'POSSIBLY_ACTIVE'
                 WHERE authority_id = ?
                   AND operation_id = ?
                   AND ownership_generation = ?
                   AND physical_state IN ('ACTIVE', 'POSSIBLY_ACTIVE')
                 """,
-                (ts, authority_id, op_id, ownership_generation),
+                (authority_id, op_id, ownership_generation),
             )
 
             artifact_protected_until = (
@@ -2038,6 +2041,9 @@ class DurableOperationStore:
 
         Intended for supervisors or container runtimes after verifying OS process/container
         termination (e.g., ``waitpid`` exit status or container stop confirmation).
+        Worker-exit evidence applies only when that worker owns the actual computation.
+        An HTTP client's exit does not prove its independently running remote provider
+        stopped; that requires separate provider termination/reconciliation evidence.
         """
         authority_id = self._ensure_initialized()
         bound_worker_id = validate_identifier(worker_id, "worker_id")
@@ -2342,6 +2348,12 @@ class DurableOperationStore:
                   AND (
                       o.state IN ('queued', 'running', 'reconciling')
                       OR oa.protected_until > ?
+                      OR EXISTS (
+                          SELECT 1 FROM execution_attempts ea
+                          WHERE ea.authority_id = o.authority_id
+                            AND ea.operation_id = o.operation_id
+                            AND ea.physical_state IN ('ACTIVE', 'POSSIBLY_ACTIVE')
+                      )
                   )
                 LIMIT 1
                 """,
@@ -2365,6 +2377,12 @@ class DurableOperationStore:
                   AND (
                       o.state IN ('queued', 'running', 'reconciling')
                       OR oa.protected_until > ?
+                      OR EXISTS (
+                          SELECT 1 FROM execution_attempts ea
+                          WHERE ea.authority_id = o.authority_id
+                            AND ea.operation_id = o.operation_id
+                            AND ea.physical_state IN ('ACTIVE', 'POSSIBLY_ACTIVE')
+                      )
                   )
                 """,
                 (authority_id, ts),

@@ -726,6 +726,7 @@ async def _execute_capability_durable(
             durable=durable,
             runner=runner,
             slots=request.app.state.execution_slots,
+            max_physical_concurrency=request.app.state.max_concurrent_executions,
             capability_id=capability_id,
             provider_id=descriptor.id,
             capability_version=manifest.version,

@@ -94,9 +94,10 @@ def create_app(
     # Inject store/cache into dataset adapters for mirroring support.
     configure_dataset_mirroring(store=app.state.store, cache=app.state.cache)
 
-    app.state.execution_slots = BoundedSemaphore(
-        max(1, int(os.getenv("TOOLBOX_MAX_CONCURRENT_EXECUTIONS", "4")))
+    app.state.max_concurrent_executions = max(
+        1, int(os.getenv("TOOLBOX_MAX_CONCURRENT_EXECUTIONS", "4"))
     )
+    app.state.execution_slots = BoundedSemaphore(app.state.max_concurrent_executions)
     app.state.executor = CapabilityExecutor(
         app.state.capabilities,
         app.state.providers,

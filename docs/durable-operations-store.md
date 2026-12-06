@@ -80,11 +80,27 @@ Each worker acquisition increments `ownership_generation` (fencing token) and re
   `reconciling` operation persists `cancel_requested` orthogonally and arbitrates terminal
   `cancelled` without retaining successful output (ADR-0035), while keeping any unconfirmed
   physical attempt charged as `POSSIBLY_ACTIVE`.
+- **Logical completion does not confirm physical termination (AR-03):**
+  `complete_attempt()` arbitrates `finished`/`failed`/`cancelled` independently and keeps
+  an unconfirmed attempt `POSSIBLY_ACTIVE`, with no invented `worker_completed` evidence.
+  A remote timeout, lost connection, other executor exception or client-process exit is
+  not proof that the provider stopped. REST confirms completion separately after an actual
+  successful synchronous result; exceptional paths remain charged until explicit evidence.
+  A local supervisor may confirm its own joined computation, without generalizing that
+  evidence to independent HTTP providers. Live artifacts and terminal markers remain
+  protected while the physical reservation is unresolved.
 - **Verifiable evidence required:** A `POSSIBLY_ACTIVE` attempt transitions to
   `CONFIRMED_STOPPED` (releasing its slot and changing `physical_execution` to `drained`)
   ONLY through `confirm_attempt_terminated()` or `confirm_worker_terminated()` carrying a
   valid `evidence_kind` (`worker_exit_confirmed`, `provider_termination_confirmed`,
   `worker_returned_after_fence`, or `operator_reconciled`) and non-empty `evidence_detail`.
+
+REST applies `TOOLBOX_MAX_CONCURRENT_EXECUTIONS` to durable acquisition as well as its
+local request semaphore. Releasing a drained HTTP request's local slot does not free its
+possibly-active remote reservation: a queued operation refused by the durable physical
+budget returns `503 provider_unavailable` with `terminal: false`, without starting a provider.
+Elapsed leases/deadlines and retries of a retained terminal failure cannot reuse that slot.
+See [the AR-03 regression evidence](259-ar03-physical-lifetime.md).
 
 ## 4. Explicit Retention and Recovery Policy (`DO-05`)
 

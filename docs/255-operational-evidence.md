@@ -1,6 +1,8 @@
 # #255 operational identity and durable REST evidence
 
 Date: 2026-12-06. This is a Draft pilot report, not release/gate acceptance.
+The source revisions below describe the initial Draft; the later AR-03 correction and its
+independent validation are recorded in [the physical-lifetime report](259-ar03-physical-lifetime.md).
 Contract: `A11yDevs/acessilia@c5f75142383c1b9c0ce7a62aa76cb4a7fa34d298`.
 Dependency/base: [#258](https://github.com/A11yDevs/acessilia-toolbox/pull/258),
 `f165bb9`, itself based on [#257](https://github.com/A11yDevs/acessilia-toolbox/pull/257).
