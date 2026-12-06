@@ -250,13 +250,17 @@ def test_orientation_cache_provenance_is_bound_to_original_source(second_source)
             started_at=now,
             completed_at=now,
             duration_ms=1,
-            version="1",
+            # Matches published_document()'s own baked extractor version, which
+            # the cached-identity check compares against the reported version.
+            version="2.test",
         )
 
     def factory(descriptor):
         return SimpleNamespace(
             execute=orient if descriptor.id == "orient" else extract,
-            versions=lambda: {"provider": "1"},
+            # Matches extract()'s reported version, read by the pre-execution
+            # probe the cached-identity check compares it against.
+            versions=lambda: {"provider": "2.test"},
         )
 
     executor = CapabilityExecutor(

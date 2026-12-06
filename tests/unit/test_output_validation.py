@@ -205,6 +205,7 @@ def test_cached_normalization_counts_use_existing_dto_invariants(monkeypatch, no
 @pytest.mark.parametrize("mode", ["observe", "enforce"])
 @pytest.mark.parametrize("unplaceable", [False, True])
 def test_real_ocr_adapter_preserves_text_and_never_invents_coordinates(mode, unplaceable):
+    import httpx
     from tests.unit.test_docling_ocr_provider import SAMPLE_RESPONSE, json_handler, provider_with
 
     from acessilia_toolbox.core.executor import CapabilityExecutor
@@ -217,6 +218,18 @@ def test_real_ocr_adapter_preserves_text_and_never_invents_coordinates(mode, unp
         for item in content["texts"]:
             item["prov"] = []
     adapter = provider_with(json_handler(response))
+    inner_handler = json_handler(response)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        # The capability manifest requires docling-ocr 1.37+; the shared
+        # fixture's own /version mock (1.32.0) predates that constraint.
+        if request.url.path == "/version":
+            return httpx.Response(200, json={"docling-serve": "1.37.0"})
+        return inner_handler(request)
+
+    adapter._client = lambda timeout=None: httpx.Client(
+        transport=httpx.MockTransport(handler), base_url=adapter.base_url,
+    )
     runtime = CapabilityExecutor(
         CapabilityRegistry.from_directory(ROOT / "capabilities"),
         ProviderRegistry([adapter.descriptor]), lambda _: adapter,
@@ -278,7 +291,8 @@ def test_real_math_adapters_use_the_shared_catalogue_payloads_through_the_execut
     data = math_sidecar_payloads()[provider_id]
 
     def handler(request):
-        return httpx.Response(200, json={"version": "1.0.0"} if
+        # Satisfies every provider's manifest constraint (0.1+, 1.32+, 1.0+).
+        return httpx.Response(200, json={"version": "2.0.0"} if
                               request.url.path == "/version" else data)
 
     transport = httpx.MockTransport(handler)

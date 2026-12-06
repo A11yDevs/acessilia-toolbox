@@ -36,6 +36,9 @@ def test_output_failures_preserve_mode_and_safe_context(client, mode, source, ca
                     if source == "fresh" else result)
 
         adapter.execute = observe
+        # CountingProvider.execute() reports descriptor.version; the probe
+        # read before execution (for cache identity) must agree with it.
+        adapter.versions = lambda: {"provider": descriptor.version}
         return adapter
 
     runner._adapter_factory = provider
