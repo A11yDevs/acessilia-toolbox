@@ -55,6 +55,9 @@ class PersistenceProvider:
         self.outputs = outputs
         self.calls = 0
         self.document = published_document()
+        # Matches the version reported below and by versions(); the cached-
+        # identity check compares this against the reported provider version.
+        self.document["extractor"]["version"] = "1.0.0"
 
     def execute(self, capability_id, payload, *, filename, media_type, parameters=None):
         self.calls += 1
