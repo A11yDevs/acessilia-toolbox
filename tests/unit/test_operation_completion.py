@@ -109,6 +109,7 @@ def test_snapshot_worker_keeps_loop_responsive_and_slot_until_completion(
 def test_unknown_size_input_check_is_drained_before_preparation_slot_release():
     registry, slots = OperationRegistry(max_preparations=1), threading.BoundedSemaphore(1)
     request = SimpleNamespace(
+        state=SimpleNamespace(),
         app=SimpleNamespace(state=SimpleNamespace(operations=registry, execution_slots=slots))
     )
     release = threading.Event()

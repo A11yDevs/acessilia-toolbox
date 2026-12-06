@@ -130,6 +130,13 @@ class OperationNotReadyError(ToolboxError):
     http_status = 409
 
 
+class OperationWaitTimeoutError(ToolboxError):
+    """Synchronous waiting elapsed while the admitted operation remains non-terminal."""
+
+    code = "operation_wait_timeout"
+    http_status = 504
+
+
 class OperationResultExpiredError(ToolboxError):
     """Terminal result payload expired while the outcome marker is still retained."""
 
@@ -262,6 +269,69 @@ def require_supported_sqlite_version() -> SqliteRuntimeInfo:
 
 
 # ---------------------------------------------------------------------------
+# Diagnostic build/OS fingerprint (non-authoritative; never used for admission)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class DiagnosticBuildFingerprint:
+    """Observability-only process/build/OS signature.
+
+    This is explicitly NOT part of the operational authority: two processes
+    can share every one of these fields (same container image, same host
+    kernel) while binding genuinely independent authority identities (see
+    ``store_metadata.authority_id``), and two processes can serve the SAME
+    authority after a rolling upgrade while reporting different fields here.
+    Never compare this value for admission fail-closed/mismatch decisions;
+    it exists only to help a human correlate replicas/incidents.
+    """
+
+    git_commit: str
+    image_tag: str
+    toolbox_version: str
+    python_version: str
+    platform: str
+    effective_sqlite_version: str
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            "git_commit": self.git_commit,
+            "image_tag": self.image_tag,
+            "toolbox_version": self.toolbox_version,
+            "python_version": self.python_version,
+            "platform": self.platform,
+            "effective_sqlite_version": self.effective_sqlite_version,
+        }
+
+
+def diagnostic_build_fingerprint() -> DiagnosticBuildFingerprint:
+    """Collect the non-authoritative diagnostic build/OS signature.
+
+    Safe to call even when the effective SQLite library is below the
+    supported minimum (unlike :func:`require_supported_sqlite_version`, this
+    never raises): a diagnostic should remain available precisely when the
+    startup guard is refusing to serve durable operations.
+    """
+    import platform
+    import sys
+
+    from acessilia_toolbox import __version__
+
+    try:
+        sqlite_version = inspect_effective_sqlite_version().engine_version
+    except SqliteVersionUnsupportedError as exc:
+        sqlite_version = str(exc.details.get("effective_sqlite_version", "unknown"))
+    return DiagnosticBuildFingerprint(
+        git_commit=os.getenv("GIT_COMMIT", ""),
+        image_tag=os.getenv("IMAGE_TAG", ""),
+        toolbox_version=__version__,
+        python_version=sys.version.split()[0],
+        platform=platform.platform(),
+        effective_sqlite_version=sqlite_version,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Explicit retention policy and store configuration (Decisions 4 & 10)
 # ---------------------------------------------------------------------------
 
@@ -333,9 +403,7 @@ class DurableStoreConfig:
                 f"synchronous must be one of {sorted(VALID_SYNCHRONOUS_MODES)}"
             )
         if self.temp_store not in VALID_TEMP_STORE_MODES:
-            raise ConfigurationError(
-                f"temp_store must be one of {sorted(VALID_TEMP_STORE_MODES)}"
-            )
+            raise ConfigurationError(f"temp_store must be one of {sorted(VALID_TEMP_STORE_MODES)}")
         for name, value in (
             ("busy_timeout_ms", self.busy_timeout_ms),
             ("max_pending_operations", self.max_pending_operations),
@@ -351,10 +419,7 @@ class DurableStoreConfig:
         ):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ConfigurationError(f"durable store {name} must be a nonnegative integer")
-        if (
-            not math.isfinite(self.contended_tx_threshold_ms)
-            or self.contended_tx_threshold_ms < 0
-        ):
+        if not math.isfinite(self.contended_tx_threshold_ms) or self.contended_tx_threshold_ms < 0:
             raise ConfigurationError("contended_tx_threshold_ms must be nonnegative and finite")
 
     @property
@@ -383,9 +448,7 @@ class DurableStoreConfig:
             .upper()
         )
         if synchronous_raw not in VALID_SYNCHRONOUS_MODES:
-            raise ConfigurationError(
-                "TOOLBOX_DURABLE_SYNCHRONOUS must be FULL, EXTRA or NORMAL"
-            )
+            raise ConfigurationError("TOOLBOX_DURABLE_SYNCHRONOUS must be FULL, EXTRA or NORMAL")
         synchronous: SqliteSynchronousMode = synchronous_raw  # type: ignore[assignment]
 
         def _int_env(name: str) -> int:
@@ -513,7 +576,5 @@ def durable_command_fingerprint(
     try:
         material = canonical_json(context, allow_nan=False)
     except (ValueError, TypeError) as exc:
-        raise InvalidInputError(
-            "durable command must be finite UTF-8 JSON"
-        ) from exc
+        raise InvalidInputError("durable command must be finite UTF-8 JSON") from exc
     return fingerprint_bytes(material.encode("utf-8"))

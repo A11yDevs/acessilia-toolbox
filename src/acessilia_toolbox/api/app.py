@@ -94,9 +94,10 @@ def create_app(
     # Inject store/cache into dataset adapters for mirroring support.
     configure_dataset_mirroring(store=app.state.store, cache=app.state.cache)
 
-    app.state.execution_slots = BoundedSemaphore(
-        max(1, int(os.getenv("TOOLBOX_MAX_CONCURRENT_EXECUTIONS", "4")))
+    app.state.max_concurrent_executions = max(
+        1, int(os.getenv("TOOLBOX_MAX_CONCURRENT_EXECUTIONS", "4"))
     )
+    app.state.execution_slots = BoundedSemaphore(app.state.max_concurrent_executions)
     app.state.executor = CapabilityExecutor(
         app.state.capabilities,
         app.state.providers,
@@ -108,8 +109,15 @@ def create_app(
     app.state.durable_operations = _durable_store_from(durable_store)
 
     @app.exception_handler(ToolboxError)
-    async def _toolbox_error(_: Request, error: ToolboxError) -> JSONResponse:
-        return JSONResponse(status_code=error.http_status, content=error.to_payload())
+    async def _toolbox_error(request: Request, error: ToolboxError) -> JSONResponse:
+        response = JSONResponse(status_code=error.http_status, content=error.to_payload())
+        # Only the authenticated operational dependency may establish identity.
+        # Unknown storage and pre-auth errors never get a positive binding from
+        # arbitrary exception details.
+        authority_id = getattr(request.state, "authority_id", None)
+        if authority_id is not None:
+            response.headers["X-Acessilia-Authority-Id"] = str(authority_id)
+        return response
 
     app.include_router(public_router)
     app.include_router(router)
@@ -129,9 +137,7 @@ def create_app(
 def _store_from(providers: ProviderRegistry) -> ArtifactStore | None:
     fallback_mode = os.getenv("TOOLBOX_ARTIFACT_FALLBACK_MODE", "disabled")
     if fallback_mode not in FALLBACK_MODES:
-        raise ConfigurationError(
-            "TOOLBOX_ARTIFACT_FALLBACK_MODE must be disabled, local or shared"
-        )
+        raise ConfigurationError("TOOLBOX_ARTIFACT_FALLBACK_MODE must be disabled, local or shared")
     candidates = providers.for_capability("artifact.store")
     if not candidates:
         return None

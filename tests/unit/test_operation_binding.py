@@ -87,6 +87,7 @@ def test_notifications_from_another_thread_wake_async_waiters_and_clean_cancella
 def test_async_preparation_abort_releases_operation_and_slot(monkeypatch):
     registry, slots = OperationRegistry(), threading.BoundedSemaphore(1)
     request = SimpleNamespace(
+        state=SimpleNamespace(),
         app=SimpleNamespace(
             state=SimpleNamespace(
                 operations=registry,

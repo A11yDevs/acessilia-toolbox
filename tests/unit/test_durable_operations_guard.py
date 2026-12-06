@@ -214,7 +214,7 @@ def test_acquire_next_rechecks_sqlite_guard_before_acquiring(
     )
     db_path = tmp_path / "ops.db"
     store = DurableOperationStore(
-        DurableStoreConfig(db_path=db_path, authority_id="auth-acq-guard", min_free_disk_bytes=0)
+        DurableStoreConfig(db_path=db_path, min_free_disk_bytes=0)
     )
     try:
         store.initialize()
@@ -324,13 +324,17 @@ def test_app_startup_and_readiness_integration_preserves_legacy_default(
     monkeypatch.setenv("TOOLBOX_DURABLE_MIN_FREE_DISK_BYTES", "0")
     ok_db = tmp_path / "ok" / "ops.db"
     monkeypatch.setenv("TOOLBOX_DURABLE_OPERATIONS_DB", str(ok_db))
-    monkeypatch.setenv("TOOLBOX_DURABLE_AUTHORITY_ID", "auth-app-pilot")
+    initial = DurableOperationStore(DurableStoreConfig(db_path=ok_db, min_free_disk_bytes=0))
+    initial.initialize()
+    authority_id = initial.authority_id
+    initial.close()
+    monkeypatch.setenv("TOOLBOX_DURABLE_AUTHORITY_ID", authority_id)
     app_durable = create_app(
         capabilities, providers, store=FilesystemArtifactStore(tmp_path / "artifacts")
     )
     durable: DurableOperationStore = app_durable.state.durable_operations
     assert durable is not None
-    assert durable.authority_id == "auth-app-pilot"
+    assert durable.authority_id == authority_id
     try:
         with TestClient(app_durable) as client:
             assert client.get("/v1/ready").status_code == 200

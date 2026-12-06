@@ -4,8 +4,8 @@
 - **Common contractual reference (pinned):** `A11yDevs/acessilia` branch
   `docs/adr-candidate-recoverable-identified-operations` (Draft PR `#1083`, including
   `HUMAN-RATIFICATION.md`), commit `c5f75142383c1b9c0ce7a62aa76cb4a7fa34d298`.
-- **Defaults preserved:** Legacy process-local `OperationRegistry`, published REST OpenAPI
-  (`docs/openapi.json`), `contract/toolbox-contract.json`, `schemas/latex@1.json`, and
+- **Defaults preserved:** Legacy process-local behavior, `contract/toolbox-contract.json`,
+  `schemas/latex@1.json`, and
   `TOOLBOX_OUTPUT_VALIDATION=observe` (ADR-0040) remain unchanged by default.
 
 ## 1. Architecture and Component Autonomy
@@ -80,11 +80,27 @@ Each worker acquisition increments `ownership_generation` (fencing token) and re
   `reconciling` operation persists `cancel_requested` orthogonally and arbitrates terminal
   `cancelled` without retaining successful output (ADR-0035), while keeping any unconfirmed
   physical attempt charged as `POSSIBLY_ACTIVE`.
+- **Logical completion does not confirm physical termination (AR-03):**
+  `complete_attempt()` arbitrates `finished`/`failed`/`cancelled` independently and keeps
+  an unconfirmed attempt `POSSIBLY_ACTIVE`, with no invented `worker_completed` evidence.
+  A remote timeout, lost connection, other executor exception or client-process exit is
+  not proof that the provider stopped. REST confirms completion separately after an actual
+  successful synchronous result; exceptional paths remain charged until explicit evidence.
+  A local supervisor may confirm its own joined computation, without generalizing that
+  evidence to independent HTTP providers. Live artifacts and terminal markers remain
+  protected while the physical reservation is unresolved.
 - **Verifiable evidence required:** A `POSSIBLY_ACTIVE` attempt transitions to
   `CONFIRMED_STOPPED` (releasing its slot and changing `physical_execution` to `drained`)
   ONLY through `confirm_attempt_terminated()` or `confirm_worker_terminated()` carrying a
   valid `evidence_kind` (`worker_exit_confirmed`, `provider_termination_confirmed`,
   `worker_returned_after_fence`, or `operator_reconciled`) and non-empty `evidence_detail`.
+
+REST applies `TOOLBOX_MAX_CONCURRENT_EXECUTIONS` to durable acquisition as well as its
+local request semaphore. Releasing a drained HTTP request's local slot does not free its
+possibly-active remote reservation: a queued operation refused by the durable physical
+budget returns `503 provider_unavailable` with `terminal: false`, without starting a provider.
+Elapsed leases/deadlines and retries of a retained terminal failure cannot reuse that slot.
+See [the AR-03 regression evidence](259-ar03-physical-lifetime.md).
 
 ## 4. Explicit Retention and Recovery Policy (`DO-05`)
 
@@ -150,3 +166,137 @@ Keep these three evidence classes strictly separate:
    - Integrated Core `#639` / `#640` / Toolbox `#255` HTTP qualification (`#735`) and
      separate authorization before enabling durable operations by default or activating
      ADR-0040 `enforce`.
+
+## 7. REST Wiring and Operational Identity
+
+This opt-in synchronous pilot uses `DurableOperationStore` for identified capability
+execution, query, result recovery and cancellation. Unidentified calls and legacy
+non-durable deployments retain their existing behavior. The Draft depends on the
+SQLite deployment work in [#258](https://github.com/A11yDevs/acessilia-toolbox/pull/258),
+which depends on the store in [#257](https://github.com/A11yDevs/acessilia-toolbox/pull/257).
+It does not implement asynchronous `:submit`, select a production provider, close
+#255, enable durability by default, or qualify a release gate.
+
+### 7.1 Store identity and independent restore procedure
+
+The opaque `tbx-<32 random hex digits>` authority is generated once and persisted in
+`store_metadata.authority_id`. Build/OS fingerprints are diagnostic only and never
+participate in identity comparisons. Reopening the same store, including a schema-v1
+to schema-v2 upgrade, preserves its authority and retained operations.
+`TOOLBOX_DURABLE_AUTHORITY_ID` optionally pins an existing authority: using it to
+choose a fresh database's identity is rejected, preventing two independent databases
+from receiving the same configured value.
+
+Schema v2 also persists a private filesystem binding (`st_dev:st_ino`) separately
+from the public authority. A new-file copy, snapshot restore or replacement gets a
+new random authority when initialized. All operation/attempt/artifact-reference keys
+are rekeyed in one transaction; running operations become `reconciling`, and active
+attempts remain `POSSIBLY_ACTIVE`. Cancellation and retained outcomes are preserved.
+Neither a copied lease nor elapsed time proves that physical work stopped.
+
+With REST and workers stopped, an independent restore that overwrites the existing
+inode MUST renew its identity before reopening service:
+
+```sh
+python scripts/renew_restored_store_identity.py /state/operations.db
+```
+
+This procedure is also required for independent clones of legacy schema-v1 databases
+that predate the filesystem binding. An out-of-band restore of identical bytes into
+the same inode cannot be detected from those bytes; bypassing the procedure is outside
+this guarantee. Copying live SQLite database/WAL/SHM files independently is unsupported:
+stop/checkpoint the source or use SQLite's backup mechanism to obtain a coherent copy.
+The topology requires stable local filesystem identity; migration to a different device
+or inode is treated conservatively as an independent authority. Network filesystems and
+multi-host/shared-volume identity virtualization are unsupported.
+
+The live instance validates its persisted identity and filesystem binding again inside
+write transactions. Replacing the database while it is open, removing metadata, or
+changing its authority refuses further admission (`503 operation_authority_unavailable`)
+instead of writing through a stale independent connection. Unknown identity carries no
+positive authority response header.
+
+### 7.2 Authenticated surface for Core/SDK
+
+Every durable operational route requires `Authorization: Bearer <TOOLBOX_API_KEY>`.
+The development unauthenticated bypass does not enable this surface. Authentication
+precedes identity reads, task matching, replay and mutation; 401 responses disclose no
+identity. Public health/readiness diagnostics do not establish a client binding.
+
+| Surface | Meaning |
+| --- | --- |
+| `GET /v1/operations/authority` | Discovery: `{contract_version: "operations.v1-candidate", authority_id: "tbx-..."}`, plus the authority header. No task scope is required. |
+| Response `X-Acessilia-Authority-Id` | The observed live admitting store's opaque identity, including typed errors after authenticated discovery. |
+| Request `X-Acessilia-Expected-Authority-Id` | Canonical header from the pinned contract. A mismatch returns `409 authority_mismatch` before preparation/admission/cancellation; admission checks that same store instance and transaction. |
+| Request `X-Acessilia-Authority-Id-Expected` | Compatibility alias for the initial unpublished Draft; conflicting canonical/alias values return `400 invalid_input`. Core should use the canonical spelling. |
+| `GET /v1/operations/{operation_id}` | Authenticated, immutable `X-Acessilia-Task-Id` scope; versioned state, terminal/cancellation flags, physical accounting, attempt and retention metadata. |
+| `GET /v1/operations/{operation_id}/result` | Recover the retained result without rerunning providers or reopening original input; terminal failures retain their typed HTTP error and `details.state`/`details.terminal`. |
+| `POST /v1/operations/{operation_id}:cancel` | Same durable record. Unversioned calls retain the strict legacy response and optional expected-authority header; `X-Acessilia-Operations-Profile: operations.v1-candidate` requires an expected-authority header before mutation and returns orthogonal durable state/terminal/cancel flags. |
+
+A consumer discovers the authority, journals it with the operation correlation, then
+sends `X-Acessilia-Expected-Authority-Id` on execute/query/result/cancel. A missing expected
+header is not continuity proof; unknown/missing identity and unavailable lookup remain
+inconclusive, never permission to replay against an independent store. A 404 is a scoped
+snapshot, not proof that an earlier ambiguous submission cannot still commit.
+
+Candidate cancellation without an expected authority returns `400 invalid_input` before
+calling the store. Both accepted header spellings bind the same request-local store;
+replacing the app's configured store during the request cannot redirect the mutation.
+The store also checks authority and immutable task scope before changing cancellation
+state. Authentication failure, unknown live identity, a scoped 404 or a store write-lock
+timeout do not mark the operation terminal or release physical capacity. A transport
+timeout or lost response remains ambiguous: clients must recover against the bound
+authority rather than infer that cancellation committed or execution stopped.
+
+`docs/openapi.json` includes these additive routes and input headers. Status, result and
+versioned cancellation JSON are checked against vendored schemas from contractual
+reference `c5f75142383c1b9c0ce7a62aa76cb4a7fa34d298` in
+`tests/fixtures/durable_contract/`. The candidate status of that package is preserved.
+
+### 7.3 Execution, recovery and compatibility
+
+The request that wins targeted acquisition executes as a fenced worker and renews its
+lease while preparing input/executing. Concurrent joiners poll the durable record at
+100 ms intervals for at most 130 s; expiry returns `504 operation_wait_timeout`, with
+`terminal: false`, without cancelling the operation. There is no separate volatile
+`OperationRegistry` source on this path. Shared execution slots remain occupied until
+blocking work and lease renewal have drained.
+
+Query/poll reconciliation moves expired ownership to conservative recovery. Cancellation
+survives restart and suppresses reacquisition; possibly active work continues consuming
+capacity until explicit physical termination evidence is supplied. This synchronous pilot
+has no standalone background dispatcher: a queued operation requires an identical request
+to execute, and an orphaned attempt requires reconciliation/evidence before safe retry.
+Named `POST /v1/artifacts` uploads are refused before admission when the durable
+store is enabled, rather than creating an independent volatile operation. Upload input
+without operation headers, then use its immutable artifact reference for identified
+capability execution. Default non-durable deployments keep their legacy upload path.
+Raw-upload bytes are not persisted as a recoverable input artifact. Immutable artifact
+references are the contractual input for future asynchronous interoperability; upload
+retries also bind filename/media type and are not declared cross-mode equivalent.
+
+The existing executor preserves ADR-0035 publication boundaries and ADR-0040 `observe`
+default. Enforced invalid output remains `502 provider_output_invalid`; it is retained
+and replayed without new provider execution. Cancellation withholds logical success,
+while completed/in-flight shared artifact/cache writes may remain. Authority loss or stale
+ownership stops cooperative publication. Legacy identified sync conflicts stay
+`400 invalid_input`; the explicitly negotiated candidate profile returns `409 operation_conflict`.
+
+Current limits: REST replay supports inline retained results, not store results delivered
+only by reference; the store's inline result cap remains 64 KiB. There is no independent
+preparation/joiner concurrency budget on this pilot path. Retention maintenance is explicit
+(`prune_retention`), not a new background service. Full async dispatch, provider qualification,
+consumer integration and post-window late-ID prevention remain separate work.
+
+## 8. Evidence and qualification boundary
+
+See [the operational evidence report](255-operational-evidence.md) for exact commands and
+results. Container tests exercise real TCP HTTP against the real effective SQLite library,
+process recreation/upgrade metadata, independent clone/restore/replacement, SIGKILL plus
+cancellation reconciliation, typed invalid-output replay and the unchanged observe default.
+They intentionally replace `OperationRegistry` with a failing sentinel to detect accidental
+volatile fallback. They do not use SQLite-version monkeypatches.
+
+Host reboot and power loss: **NAO_DEMONSTRADO**. No target-host reboot/power-cut storage
+infrastructure was exercised; container/process crash evidence is separate. Core #639/#640
+and integrated #735 acceptance, real provider inference and release gates remain pending.
