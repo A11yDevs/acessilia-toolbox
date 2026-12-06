@@ -23,6 +23,12 @@ Running #259's formerly absent CI exposed two stale direct-handler fixtures
 dependent on the Python/FastAPI HTTP-status phrase. Fixtures now pass the real
 handler inputs and retain their cancellation/event-loop assertions. The
 published 413 description is explicit and stable; snapshot comparison remains.
+The tests job now installs the existing production `uv.lock` with hash
+verification instead of resolving fresh dependencies: the unbounded install
+had selected FastAPI 0.165.2/Pydantic 2.14.4, whose generated upload schema
+differs from the locked production versions. No test or assertion is removed.
+The clean Core checkout is read-only; fixture data/log/temp paths are supplied
+before importing its actual settings, rather than relying on local directories.
 
 ## Real integrated qualification
 
@@ -44,7 +50,7 @@ test-heavy /path/to/toolbox-venv/bin/python -m pytest \
   --junitxml=/tmp/core-boundary-results.xml
 ```
 
-Result: **1 passed, no skips**, 42.51 seconds. Both services use actual stdlib
+Result: **1 passed, no skips**, 43.39 seconds. Both services use actual stdlib
 SQLite 3.54.1; Core reports source ID
 `2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76`.
 CI builds the qualified production image and pins the companion Core SHA;

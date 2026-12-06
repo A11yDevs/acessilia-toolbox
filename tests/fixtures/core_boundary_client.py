@@ -17,7 +17,7 @@ from backend.config.settings import settings
 from backend.services import operation_journal as journal
 from backend.services.operation_registry import JobOperations, OperationRegistry
 
-settings.data_dir = Path("/durable/core")
+assert settings.data_dir == Path("/durable/core")
 assert sqlite3.sqlite_version_info >= (3, 51, 3)
 
 

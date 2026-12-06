@@ -198,7 +198,7 @@ jobs:
           path: |
             ~/.cache/pip
             .venv
-          key: pip-${{ runner.os }}-py3.12-${{ hashFiles('pyproject.toml') }}
+          key: pip-${{ runner.os }}-py3.12-${{ hashFiles('pyproject.toml', 'uv.lock') }}
           restore-keys: |
             pip-${{ runner.os }}-py3.12-
 
@@ -211,7 +211,13 @@ jobs:
       - name: Install project
         run: |
           python -m pip install --upgrade pip
-          python -m pip install ".[dev]"
+          # Use the production lock, including hashes. Fresh unconstrained
+          # resolution changed generated upload schemas without a source change.
+          python -m pip install uv==0.11.17
+          uv export --locked --extra dev --no-emit-project --format requirements-txt \
+            --output-file /tmp/ci-requirements.txt >/dev/null
+          python -m pip install --require-hashes -r /tmp/ci-requirements.txt
+          python -m pip install --no-deps .
 
       - name: Lint with ruff
         run: python -m ruff check src/ tests/ scripts/

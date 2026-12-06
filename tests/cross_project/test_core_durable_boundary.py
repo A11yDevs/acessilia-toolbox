@@ -25,6 +25,8 @@ def core(server, mode):
             "exec", "-e",
             "PYTHONPATH=/tmp/core-http-deps:/core/libs/sdk/src:/core/libs/core/src:"
             "/core/libs/docstruct/src:/core",
+            "-e", "DATA_DIR=/durable/core", "-e", "LOGS_DIR=/durable/logs",
+            "-e", "TEMP_DIR=/durable/tmp",
             server.container, "python", "/workspace/tests/fixtures/core_boundary_client.py", mode,
         )
     except subprocess.CalledProcessError as exc:
