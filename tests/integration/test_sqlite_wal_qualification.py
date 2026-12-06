@@ -193,7 +193,7 @@ def running_qualified_container(qualified_image: str) -> Iterator[str]:
             "-e",
             "TOOLBOX_DURABLE_OPERATIONS_DB=/tmp/durable/ops.db",
             "-e",
-            "TOOLBOX_DURABLE_AUTHORITY_ID=qual-test",
+            "TOOLBOX_API_KEY=sqlite-qualification",
             "-e",
             "TOOLBOX_ALLOW_UNAUTHENTICATED=1",
             "-p",

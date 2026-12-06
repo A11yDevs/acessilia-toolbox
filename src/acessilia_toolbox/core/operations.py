@@ -37,7 +37,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from acessilia_toolbox.core.errors import (
     ConfigurationError,
@@ -60,6 +60,22 @@ OperationState = Literal[
 #: Identifiers travel in headers, so keep them short and log/URL-safe.
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$")
 _TERMINAL = frozenset({"cancelled", "finished", "failed"})
+
+
+@runtime_checkable
+class CancellableOperation(Protocol):
+    """Structural subset of ``Operation`` that cooperative checkpoints need.
+
+    Lets the executor/output-validation/result-builder cancellation checks
+    accept a non-``Operation`` owner (for example a durable-store-backed
+    proxy; see ``acessilia_toolbox.api.durable_wiring``) without depending on
+    the process-local registry's concrete type.
+    """
+
+    operation_id: str
+
+    @property
+    def cancel_requested(self) -> bool: ...
 
 # Explicit names also let the .env.example completeness guard inspect settings
 # read through the shared parser below.
@@ -504,7 +520,7 @@ def _retained_error(
     )
 
 
-def ensure_not_cancelled(operation: Operation | None) -> None:
+def ensure_not_cancelled(operation: CancellableOperation | None) -> None:
     """Raise once the operation's cooperative cancellation flag has been set."""
     if operation is not None and operation.cancel_requested:
         raise OperationCancelledError(
@@ -521,6 +537,7 @@ def _validated(value: str | None, name: str) -> str:
 
 
 __all__ = [
+    "CancellableOperation",
     "Operation",
     "OperationRegistry",
     "OperationState",

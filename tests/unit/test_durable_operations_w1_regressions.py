@@ -83,7 +83,6 @@ def _open_store(db_path: Path, *, busy_timeout_ms: int = 5000) -> DurableOperati
     store = DurableOperationStore(
         DurableStoreConfig(
             db_path=db_path,
-            authority_id="auth-w1-reg",
             synchronous="FULL",
             busy_timeout_ms=busy_timeout_ms,
             min_free_disk_bytes=0,
@@ -114,7 +113,7 @@ from acessilia_toolbox.core.durable_operations import (
 db_path, worker_id, stop_file, event_log = sys.argv[1:5]
 store = DurableOperationStore(
     DurableStoreConfig(
-        db_path=db_path, authority_id="auth-w1-reg", synchronous="FULL",
+        db_path=db_path, synchronous="FULL",
         busy_timeout_ms=5000, min_free_disk_bytes=0,
     )
 )
@@ -145,6 +144,11 @@ try:
                 worker_id=worker_id,
                 outcome="finished",
                 result_inline={"latex": f"x_{work.operation_id}"},
+            )
+            store.confirm_attempt_terminated(
+                attempt_id=work.attempt_id,
+                evidence_kind="provider_termination_confirmed",
+                evidence_detail="local synchronous fixture computation completed",
             )
             processed += 1
         except OperationAuthorityUnavailableError:
@@ -274,7 +278,7 @@ from acessilia_toolbox.core.durable_operations import DurableOperationStore, Dur
 db_path = sys.argv[1]
 s = DurableOperationStore(
     DurableStoreConfig(
-        db_path=db_path, authority_id="auth-w1-reg", synchronous="FULL", min_free_disk_bytes=0
+        db_path=db_path, synchronous="FULL", min_free_disk_bytes=0
     )
 )
 s.initialize()
@@ -320,7 +324,7 @@ from acessilia_toolbox.core.durable_operations import DurableOperationStore, Dur
 db_path = sys.argv[1]
 s = DurableOperationStore(
     DurableStoreConfig(
-        db_path=db_path, authority_id="auth-w1-reg", synchronous="FULL", min_free_disk_bytes=0
+        db_path=db_path, synchronous="FULL", min_free_disk_bytes=0
     )
 )
 s.initialize()
@@ -347,6 +351,14 @@ os._exit(137)
         assert replay.created is False
         assert replay.state == "finished"
         assert replay.result_inline == {"latex": "E=mc^2"}
+        assert replay.physical_execution == "possibly_active"
+        # This fixture computed locally in the joined child (no remote HTTP
+        # provider). Its observed exit is evidence for its own physical work.
+        assert store.confirm_worker_terminated(
+            worker_id="api-sync-worker",
+            evidence_kind="worker_exit_confirmed",
+            evidence_detail="joined local computation subprocess with exit code 0",
+        ) == 1
 
         # Reconcile expires lease -> op-crash-2 stays reconciling because DO-03 requires evidence.
         rec1 = store.reconcile(max_physical_concurrency=1)

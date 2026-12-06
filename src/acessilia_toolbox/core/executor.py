@@ -29,7 +29,7 @@ from acessilia_toolbox.core.execution_cache import read_cached, write_cached
 from acessilia_toolbox.core.execution_input import prepare_execution_input
 from acessilia_toolbox.core.input_memory import check_in_memory_size, read_in_memory
 from acessilia_toolbox.core.loggers import EXECUTOR_LOGGER
-from acessilia_toolbox.core.operations import Operation, ensure_not_cancelled
+from acessilia_toolbox.core.operations import CancellableOperation, ensure_not_cancelled
 from acessilia_toolbox.core.output_validation import OutputValidator
 from acessilia_toolbox.core.provider import ProviderRegistry
 from acessilia_toolbox.core.request_validation import validate_input
@@ -75,7 +75,7 @@ class CapabilityExecutor:
         parameters: Mapping[str, Any] | None = None,
         language: str = "pt-BR",
         no_cache: bool = False,
-        operation: Operation | None = None,
+        operation: CancellableOperation | None = None,
     ) -> CapabilityResult:
         ensure_not_cancelled(operation)
         manifest = self._capabilities.get(capability_id, capability_version)

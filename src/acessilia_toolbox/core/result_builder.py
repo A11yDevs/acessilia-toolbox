@@ -26,7 +26,7 @@ from acessilia_toolbox.core.fingerprint import fingerprint_parameters
 from acessilia_toolbox.core.loggers import EXECUTOR_LOGGER
 from acessilia_toolbox.core.normalization import build_processing_manifest
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
-from acessilia_toolbox.core.operations import Operation, ensure_not_cancelled
+from acessilia_toolbox.core.operations import CancellableOperation, ensure_not_cancelled
 from acessilia_toolbox.core.output_validation import OutputValidator
 from acessilia_toolbox.core.preprocessing import OrientationResult, orientation_payload
 from acessilia_toolbox.core.provenance import ExecutionProvenance
@@ -70,7 +70,7 @@ def build_result(
     versions: Mapping[str, str],
     orientation: OrientationResult | None,
     cache_key: str | None,
-    operation: Operation | None,
+    operation: CancellableOperation | None,
     output_validation: OutputValidator,
 ) -> CapabilityResult:
     """Normalize the provider output, persist its artifacts and build provenance."""
