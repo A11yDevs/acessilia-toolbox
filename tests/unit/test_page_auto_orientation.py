@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 import pytest
 from PIL import Image
+from tests.fixtures.documents import FakeDocument
 
 from acessilia_toolbox.core.capability import CapabilityRegistry
 from acessilia_toolbox.core.executor import CapabilityExecutor
@@ -195,7 +196,7 @@ def _executor_fixture() -> tuple[CapabilityExecutor, list[bytes]]:
             from datetime import UTC, datetime
 
             return ExtractionResult(
-                document={"pages": {}, "elements": []},
+                document=FakeDocument(),
                 backend="mock-extractor",
                 started_at=datetime.now(UTC),
                 completed_at=datetime.now(UTC),

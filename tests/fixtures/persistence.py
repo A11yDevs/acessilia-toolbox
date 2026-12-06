@@ -7,6 +7,7 @@ from acessilia_toolbox.core.executor import CapabilityExecutor
 from acessilia_toolbox.core.normalization.extraction import BinaryOutput, ExtractionResult
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth, ProviderRegistry
 from acessilia_toolbox.providers.storage import FilesystemArtifactStore
+from tests.fixtures.documents import published_document
 
 CAPABILITY = "document.structure.extract"
 PAYLOAD = b"%PDF-persistence-fixture"
@@ -53,7 +54,10 @@ class PersistenceProvider:
     def __init__(self, outputs):
         self.outputs = outputs
         self.calls = 0
-        self.document = {"fixture": "publication"}
+        self.document = published_document()
+        # Matches the version reported below and by versions(); the cached-
+        # identity check compares this against the reported provider version.
+        self.document["extractor"]["version"] = "1.0.0"
 
     def execute(self, capability_id, payload, *, filename, media_type, parameters=None):
         self.calls += 1

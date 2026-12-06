@@ -32,6 +32,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.11.17@sha256:03bdc89bb9798628846e60c3a9ad1900
 
 COPY pyproject.toml README.md uv.lock ./
 COPY src/ ./src/
+COPY schemas/ ./schemas/
 
 # Core install without ML runtimes or provider client libraries.
 # API extras bring only uvicorn and FastAPI; storage (boto3) and

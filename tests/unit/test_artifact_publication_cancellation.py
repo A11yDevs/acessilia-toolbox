@@ -69,12 +69,12 @@ def test_cancel_during_a_write_stops_later_artifacts_and_keeps_shared_objects(
 
 
 def test_cancel_during_json_serialization_prevents_artifact_publication(tmp_path, monkeypatch):
-    from acessilia_toolbox.core import result_builder
+    from acessilia_toolbox.core import output_validation
 
     registry, operation = operation_fixture()
     store, cache = ObservedFilesystemStore(tmp_path), RecordingCache()
     executor, provider = persistence_executor(store, cache)
-    original = result_builder.json.dumps
+    original = output_validation.json.dumps
 
     def serialize(value, *args, **kwargs):
         result = original(value, *args, **kwargs)
@@ -82,7 +82,7 @@ def test_cancel_during_json_serialization_prevents_artifact_publication(tmp_path
             registry.cancel("op", task_id="task")
         return result
 
-    monkeypatch.setattr(result_builder.json, "dumps", serialize)
+    monkeypatch.setattr(output_validation.json, "dumps", serialize)
     with pytest.raises(OperationCancelledError):
         execute(executor, operation)
     assert provider.calls == 1

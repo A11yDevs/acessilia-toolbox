@@ -1,15 +1,15 @@
 """Normalization, storage and result/provenance construction for execution.
 
 The builder keeps the current branch on the provider return type: plain
-``dict``/``list`` documents are returned as-is, while any other document is
+``dict``/``list`` documents bypass normalization, while any other document is
 staged from the bytes the provider actually saw and normalized through the
 processing-manifest builder. It also keeps the JSON-first artifact order and
-the inline-JSON fallback for a storage outage.
+the inline-JSON fallback for a storage outage. Both branches validate a private
+snapshot of the published JSON before storing or returning it.
 """
 
 from __future__ import annotations
 
-import json
 import shutil
 import tempfile
 from collections.abc import Mapping
@@ -27,6 +27,7 @@ from acessilia_toolbox.core.loggers import EXECUTOR_LOGGER
 from acessilia_toolbox.core.normalization import build_processing_manifest
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.operations import Operation, ensure_not_cancelled
+from acessilia_toolbox.core.output_validation import OutputValidator
 from acessilia_toolbox.core.preprocessing import OrientationResult, orientation_payload
 from acessilia_toolbox.core.provenance import ExecutionProvenance
 from acessilia_toolbox.core.provider import ProviderDescriptor
@@ -70,6 +71,7 @@ def build_result(
     orientation: OrientationResult | None,
     cache_key: str | None,
     operation: Operation | None,
+    output_validation: OutputValidator,
 ) -> CapabilityResult:
     """Normalize the provider output, persist its artifacts and build provenance."""
     provenance_version = effective_reported_version(extraction)
@@ -102,7 +104,10 @@ def build_result(
         artifact_suffix = f"{Path(filename).stem}.structured-document.json"
 
     ensure_not_cancelled(operation)
-    serialized = json.dumps(document_payload, ensure_ascii=False).encode("utf-8")
+    checked = output_validation.check(
+        manifest, descriptor.id, document_payload, source="fresh", operation=operation,
+    )
+    document_payload, serialized = checked.document, checked.serialized
     ensure_not_cancelled(operation)
 
     artifacts: list[ArtifactRef] = []

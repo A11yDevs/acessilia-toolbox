@@ -15,6 +15,7 @@ toolbox.
 | [capability-model.md](capability-model.md)           | Normalized capability and provider contracts                        |
 | [pddl.md](pddl.md)                                   | PDDL publication and consumption model                              |
 | [api.md](api.md)                                     | REST and MCP interface principles                                   |
+| [output-validation.md](output-validation.md)         | Provider output contracts, observe/enforce rollout and safe counters |
 | [operation-identity.md](operation-identity.md)       | Request binding, retry joining and preparation failures             |
 | [operation-identity.pt-br.md](operation-identity.pt-br.md) | Operation request identity (Brazilian Portuguese)              |
 | [operation-budget-measurements.md](operation-budget-measurements.md) | Local retention, waiter and retry preparation measurements |

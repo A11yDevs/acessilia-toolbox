@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from typing import Any
 
@@ -108,3 +109,14 @@ def sample_pdf(tmp_path: Path) -> Path:
     source = tmp_path / "sample.pdf"
     source.write_bytes(b"%PDF-test")
     return source
+
+
+def published_document() -> dict[str, Any]:
+    """A real normalized JSON fixture for tests that isolate raw dict publication."""
+    from acessilia_toolbox.core.normalization import build_processing_manifest
+
+    with TemporaryDirectory() as staging:
+        source = sample_pdf(Path(staging))
+        return build_processing_manifest(source, extraction_of(FakeDocument())).model_dump(
+            mode="json", by_alias=True,
+        )

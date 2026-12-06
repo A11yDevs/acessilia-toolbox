@@ -39,6 +39,7 @@ from acessilia_toolbox.api.schemas import (
     ExecutionResponse,
     HealthResponse,
     OperationCancelResponse,
+    OutputValidationSnapshot,
     ReadinessChecks,
     ReadinessResponse,
     StorageReadinessDetails,
@@ -113,6 +114,14 @@ ATTEMPT_ID_HEADER = "X-Acessilia-Attempt-Id"
 def operations(request: Request) -> OperationRegistry:
     registry: OperationRegistry = request.app.state.operations
     return registry
+
+
+@router.get("/diagnostics/output-validation", response_model=OutputValidationSnapshot,
+            tags=["diagnostics"])
+def output_validation_diagnostics(request: Request) -> dict[str, Any]:
+    """Process-local, payload-free counters for observe/enforce rollout."""
+    runner: CapabilityExecutor = request.app.state.executor
+    return runner.output_validation.snapshot()
 
 
 def _begin_operation(

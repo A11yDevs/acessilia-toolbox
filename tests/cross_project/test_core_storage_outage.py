@@ -22,6 +22,7 @@ from unittest.mock import Mock
 import pytest
 import uvicorn
 from botocore.exceptions import ClientError, NoCredentialsError
+from tests.fixtures.documents import published_document
 from tests.fixtures.storage import s3_store
 
 from acessilia_toolbox.api.app import create_app
@@ -56,7 +57,8 @@ async def main():
         result = await ToolboxManifestExtractor(
             client=structure, artifact_client=artifacts, use_artifact_store=True
         )._extract_async(Path(filename), dual_fusion=False)
-        assert result.document["document"]["text"] == "extraction completed"
+        assert any(item.get("text") == "Test document"
+                   for item in result.document["document"]["elements"])
         assert result.configuration["artifact_upload_error"]
         assert result.configuration["use_artifact_store"] is False
         assert result.artifact_id is None
@@ -253,7 +255,7 @@ def test_core_direct_extraction_survives_json_storage_outage(tmp_path, monkeypat
     now = datetime.now(UTC)
     provider.versions.return_value = {"provider": "test"}
     provider.execute.return_value = ExtractionResult(
-        document={"pages": [], "elements": [], "text": "extraction completed"},
+        document=published_document(),
         backend="docling",
         started_at=now,
         completed_at=now,
@@ -264,29 +266,15 @@ def test_core_direct_extraction_survives_json_storage_outage(tmp_path, monkeypat
     store.put.side_effect = ProviderUnavailableError("S3 offline; local fallback disabled")
     store.put_stream.side_effect = ProviderUnavailableError("S3 offline; local fallback disabled")
     app = create_app(
-        capabilities=CapabilityRegistry(
-            [
-                CapabilityManifest.model_validate(
-                    {
-                        "id": "document.structure.extract",
-                        "version": 1,
-                        "description": "Test extraction",
-                        "input": {"schema": "input", "media_types": ["application/pdf"]},
-                        "output": {"schema": "output"},
-                    }
-                )
-            ]
-        ),
-        providers=ProviderRegistry(
-            [
-                ProviderDescriptor(
-                    id="docling",
-                    capabilities=["document.structure.extract"],
-                )
-            ]
-        ),
-        store=store,
-        cache=NullCache(),
+        capabilities=CapabilityRegistry([CapabilityManifest.model_validate({
+            "id": "document.structure.extract", "version": 1, "description": "Test extraction",
+            "input": {"schema": "input", "media_types": ["application/pdf"]},
+            "output": {"schema": "artifact/structured-document@1"},
+        })]),
+        providers=ProviderRegistry([ProviderDescriptor(
+            id="docling", capabilities=["document.structure.extract"],
+        )]),
+        store=store, cache=NullCache(),
     )
     app.state.executor._adapter_factory = lambda _: provider
     source = tmp_path / "sample.pdf"
