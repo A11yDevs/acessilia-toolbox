@@ -5,7 +5,7 @@
 - **Versão das emendas:** A01–A03@1.
 - **Ratificação:** 2026-12-06, explicitamente ratificadas pelo mantenedor.
 - **Escopo:** o perfil piloto explicitamente adotado, versionado e opt-in descrito na
-  [ADR-0041 do Core](https://github.com/A11yDevs/acessilia/blob/marceloakira/adr-pilot-logical-commitment/docs/adr/0041-pilot-logical-commitment.pt-br.md)
+  [ADR-0041 do Core (fonte ratificada)](https://github.com/A11yDevs/acessilia/blob/45e6992a79db3063c864f1c1e18e1fa9522cea67/docs/adr/0041-pilot-logical-commitment.pt-br.md)
   ([PR de integração #1096](https://github.com/A11yDevs/acessilia/pull/1096)).
   Statelessness quanto a workflow, planejamento, sessões de agente e decisões
   semânticas, soberania lógica e agêntica do Core e substituibilidade dos
@@ -25,11 +25,17 @@ compartilhamento de bancos, volumes ou autoridades. Não garante sobrevivência 
 perda de host ou disco.
 
 Réplicas stateless compatíveis e escalabilidade horizontal permanecem objetivos
-arquiteturais. A [ADR-0006 do Core](https://github.com/A11yDevs/acessilia/blob/develop/docs/adr/0006-availability-and-failover.pt-br.md)
+arquiteturais. A [ADR-0006 v2 do Core (fonte ratificada)](https://github.com/A11yDevs/acessilia/blob/63d8d3e592f3c6a93e7a4e4aab3ae90db2327443/docs/adr/0006-availability-and-failover.pt-br.md)
 é a decisão canônica de disponibilidade/failover; A04–A05 pertencem a ela,
 separadamente de A01–A03 aqui, com a conciliação do piloto na ADR-0041. Estas
 emendas não autorizam implementação, implantação ou ativação de gates e não
 declaram garantia de disponibilidade implementada ou qualificada.
+
+Navegação canônica (mutável): [branch de integração da ADR-0041](https://github.com/A11yDevs/acessilia/blob/marceloakira/adr-pilot-logical-commitment/docs/adr/0041-pilot-logical-commitment.pt-br.md)
+e [ADR-0006](https://github.com/A11yDevs/acessilia/blob/develop/docs/adr/0006-availability-and-failover.pt-br.md).
+Os snapshots imutáveis de proveniência acima identificam as fontes ratificadas,
+incluindo A04–A05 da ADR-0006 v2; não exigem acompanhar os HEADs mais recentes nem
+repin recíproco.
 
 ## Identidade
 

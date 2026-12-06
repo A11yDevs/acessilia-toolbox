@@ -5,7 +5,7 @@
 - **Amendment version:** A01–A03@1.
 - **Ratification:** 2026-12-06, explicitly ratified by the maintainer.
 - **Scope:** the explicitly adopted, versioned, opt-in pilot profile described in
-  Core [ADR-0041](https://github.com/A11yDevs/acessilia/blob/marceloakira/adr-pilot-logical-commitment/docs/adr/0041-pilot-logical-commitment.md)
+  Core [ADR-0041 (ratified source)](https://github.com/A11yDevs/acessilia/blob/45e6992a79db3063c864f1c1e18e1fa9522cea67/docs/adr/0041-pilot-logical-commitment.md)
   ([integration PR #1096](https://github.com/A11yDevs/acessilia/pull/1096)).
   Statelessness regarding workflow, planning, agent sessions and semantic decisions,
   Core logical and agentic sovereignty, and executor substitutability remain
@@ -24,11 +24,17 @@ requires neither Core/Toolbox co-location nor shared databases, volumes or
 authorities. It does not guarantee survival of host or disk loss.
 
 Compatible stateless replicas and horizontal scalability remain architectural
-objectives. Core [ADR-0006](https://github.com/A11yDevs/acessilia/blob/develop/docs/adr/0006-availability-and-failover.md)
+objectives. Core [ADR-0006 v2 (ratified source)](https://github.com/A11yDevs/acessilia/blob/63d8d3e592f3c6a93e7a4e4aab3ae90db2327443/docs/adr/0006-availability-and-failover.md)
 is the canonical availability/failover decision; A04–A05 belong there,
 separately from A01–A03 here, with the pilot reconciliation in ADR-0041. These
 amendments authorize no implementation, deployment or gate activation and claim
 no implemented or qualified availability guarantee.
+
+Canonical navigation (mutable): [ADR-0041 integration branch](https://github.com/A11yDevs/acessilia/blob/marceloakira/adr-pilot-logical-commitment/docs/adr/0041-pilot-logical-commitment.md)
+and [ADR-0006](https://github.com/A11yDevs/acessilia/blob/develop/docs/adr/0006-availability-and-failover.md).
+The immutable provenance snapshots above identify the ratified sources, including
+ADR-0006 v2's A04–A05; they do not require tracking latest HEADs or reciprocal
+repinning.
 
 ## Identity
 
