@@ -3,6 +3,55 @@
 Contract reference: `c5f75142383c1b9c0ce7a62aa76cb4a7fa34d298`.
 Draft/Proposed, ADR-0040 `observe`; no merge, deployment or gate activation.
 
+## Final Core #1086 cancellation qualification (RV-07)
+
+The remote HEAD of `marceloakira/core-reconcile-1084-1085` was confirmed as
+`bb73aa7db38d79e257192ce8293e636a5a06d9e2` on 2026-12-06. Both
+`sdk-output-contract` and `core-durable-boundary` now pin that exact final
+revision. Evidence below from `19474f2c` is historical and does **not** qualify
+RV-07 cancellation.
+
+The final qualification uses Toolbox's server-side fix `e5560a7`, with the
+current checkout mounted read-only into the existing qualified runtime image.
+`test_core_cancellation_boundary.py` runs six scenario groups over real TCP:
+
+| Scenario | Observed result |
+| --- | --- |
+| A/B isolation | Independent persisted authorities contain identical operation/task IDs; cancel locates A, mutates only A, and sends no POST to B. Missing/wrong task, authentication and missing/mismatched Expected-Authority refuse before changing persisted state. |
+| A → B after discovery | Discovery confirms A; the gateway routes the subsequent POST to B. B returns 409 before mutation; both databases remain byte-for-byte equal at the row level. Neither SDK nor Core retries/fails over that POST. |
+| Response correlation | A canonical response read from B, or one for another operation ID, is rejected by the real SDK and Core caller. The original journal binding survives. |
+| Inconclusive evidence | Actual 401, scoped 404, delayed TCP response, malformed JSON and UNKNOWN authority each produce an inconclusive failure; Core records `unresolved`, never terminal completion. No secondary mutation follows. |
+| Positive canonical evidence | Actual cancellation responses `running` + `terminal=false` + `cancel_requested=true`, and `reconciling` with possibly-active physical work, are accepted as acknowledgement while Core retains `cancel_requested`. `finished` + `terminal=true` + drained physical evidence records finished. No task echo is added to the contract. |
+| Fresh Core process / no rebinding | Submission intent is persisted by one interpreter; another starts with an empty registry. Configuring only B refuses without mutation or rebinding; restoring access to A recovers the same operation ID and original authority. |
+
+Local result: **6 passed, no skips**, 121.61 seconds, using the final Core
+source and actual SQLite 3.54.1. Focused server-side authority/scope and CI-pin
+regressions: **21 passed**. Runs are serialized with `test-heavy`; there is one
+pytest driver and the container is capped at two CPUs. CI executes all six
+groups alongside the existing actual execution/journal/restart test, prints
+the exact checkout SHAs, and rejects skipped tests.
+After making the timeout gateway explicitly return without forwarding and
+adding the missing-Expected-Authority TCP refusal, the two affected groups
+and the existing integrated execution test passed again: **3 passed**, 71.00
+seconds, no skips, on the final source tree.
+
+These are real Core journal/SDK/cancellation caller processes and real Toolbox
+REST/durable stores. A test-only HTTP gateway injects explicit routing and
+response faults. Lifecycle setup uses the actual store's admission, fenced
+acquisition, completion, physical termination evidence and reconciliation
+methods; it does not simulate an external running provider. The existing
+integrated execution test separately covers actual deterministic provider
+execution. Snapshots of both `operations` and `execution_attempts` establish
+mutation and physical-accounting effects. Unit regressions also assert the
+server's mutation entry point is not called on preflight refusals. The REST
+dependency binds the authenticated store and checks Expected-Authority; inside
+the store transaction, immutable task scope is checked before the
+`cancel_requested_at` update.
+
+No production API/schema or unilateral contract change is introduced. This
+remains focal qualification, not the full F0–F11 matrix or host reboot/power
+loss/external-provider qualification. Draft and `observe` remain unchanged.
+
 ## CI absence and correction
 
 The original heads of #258 (`f165bb9`) and #259 (`bb4af1f`) had zero
@@ -30,7 +79,7 @@ differs from the locked production versions. No test or assertion is removed.
 The clean Core checkout is read-only; fixture data/log/temp paths are supplied
 before importing its actual settings, rather than relying on local directories.
 
-## Real integrated qualification
+## Earlier integrated qualification (historical Core revision)
 
 `tests/cross_project/test_core_durable_boundary.py` uses the actual Core-owned
 SQLite journal, `remote_operation`, SDK transport and durable Toolbox REST over

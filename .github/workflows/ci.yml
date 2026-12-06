@@ -89,9 +89,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: A11yDevs/acessilia
-          # Coordinated output-error classification and ADR-0040, Core PR #1044
-          # merged into develop.
-          ref: f5fab9d21ed0ebe6b302b711409fcaf6ae605a99
+          # Final Core #1086, including canonical durable cancellation evidence.
+          ref: bb73aa7db38d79e257192ce8293e636a5a06d9e2
           path: .sdk-source
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
@@ -126,7 +125,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: A11yDevs/acessilia
-          ref: 19474f2ced6f98b7fb2b6517b27e8fa3c62006a3
+          ref: bb73aa7db38d79e257192ce8293e636a5a06d9e2
           path: .core-boundary-source
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
@@ -146,6 +145,7 @@ jobs:
           TOOLBOX_DURABLE_TEST_IMAGE: toolbox-boundary:ci
         run: >-
           python -m pytest tests/cross_project/test_core_durable_boundary.py
+          tests/cross_project/test_core_cancellation_boundary.py
           -v -s --junitxml=core-boundary-results.xml
       - name: Reject unexpected skipped tests
         run: python scripts/check_no_skipped_tests.py core-boundary-results.xml
