@@ -77,7 +77,7 @@ from acessilia_toolbox.core.errors import (
 )
 from acessilia_toolbox.core.fingerprint import canonical_json
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS store_metadata (
@@ -390,8 +390,7 @@ def check_durable_store_readiness(config: DurableStoreConfig) -> DurableStoreRea
             wal_mode=False,
             disk_headroom_ok=False,
             detail=(
-                f"free disk {disk.disk_free_bytes} B is below minimum "
-                f"{disk.min_free_disk_bytes} B"
+                f"free disk {disk.disk_free_bytes} B is below minimum {disk.min_free_disk_bytes} B"
             ),
         )
 
@@ -493,6 +492,11 @@ class DurableOperationStore:
         self._initialized = False
         self._authority_id: str | None = config.authority_id
         self._conn = self._open_connection(config)
+        self._file_binding = self._current_file_binding()
+
+    def _current_file_binding(self) -> str:
+        stat = self._db_path.stat()
+        return f"{stat.st_dev}:{stat.st_ino}"
 
     @property
     def authority_id(self) -> str:
@@ -524,7 +528,9 @@ class DurableOperationStore:
         conn.execute(f"PRAGMA temp_store = {config.temp_store};")
         return conn
 
-    def initialize(self, *, now: float | None = None) -> dict[str, Any]:
+    def initialize(
+        self, *, now: float | None = None, independent_restore: bool = False
+    ) -> dict[str, Any]:
         """Enable WAL mode, create schema via ``BEGIN IMMEDIATE``, and bind ``authority_id``."""
         require_supported_sqlite_version()
         self._ensure_open()
@@ -545,15 +551,21 @@ class DurableOperationStore:
                     if stmt:
                         cur.execute(stmt)
 
+                columns = {row["name"] for row in cur.execute("PRAGMA table_info(store_metadata)")}
+                if "file_binding" not in columns:
+                    cur.execute("ALTER TABLE store_metadata ADD COLUMN file_binding TEXT")
+
                 existing = cur.execute(
-                    "SELECT authority_id, schema_version FROM store_metadata WHERE singleton_id = 1"
+                    "SELECT authority_id, schema_version, file_binding "
+                    "FROM store_metadata WHERE singleton_id = 1"
                 ).fetchone()
                 if existing is None:
-                    bound_authority = (
-                        validate_authority_id(self.config.authority_id)
-                        if self.config.authority_id is not None
-                        else f"tbx-{uuid.uuid4().hex[:16]}"
-                    )
+                    if self.config.authority_id is not None:
+                        raise ConfigurationError(
+                            "authority_id pins an existing store; initialize a new store "
+                            "without TOOLBOX_DURABLE_AUTHORITY_ID"
+                        )
+                    bound_authority = f"tbx-{uuid.uuid4().hex}"
                     cur.execute(
                         """
                         INSERT INTO store_metadata (
@@ -565,7 +577,36 @@ class DurableOperationStore:
                     )
                     self._authority_id = bound_authority
                 else:
-                    persisted_authority = str(existing["authority_id"])
+                    if int(existing["schema_version"]) > SCHEMA_VERSION:
+                        raise ConfigurationError("unsupported durable store schema version")
+                    persisted_authority = validate_authority_id(existing["authority_id"])
+                    # A new filesystem object is an independent clone/restore,
+                    # even when it contains a byte-for-byte copy of this DB.
+                    # In-place restores MUST use independent_restore explicitly:
+                    # identical bytes written into the same inode are unobservable.
+                    forked = independent_restore or existing["file_binding"] not in (
+                        None,
+                        self._file_binding,
+                    )
+                    if forked:
+                        if self.config.authority_id is not None:
+                            raise ConfigurationError(
+                                "independent clone/restore requires a newly generated authority; "
+                                "remove TOOLBOX_DURABLE_AUTHORITY_ID"
+                            )
+                        persisted_authority = f"tbx-{uuid.uuid4().hex}"
+                        cur.execute("PRAGMA defer_foreign_keys = ON")
+                        for table in ("operations", "execution_attempts", "operation_artifacts"):
+                            cur.execute(
+                                f"UPDATE {table} SET authority_id = ?", (persisted_authority,)
+                            )
+                        cur.execute(
+                            "UPDATE operations SET state = 'reconciling' WHERE state = 'running'"
+                        )
+                        cur.execute(
+                            "UPDATE execution_attempts SET physical_state = 'POSSIBLY_ACTIVE' "
+                            "WHERE physical_state = 'ACTIVE'"
+                        )
                     if (
                         self.config.authority_id is not None
                         and self.config.authority_id != persisted_authority
@@ -576,6 +617,12 @@ class DurableOperationStore:
                             persisted_authority_id=persisted_authority,
                         )
                     self._authority_id = persisted_authority
+
+                cur.execute(
+                    "UPDATE store_metadata SET authority_id = ?, schema_version = ?, "
+                    "file_binding = ?, updated_at = ? WHERE singleton_id = 1",
+                    (self._authority_id, SCHEMA_VERSION, self._file_binding, ts),
+                )
 
             self._initialized = True
             self._observe_wal_growth()
@@ -695,8 +742,11 @@ class DurableOperationStore:
                 self._conn.execute(
                     "SELECT authority_id FROM store_metadata WHERE singleton_id = 1"
                 ).fetchone()
-            except sqlite3.Error as exc:
-                self._record_sqlite_error(exc)
+                with contextlib.closing(self._conn.cursor()) as cur:
+                    self._verify_bound_store(cur)
+            except (sqlite3.Error, OperationAuthorityUnavailableError) as exc:
+                if isinstance(exc, sqlite3.Error):
+                    self._record_sqlite_error(exc)
                 return DurableStoreReadiness(
                     ready=False,
                     reason="persistence_unavailable",
@@ -762,6 +812,8 @@ class DurableOperationStore:
 
     def _check_expected_authority(self, expected_authority_id: str | None) -> str:
         bound = self._ensure_initialized()
+        with self._lock, contextlib.closing(self._conn.cursor()) as cur:
+            self._verify_bound_store(cur)
         if expected_authority_id is not None and expected_authority_id != bound:
             raise AuthorityMismatchError(
                 "request targets a different operational authority",
@@ -769,6 +821,30 @@ class DurableOperationStore:
                 authority_id=bound,
             )
         return bound
+
+    def _verify_bound_store(self, cur: sqlite3.Cursor) -> None:
+        """Fail closed if a live connection no longer names its bound store."""
+        try:
+            row = cur.execute(
+                "SELECT authority_id, file_binding FROM store_metadata WHERE singleton_id = 1"
+            ).fetchone()
+            valid = (
+                row is not None
+                and row["authority_id"] == self._authority_id
+                and row["file_binding"] == self._file_binding
+                and self._current_file_binding() == self._file_binding
+            )
+        except (sqlite3.Error, OSError):
+            valid = False
+        if not valid:
+            raise OperationAuthorityUnavailableError(
+                "operational store identity is unavailable or changed; reopen the store",
+                reason="store_identity_unknown",
+            )
+
+    def operational_identity(self, expected_authority_id: str | None = None) -> str:
+        """Read the authenticated surface's identity from this live store."""
+        return self._check_expected_authority(expected_authority_id)
 
     def _record_sqlite_error(self, exc: sqlite3.Error) -> str:
         msg = str(exc).lower()
@@ -792,6 +868,8 @@ class DurableOperationStore:
             cur = self._conn.cursor()
             try:
                 cur.execute("BEGIN IMMEDIATE")
+                if self._initialized:
+                    self._verify_bound_store(cur)
                 yield cur
                 cur.execute("COMMIT")
             except sqlite3.OperationalError as exc:
@@ -995,9 +1073,7 @@ class DurableOperationStore:
                     ),
                 )
                 input_protected_until = (
-                    ts
-                    + self.config.retention.result_ttl_s
-                    + self.config.retention.artifact_grace_s
+                    ts + self.config.retention.result_ttl_s + self.config.retention.artifact_grace_s
                 )
                 cur.execute(
                     """
@@ -2562,9 +2638,7 @@ class DurableOperationStore:
     def integrity_check(self) -> list[str]:
         self._ensure_open()
         with self._lock:
-            return [
-                str(row[0]) for row in self._conn.execute("PRAGMA integrity_check;").fetchall()
-            ]
+            return [str(row[0]) for row in self._conn.execute("PRAGMA integrity_check;").fetchall()]
 
     # ------------------------------------------------------------------
     # Internal SQL helpers
@@ -2670,9 +2744,7 @@ class DurableOperationStore:
             created=created,
             admitted_at=float(row["admitted_at"]),
             updated_at=float(row["updated_at"]),
-            completed_at=(
-                float(row["completed_at"]) if row["completed_at"] is not None else None
-            ),
+            completed_at=(float(row["completed_at"]) if row["completed_at"] is not None else None),
             earliest_retained_at=earliest_retained_at,
             result_expires_at=(
                 float(row["result_expires_at"]) if row["result_expires_at"] is not None else None
@@ -2693,9 +2765,7 @@ class DurableOperationStore:
             ),
             error=json.loads(row["error_json"]) if row["error_json"] is not None else None,
             provenance=(
-                json.loads(row["provenance_json"])
-                if row["provenance_json"] is not None
-                else None
+                json.loads(row["provenance_json"]) if row["provenance_json"] is not None else None
             ),
             tx_ms=round(tx_ms, 3),
         )

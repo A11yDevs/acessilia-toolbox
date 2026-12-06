@@ -4,12 +4,7 @@ Covers what ``test_durable_operations_store.py`` does not:
 - Fresh, independently initialized stores bind distinct opaque authority ids.
 - Restarting (reopening) the same store path without a configured authority_id
   rebinds to the SAME persisted authority (stability across restart/upgrade).
-- A byte-level file clone of a populated store inherits the SAME authority_id
-  (a documented, inherent limitation of deriving identity purely from file
-  content) -- but a client that observed the ORIGINAL authority before the
-  swap is protected by the fail-closed ``expected_authority_id`` check, which
-  is exactly the REST ``X-Acessilia-Authority-Id-Expected`` mechanism wired in
-  ``durable_wiring.py``.
+- Independent file clones rotate authority; explicit in-place restores do too.
 - ``DurableOperationStore.acquire`` claims exactly the named operation and
   never a different queued row, unlike the broker-less ``acquire_next``.
 - The non-authoritative diagnostic build/OS fingerprint never varies with, and
@@ -72,7 +67,11 @@ def _open(path: Path, *, authority_id: str | None = None) -> DurableOperationSto
             retention=RetentionPolicy(result_ttl_s=60.0, marker_ttl_s=300.0, artifact_grace_s=15.0),
         )
     )
-    store.initialize()
+    try:
+        store.initialize()
+    except BaseException:
+        store.close()
+        raise
     return store
 
 
@@ -124,15 +123,10 @@ def test_configured_authority_mismatch_on_restart_fails_closed(tmp_path: Path) -
         mismatched.close()
 
 
-def test_file_clone_inherits_authority_but_expected_header_detects_the_swap(
+def test_file_clone_gets_independent_authority_and_expected_header_detects_the_swap(
     tmp_path: Path,
 ) -> None:
-    """Document the limitation: identity derived purely from file content cannot
-    itself distinguish a clone from the original. The fail-closed
-    ``expected_authority_id`` check is what actually protects a caller: a
-    client that observed the ORIGINAL authority before the file was replaced
-    by a clone/restore of a DIFFERENT store refuses to admit against it.
-    """
+    """A copied independent store has a new authority and rejects stale bindings."""
     original_path = tmp_path / "original.db"
     other_path = tmp_path / "other.db"
     original = _open(original_path)
@@ -155,11 +149,8 @@ def test_file_clone_inherits_authority_but_expected_header_detects_the_swap(
 
     swapped = _open(cloned_path)
     try:
-        # The clone inherited `other`'s authority, NOT a fresh one: distinct
-        # databases get distinct identities only when independently
-        # initialized (see the fresh-stores test above), not when one is a
-        # byte-level copy of another's file.
-        assert swapped.authority_id == other.authority_id
+        # Independent copies rotate even when their bytes came from another store.
+        assert swapped.authority_id != other.authority_id
         assert swapped.authority_id != observed_authority
 
         # The client's prior observation of `original`'s authority now fails
@@ -175,6 +166,97 @@ def test_file_clone_inherits_authority_but_expected_header_detects_the_swap(
         assert exc.value.code == "authority_mismatch"
     finally:
         swapped.close()
+
+
+def test_clone_of_original_rekeys_records_and_preserves_cancellation(tmp_path: Path) -> None:
+    path = tmp_path / "original.db"
+    source = _open(path)
+    source.admit(operation_id="op-1", task_id="task-a", **_cmd())
+    source.request_cancel("op-1", task_id="task-a")
+    authority = source.authority_id
+    source.close()
+    clone_path = tmp_path / "clone.db"
+    shutil.copyfile(path, clone_path)
+    clone = _open(clone_path)
+    try:
+        assert clone.authority_id != authority
+        cancelled = clone.get_operation("op-1", task_id="task-a")
+        assert cancelled.state == "cancelled"
+        assert cancelled.cancel_requested
+        assert cancelled.authority_id == clone.authority_id
+        assert clone.acquire(operation_id="op-1", task_id="task-a", worker_id="w") is None
+        with pytest.raises(AuthorityMismatchError):
+            clone.admit(
+                operation_id="op-new", task_id="task-a", expected_authority_id=authority, **_cmd()
+            )
+    finally:
+        clone.close()
+
+
+def test_explicit_in_place_restore_gets_independent_authority(tmp_path: Path) -> None:
+    path = tmp_path / "ops.db"
+    original = _open(path)
+    original.admit(operation_id="op-1", task_id="task-a", **_cmd())
+    work = original.acquire(operation_id="op-1", task_id="task-a", worker_id="w")
+    authority = original.authority_id
+    original.close()
+    restored = DurableOperationStore(DurableStoreConfig(db_path=path, min_free_disk_bytes=0))
+    try:
+        restored.initialize(independent_restore=True)
+        assert restored.authority_id != authority
+        record = restored.get_operation("op-1", task_id="task-a")
+        assert record.state == "reconciling"
+        assert record.physical_execution == "possibly_active"
+        assert work is not None
+        restored.reconcile()
+        assert restored.acquire(operation_id="op-1", task_id="task-a", worker_id="w2") is None
+    finally:
+        restored.close()
+
+
+def test_live_database_replacement_refuses_admission(tmp_path: Path) -> None:
+    from acessilia_toolbox.core.durable_operations_policy import OperationAuthorityUnavailableError
+
+    path = tmp_path / "ops.db"
+    store = _open(path)
+    replacement = tmp_path / "replacement.db"
+    _open(replacement).close()
+    replacement.replace(path)
+    try:
+        with pytest.raises(OperationAuthorityUnavailableError):
+            store.admit(
+                operation_id="op-1",
+                task_id="task-a",
+                expected_authority_id=store.authority_id,
+                **_cmd(),
+            )
+    finally:
+        store.close()
+
+
+def test_configured_identity_cannot_give_independent_databases_the_same_id(tmp_path: Path) -> None:
+    from acessilia_toolbox.core.errors import ConfigurationError
+
+    for name in ("a.db", "b.db"):
+        with pytest.raises(ConfigurationError, match="pins an existing store"):
+            _open(tmp_path / name, authority_id="same-configured-id")
+
+
+def test_schema_upgrade_preserves_authority_and_retained_records(tmp_path: Path) -> None:
+    path = tmp_path / "ops.db"
+    original = _open(path)
+    original.admit(operation_id="op-1", task_id="task-a", **_cmd())
+    authority = original.authority_id
+    original.close()
+    with sqlite3.connect(path) as conn:
+        conn.execute("ALTER TABLE store_metadata DROP COLUMN file_binding")
+        conn.execute("UPDATE store_metadata SET schema_version=1")
+    upgraded = _open(path)
+    try:
+        assert upgraded.authority_id == authority
+        assert upgraded.get_operation("op-1", task_id="task-a").state == "queued"
+    finally:
+        upgraded.close()
 
 
 def test_acquire_claims_only_the_named_operation_never_a_different_queued_row(

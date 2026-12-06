@@ -89,7 +89,7 @@ def _make_store(
     tmp_path: Path,
     name: str = "ops.db",
     *,
-    authority_id: str | None = "auth-pilot-1",
+    authority_id: str | None = None,
     max_pending_operations: int = 100,
     result_ttl_s: float = 60.0,
     marker_ttl_s: float = 300.0,

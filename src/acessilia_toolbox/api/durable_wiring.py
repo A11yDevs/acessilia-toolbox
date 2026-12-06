@@ -38,11 +38,13 @@ import asyncio
 import threading
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, BinaryIO
 
-from acessilia_toolbox.api.blocking import run_blocking
+from acessilia_toolbox.api.blocking import drain_task, run_blocking
 from acessilia_toolbox.api.schemas import ExecutionResponse, OperationCancelResponse
+from acessilia_toolbox.core.durable_operations_policy import OperationWaitTimeoutError
 from acessilia_toolbox.core.errors import (
     OperationCancelledError,
     ProviderExecutionError,
@@ -58,10 +60,14 @@ if TYPE_CHECKING:
 #: Additive identity headers (see module docstring); absence preserves the
 #: legacy, identity-free behaviour of the surface they decorate.
 AUTHORITY_ID_HEADER = "X-Acessilia-Authority-Id"
-AUTHORITY_ID_EXPECTED_HEADER = "X-Acessilia-Authority-Id-Expected"
+AUTHORITY_ID_EXPECTED_HEADER = "X-Acessilia-Expected-Authority-Id"
+LEGACY_AUTHORITY_ID_EXPECTED_HEADER = "X-Acessilia-Authority-Id-Expected"
+OPERATIONS_PROFILE_HEADER = "X-Acessilia-Operations-Profile"
+OPERATIONS_PROFILE = "operations.v1-candidate"
 
 _POLL_INTERVAL_S = 0.1
 _MAX_POLL_WAIT_S = 130.0
+_LEASE_RENEWAL_INTERVAL_S = 5.0
 
 
 class _ReplayedToolboxError(ToolboxError):
@@ -139,7 +145,8 @@ class _DurableCancelProxy:
                 expected_authority_id=self._acquired.authority_id,
             )
         except ToolboxError:
-            return False
+            # Unknown authority must stop publication, never permit it.
+            raise
         return record.cancel_requested
 
 
@@ -155,14 +162,20 @@ def replay_response(
         operation_id, task_id=task_id, expected_authority_id=expected_authority_id
     )
     if result.state == "failed":
-        raise _replayed_error(result.error)
+        error = _replayed_error(result.error)
+        error.details.update(
+            authority_id=result.authority_id,
+            operation_id=operation_id,
+            state="failed",
+            terminal=True,
+        )
+        raise error
     if result.result_inline is None:
         # AR-01 guarantees a 'finished' outcome always carries result_inline
         # and/or result_artifact_id; by-reference REST delivery of a replayed
         # result is explicitly out of scope for this pilot wiring.
         raise ProviderExecutionError(
-            "durable result was delivered by reference, which this REST wiring "
-            "does not yet replay",
+            "durable result was delivered by reference, which this REST wiring does not yet replay",
             operation_id=operation_id,
         )
     return ExecutionResponse.model_validate(result.result_inline)
@@ -184,6 +197,7 @@ async def _await_durable_terminal(
     """
     deadline = time.monotonic() + max_wait_s
     while True:
+        await run_blocking(durable.reconcile)
         record = await run_blocking(
             durable.get_operation,
             operation_id,
@@ -193,9 +207,12 @@ async def _await_durable_terminal(
         if record.terminal:
             return
         if time.monotonic() >= deadline:
-            raise ProviderUnavailableError(
+            raise OperationWaitTimeoutError(
                 "durable operation is still in progress; retry later",
                 operation_id=operation_id,
+                authority_id=record.authority_id,
+                state=record.state,
+                terminal=False,
             )
         await asyncio.sleep(poll_interval_s)
 
@@ -205,16 +222,30 @@ async def _run_and_complete(
     runner: CapabilityExecutor,
     acquired: AcquiredWork,
     *,
-    payload: bytes | BinaryIO,
-    filename: str,
-    media_type: str,
+    prepare_input: Callable[[], Awaitable[tuple[bytes | BinaryIO, str, str]]],
     parameters: Mapping[str, Any],
     language: str,
     no_cache: bool,
 ) -> ExecutionResponse:
     """Execute as the fenced owner, then commit one authoritative terminal outcome."""
     proxy = _DurableCancelProxy(durable, acquired)
+    stop_renewal = asyncio.Event()
+
+    async def renew() -> None:
+        while not stop_renewal.is_set():
+            try:
+                await asyncio.wait_for(stop_renewal.wait(), timeout=_LEASE_RENEWAL_INTERVAL_S)
+            except TimeoutError:
+                await run_blocking(
+                    durable.renew_lease,
+                    operation_id=acquired.operation_id,
+                    ownership_generation=acquired.ownership_generation,
+                    worker_id=acquired.worker_id,
+                )
+
+    renewal = asyncio.create_task(renew())
     try:
+        payload, filename, media_type = await prepare_input()
         result = await run_blocking(
             runner.execute,
             acquired.capability_id,
@@ -243,6 +274,11 @@ async def _run_and_complete(
                 "operation was cancelled", operation_id=acquired.operation_id
             ) from None
         raise
+    finally:
+        stop_renewal.set()
+        # Always drain the lease task, including repeated HTTP cancellation.
+        await drain_task(renewal)
+    await run_blocking(durable.reconcile)
     record = await run_blocking(
         durable.complete_attempt,
         operation_id=acquired.operation_id,
@@ -275,6 +311,13 @@ async def _complete_failed(
         # The owner's original exception still takes priority over a
         # secondary failure arbitrating the terminal commit.
         return False
+    if isinstance(exc, ToolboxError):
+        exc.details.update(
+            authority_id=record.authority_id,
+            operation_id=record.operation_id,
+            state=record.state,
+            terminal=record.terminal,
+        )
     return record.state == "cancelled"
 
 
@@ -291,9 +334,7 @@ async def admit_and_run(
     operation_id: str,
     task_id: str,
     source: Mapping[str, Any],
-    payload: bytes | BinaryIO,
-    filename: str,
-    media_type: str,
+    prepare_input: Callable[[], Awaitable[tuple[bytes | BinaryIO, str, str]]],
     parameters: Mapping[str, Any],
     language: str,
     no_cache: bool,
@@ -354,9 +395,7 @@ async def admit_and_run(
             durable,
             runner,
             acquired,
-            payload=payload,
-            filename=filename,
-            media_type=media_type,
+            prepare_input=prepare_input,
             parameters=parameters,
             language=language,
             no_cache=no_cache,
@@ -377,3 +416,39 @@ def cancel_via_durable_store(
         operation_id, task_id=task_id, expected_authority_id=expected_authority_id
     )
     return OperationCancelResponse(**record.legacy_cancel_projection())
+
+
+def status_payload(record: Any) -> dict[str, Any]:
+    """Project the durable DTO onto the pinned candidate status contract."""
+
+    def stamp(value: float | None) -> str | None:
+        return datetime.fromtimestamp(value, UTC).isoformat() if value is not None else None
+
+    return {
+        "contract_version": OPERATIONS_PROFILE,
+        "authority_id": record.authority_id,
+        "operation_id": record.operation_id,
+        "capability": record.capability_id,
+        "capability_version": record.capability_version,
+        "provider": record.provider_id,
+        "state": record.state,
+        "terminal": record.terminal,
+        "cancel_requested": record.cancel_requested,
+        "result_availability": record.result_availability,
+        "physical_execution": record.physical_execution,
+        "admitted_at": stamp(record.admitted_at),
+        "updated_at": stamp(record.updated_at),
+        "completed_at": stamp(record.completed_at),
+        "attempt": {
+            "execution_attempt_id": record.current_attempt_id,
+            "execution_attempt_number": record.execution_attempt_number,
+            "ownership_generation": record.ownership_generation,
+            "lease_expires_at": stamp(record.lease_expires_at),
+        },
+        "retention": {
+            "earliest_retained_at": stamp(record.earliest_retained_at),
+            "result_expires_at": stamp(record.result_expires_at),
+            "marker_expires_at": stamp(record.marker_expires_at),
+        },
+        "error": record.error,
+    }

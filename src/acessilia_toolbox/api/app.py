@@ -108,14 +108,14 @@ def create_app(
     app.state.durable_operations = _durable_store_from(durable_store)
 
     @app.exception_handler(ToolboxError)
-    async def _toolbox_error(_: Request, error: ToolboxError) -> JSONResponse:
+    async def _toolbox_error(request: Request, error: ToolboxError) -> JSONResponse:
         response = JSONResponse(status_code=error.http_status, content=error.to_payload())
         # Fail-closed identity surface (#255): report the durable store's bound
         # authority even on an error response (e.g. authority_mismatch,
         # operation_conflict), since that is exactly when a caller needs it.
         # Every durable error that discloses identity carries it in `details`;
         # this never adds the header for legacy, identity-free errors.
-        authority_id = error.details.get("authority_id")
+        authority_id = getattr(request.state, "authority_id", None)
         if authority_id is not None:
             response.headers["X-Acessilia-Authority-Id"] = str(authority_id)
         return response
@@ -138,9 +138,7 @@ def create_app(
 def _store_from(providers: ProviderRegistry) -> ArtifactStore | None:
     fallback_mode = os.getenv("TOOLBOX_ARTIFACT_FALLBACK_MODE", "disabled")
     if fallback_mode not in FALLBACK_MODES:
-        raise ConfigurationError(
-            "TOOLBOX_ARTIFACT_FALLBACK_MODE must be disabled, local or shared"
-        )
+        raise ConfigurationError("TOOLBOX_ARTIFACT_FALLBACK_MODE must be disabled, local or shared")
     candidates = providers.for_capability("artifact.store")
     if not candidates:
         return None

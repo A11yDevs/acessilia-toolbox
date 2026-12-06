@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 
 import httpx
 import pytest
@@ -28,6 +29,7 @@ from tests.fixtures.durable_rest import (
 from tests.fixtures.durable_rest import client as client
 
 from acessilia_toolbox.api.durable_wiring import AUTHORITY_ID_EXPECTED_HEADER, AUTHORITY_ID_HEADER
+from acessilia_toolbox.core.artifact import ArtifactRef
 from acessilia_toolbox.core.errors import OperationNotFoundError
 
 
@@ -62,17 +64,20 @@ def test_identical_retry_replays_without_reexecuting_the_provider(client) -> Non
     assert len(client.app.state.test_calls) == 1
 
 
-def test_conflicting_retry_is_a_durable_operation_conflict_not_invalid_input(client) -> None:
-    """Documented divergence from the legacy registry: the durable path reports
-    the store's own ``409 operation_conflict`` for a changed retry instead of
-    the legacy registry's ``400 invalid_input``. The original command/outcome
-    is left untouched either way.
-    """
+def test_conflicting_retry_preserves_legacy_error_and_versions_durable_conflict(client) -> None:
+    """Legacy sync stays compatible; the candidate profile versions conflicts."""
     first = invoke(client)
     assert first.status_code == 200, first.text
     changed = invoke(client, fields={"version": "2"})
-    assert changed.status_code == 409, changed.text
-    assert changed.json()["code"] == "operation_conflict"
+    assert changed.status_code == 400, changed.text
+    assert changed.json()["code"] == "invalid_input"
+    versioned = invoke(
+        client,
+        fields={"version": "2"},
+        headers={"X-Acessilia-Operations-Profile": "operations.v1-candidate"},
+    )
+    assert versioned.status_code == 409
+    assert versioned.json()["code"] == "operation_conflict"
     assert len(client.app.state.test_calls) == 1
 
 
@@ -104,6 +109,76 @@ def test_invalid_parameters_are_refused_before_durable_admission(client) -> None
         store.get_operation(
             HEADERS["X-Acessilia-Operation-Id"], task_id=HEADERS["X-Acessilia-Task-Id"]
         )
+
+
+def test_retained_artifact_replay_does_not_retrieve_input_again(client, monkeypatch) -> None:
+    artifact = ArtifactRef.of(PAYLOAD, filename="doc.pdf", media_type=PDF)
+    calls = []
+
+    def retrieve(artifact_id, destination, **kwargs):
+        calls.append(artifact_id)
+        destination.write(PAYLOAD)
+        destination.seek(0)
+        return artifact
+
+    monkeypatch.setattr(client.app.state.executor, "retrieve_artifact_to", retrieve)
+    data = {"artifact_id": artifact.artifact_id, "provider": "stub", "version": "1"}
+    first = client.post(ENDPOINT, data=data, headers=HEADERS)
+    assert first.status_code == 200, first.text
+
+    def unavailable(*args, **kwargs):
+        raise AssertionError("a retained terminal outcome must not reopen the original input")
+
+    monkeypatch.setattr(client.app.state.executor, "retrieve_artifact_to", unavailable)
+    retried = client.post(ENDPOINT, data=data, headers=HEADERS)
+    assert retried.status_code == 200 and retried.json() == first.json()
+    assert calls == [artifact.artifact_id]
+
+
+def test_upload_identity_keeps_filename_distinct(client) -> None:
+    assert invoke(client).status_code == 200
+    changed = client.post(
+        ENDPOINT,
+        files={"file": ("different.pdf", PAYLOAD, PDF)},
+        data={"provider": "stub", "version": "1"},
+        headers=HEADERS,
+    )
+    assert changed.status_code == 400
+    assert len(client.app.state.test_calls) == 1
+
+
+def test_http_owner_renews_lease_while_provider_is_running(client, monkeypatch) -> None:
+    from acessilia_toolbox.api import durable_wiring
+
+    store = client.app.state.test_durable_store
+    acquire = store.acquire
+    execute = client.app.state.executor.execute
+    entered = threading.Event()
+    release = threading.Event()
+
+    def short_lease(**kwargs):
+        return acquire(**kwargs, lease_ttl_s=0.2)
+
+    def blocked(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return execute(*args, **kwargs)
+
+    monkeypatch.setattr(store, "acquire", short_lease)
+    monkeypatch.setattr(durable_wiring, "_LEASE_RENEWAL_INTERVAL_S", 0.02)
+    monkeypatch.setattr(client.app.state.executor, "execute", blocked)
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(invoke, client)
+        try:
+            assert entered.wait(3)
+            time.sleep(0.3)  # Longer than the original lease, much shorter than a provider call.
+            state = client.get("/v1/operations/op-durable", headers=HEADERS)
+            assert state.json()["state"] == "running"
+        finally:
+            release.set()
+        assert pending.result(timeout=5).status_code == 200
 
 
 def test_cancellation_during_durable_execution_wins_and_is_persisted(

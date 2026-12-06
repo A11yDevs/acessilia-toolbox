@@ -83,7 +83,6 @@ def _open_store(db_path: Path, *, busy_timeout_ms: int = 5000) -> DurableOperati
     store = DurableOperationStore(
         DurableStoreConfig(
             db_path=db_path,
-            authority_id="auth-w1-reg",
             synchronous="FULL",
             busy_timeout_ms=busy_timeout_ms,
             min_free_disk_bytes=0,
@@ -114,7 +113,7 @@ from acessilia_toolbox.core.durable_operations import (
 db_path, worker_id, stop_file, event_log = sys.argv[1:5]
 store = DurableOperationStore(
     DurableStoreConfig(
-        db_path=db_path, authority_id="auth-w1-reg", synchronous="FULL",
+        db_path=db_path, synchronous="FULL",
         busy_timeout_ms=5000, min_free_disk_bytes=0,
     )
 )
@@ -274,7 +273,7 @@ from acessilia_toolbox.core.durable_operations import DurableOperationStore, Dur
 db_path = sys.argv[1]
 s = DurableOperationStore(
     DurableStoreConfig(
-        db_path=db_path, authority_id="auth-w1-reg", synchronous="FULL", min_free_disk_bytes=0
+        db_path=db_path, synchronous="FULL", min_free_disk_bytes=0
     )
 )
 s.initialize()
@@ -320,7 +319,7 @@ from acessilia_toolbox.core.durable_operations import DurableOperationStore, Dur
 db_path = sys.argv[1]
 s = DurableOperationStore(
     DurableStoreConfig(
-        db_path=db_path, authority_id="auth-w1-reg", synchronous="FULL", min_free_disk_bytes=0
+        db_path=db_path, synchronous="FULL", min_free_disk_bytes=0
     )
 )
 s.initialize()

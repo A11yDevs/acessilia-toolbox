@@ -14,6 +14,23 @@ P = ParamSpec("P")
 T = TypeVar("T")
 
 
+async def drain_task(task: asyncio.Task[T]) -> T:
+    """Join an owned task despite repeated cancellation, then propagate it."""
+    interrupted: asyncio.CancelledError | None = None
+    with anyio.CancelScope(shield=True):
+        while True:
+            try:
+                result = await asyncio.shield(task)
+                break
+            except asyncio.CancelledError as exc:
+                if task.cancelled():
+                    raise
+                interrupted = exc
+    if interrupted is not None:
+        raise interrupted
+    return result
+
+
 async def run_blocking(func: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
     """Delay coroutine cancellation until its worker releases streams and slots.
 

@@ -87,7 +87,7 @@ RUN set -eux; \
         esac; \
         install -m 0644 /tmp/libsqlite3.so.0.8.6 "/usr/lib/${triplet}/libsqlite3.so.0.8.6"; \
         ldconfig; \
-        python3 -c "import sqlite3; assert sqlite3.sqlite_version_info[:3] >= (3, 51, 3), sqlite3.sqlite_version"; \
+        python3 -c "import sqlite3,sys; c=sqlite3.connect(':memory:'); e=c.execute('SELECT sqlite_version()').fetchone()[0]; v=min(sqlite3.sqlite_version_info[:3],tuple(map(int,e.split('.')))); sys.exit(0 if v>=(3,51,3) else f'effective sqlite3 {v} is below 3.51.3')"; \
     fi; \
     rm -f /tmp/libsqlite3.so.0.8.6
 

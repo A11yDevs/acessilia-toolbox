@@ -130,6 +130,13 @@ class OperationNotReadyError(ToolboxError):
     http_status = 409
 
 
+class OperationWaitTimeoutError(ToolboxError):
+    """Synchronous waiting elapsed while the admitted operation remains non-terminal."""
+
+    code = "operation_wait_timeout"
+    http_status = 504
+
+
 class OperationResultExpiredError(ToolboxError):
     """Terminal result payload expired while the outcome marker is still retained."""
 
@@ -396,9 +403,7 @@ class DurableStoreConfig:
                 f"synchronous must be one of {sorted(VALID_SYNCHRONOUS_MODES)}"
             )
         if self.temp_store not in VALID_TEMP_STORE_MODES:
-            raise ConfigurationError(
-                f"temp_store must be one of {sorted(VALID_TEMP_STORE_MODES)}"
-            )
+            raise ConfigurationError(f"temp_store must be one of {sorted(VALID_TEMP_STORE_MODES)}")
         for name, value in (
             ("busy_timeout_ms", self.busy_timeout_ms),
             ("max_pending_operations", self.max_pending_operations),
@@ -414,10 +419,7 @@ class DurableStoreConfig:
         ):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ConfigurationError(f"durable store {name} must be a nonnegative integer")
-        if (
-            not math.isfinite(self.contended_tx_threshold_ms)
-            or self.contended_tx_threshold_ms < 0
-        ):
+        if not math.isfinite(self.contended_tx_threshold_ms) or self.contended_tx_threshold_ms < 0:
             raise ConfigurationError("contended_tx_threshold_ms must be nonnegative and finite")
 
     @property
@@ -446,9 +448,7 @@ class DurableStoreConfig:
             .upper()
         )
         if synchronous_raw not in VALID_SYNCHRONOUS_MODES:
-            raise ConfigurationError(
-                "TOOLBOX_DURABLE_SYNCHRONOUS must be FULL, EXTRA or NORMAL"
-            )
+            raise ConfigurationError("TOOLBOX_DURABLE_SYNCHRONOUS must be FULL, EXTRA or NORMAL")
         synchronous: SqliteSynchronousMode = synchronous_raw  # type: ignore[assignment]
 
         def _int_env(name: str) -> int:
@@ -576,7 +576,5 @@ def durable_command_fingerprint(
     try:
         material = canonical_json(context, allow_nan=False)
     except (ValueError, TypeError) as exc:
-        raise InvalidInputError(
-            "durable command must be finite UTF-8 JSON"
-        ) from exc
+        raise InvalidInputError("durable command must be finite UTF-8 JSON") from exc
     return fingerprint_bytes(material.encode("utf-8"))
