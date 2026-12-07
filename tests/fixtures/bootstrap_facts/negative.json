@@ -1,0 +1,17 @@
+{
+  "origin": "Hand-authored substitutions of a retained F1a response; each must refuse before a caller applies facts.",
+  "cases": [
+    {"name": "dangling-heading-id", "path": ["bootstrap_facts", "heading_gaps", 0, "element_id"], "value": "missing"},
+    {"name": "nonheading-target", "path": ["bootstrap_facts", "heading_gaps", 0, "element_id"], "value": "body"},
+    {"name": "wrong-heading-level", "path": ["bootstrap_facts", "heading_gaps", 0, "current_level"], "value": 2},
+    {"name": "bool-heading-level", "path": ["bootstrap_facts", "heading_gaps", 0, "previous_level"], "value": true},
+    {"name": "wrong-contract", "path": ["contract"], "value": "bootstrap-facts@2"},
+    {"name": "wrong-facts-version", "path": ["bootstrap_facts", "version"], "value": 2},
+    {"name": "boolean-facts-version", "path": ["bootstrap_facts", "version"], "value": true},
+    {"name": "negative-previous-level", "path": ["bootstrap_facts", "heading_gaps", 0, "previous_level"], "value": -1},
+    {"name": "duplicate-gap", "path": ["bootstrap_facts", "heading_gaps"], "value": [{"element_id": "element-p1-2", "previous_level": 1, "current_level": 3}, {"element_id": "element-p1-2", "previous_level": 1, "current_level": 3}]},
+    {"name": "missing-page-target", "path": ["document", "pages", 0, "element_ids"], "value": ["missing"]},
+    {"name": "changed-reading-rank", "path": ["document", "elements", 1, "reading_order"], "value": 99},
+    {"name": "stale-refined-order", "path": ["bootstrap_facts", "reading_order", "element_ids"], "value": ["title", "pre-split-heading"]}
+  ]
+}
