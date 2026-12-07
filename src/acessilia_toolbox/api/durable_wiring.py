@@ -43,6 +43,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, BinaryIO
 
 from acessilia_toolbox.api.blocking import drain_task, run_blocking
+from acessilia_toolbox.api.durable_results import restore_response, retain_response
 from acessilia_toolbox.api.schemas import ExecutionResponse, OperationCancelResponse
 from acessilia_toolbox.core.durable_operations_policy import (
     OperationWaitTimeoutError,
@@ -138,9 +139,12 @@ class _DurableCancelProxy:
         self._durable = durable
         self._acquired = acquired
         self.operation_id = acquired.operation_id
+        self.ownership_lost = False
 
     @property
     def cancel_requested(self) -> bool:
+        if self.ownership_lost:
+            raise StaleOwnershipError("durable execution lost lease renewal")
         record = self._durable.get_operation(
             self._acquired.operation_id,
             task_id=self._acquired.task_id,
@@ -149,6 +153,8 @@ class _DurableCancelProxy:
         if not record.cancel_requested and (
             record.state != "running"
             or record.ownership_generation != self._acquired.ownership_generation
+            or record.lease_expires_at is None
+            or record.lease_expires_at <= time.time()
         ):
             raise StaleOwnershipError("durable execution no longer owns publication")
         return record.cancel_requested
@@ -160,6 +166,7 @@ def replay_response(
     *,
     task_id: str,
     expected_authority_id: str | None,
+    runner: CapabilityExecutor | None = None,
 ) -> ExecutionResponse:
     """Return a terminal outcome's result without re-executing the provider."""
     result = durable.get_result(
@@ -175,13 +182,16 @@ def replay_response(
         )
         raise error
     if result.result_inline is None:
-        # AR-01 guarantees a 'finished' outcome always carries result_inline
-        # and/or result_artifact_id; by-reference REST delivery of a replayed
-        # result is explicitly out of scope for this pilot wiring.
-        raise ProviderExecutionError(
-            "durable result was delivered by reference, which this REST wiring does not yet replay",
-            operation_id=operation_id,
-        )
+        if runner is None or result.result_artifact_id is None:
+            raise ProviderExecutionError("durable result reference cannot be retrieved")
+        response = restore_response(runner, result.result_artifact_id)
+        if (
+            response.provenance.capability != result.capability_id
+            or response.provenance.capability_version != result.capability_version
+            or response.provider != result.provider_id
+        ):
+            raise ProviderExecutionError("durable result binding does not match its operation")
+        return response
     return ExecutionResponse.model_validate(result.result_inline)
 
 
@@ -230,22 +240,37 @@ async def _run_and_complete(
     parameters: Mapping[str, Any],
     language: str,
     no_cache: bool,
+    retain_by_reference: bool = False,
+    lease_ttl_s: float = 30.0,
+    renewal_interval_s: float | None = None,
 ) -> ExecutionResponse:
     """Execute as the fenced owner, then commit one authoritative terminal outcome."""
     proxy = _DurableCancelProxy(durable, acquired)
     stop_renewal = asyncio.Event()
+    provider_completed = False
 
     async def renew() -> None:
         while not stop_renewal.is_set():
             try:
-                await asyncio.wait_for(stop_renewal.wait(), timeout=_LEASE_RENEWAL_INTERVAL_S)
-            except TimeoutError:
-                await run_blocking(
-                    durable.renew_lease,
-                    operation_id=acquired.operation_id,
-                    ownership_generation=acquired.ownership_generation,
-                    worker_id=acquired.worker_id,
+                await asyncio.wait_for(
+                    stop_renewal.wait(),
+                    timeout=renewal_interval_s or _LEASE_RENEWAL_INTERVAL_S,
                 )
+            except TimeoutError:
+                try:
+                    renewed = await run_blocking(
+                        durable.renew_lease,
+                        operation_id=acquired.operation_id,
+                        ownership_generation=acquired.ownership_generation,
+                        worker_id=acquired.worker_id,
+                        lease_ttl_s=lease_ttl_s,
+                    )
+                except ToolboxError:
+                    proxy.ownership_lost = True
+                    return
+                if not renewed.renewed:
+                    proxy.ownership_lost = True
+                    return
 
     renewal = asyncio.create_task(renew())
     try:
@@ -263,6 +288,7 @@ async def _run_and_complete(
             no_cache=no_cache,
             operation=proxy,
         )
+        provider_completed = True
         response = ExecutionResponse(
             status=result.status,
             capability=result.capability,
@@ -271,6 +297,29 @@ async def _run_and_complete(
             document=result.document,
             provenance=result.provenance,
         )
+        artifact_id = None
+        outputs: list[str] = []
+        if retain_by_reference:
+            # Renewal covers artifact publication/readback and terminal commit,
+            # not just inference. Started writes can survive cancellation.
+            artifact_id, outputs = await run_blocking(retain_response, runner, response, proxy)
+        await run_blocking(durable.reconcile)
+        record = await run_blocking(
+            durable.complete_attempt,
+            operation_id=acquired.operation_id,
+            ownership_generation=acquired.ownership_generation,
+            worker_id=acquired.worker_id,
+            outcome="finished",
+            result_inline=None if retain_by_reference else response.model_dump(mode="json"),
+            result_artifact_id=artifact_id,
+            output_artifact_ids=outputs,
+            provenance=response.provenance.model_dump(mode="json"),
+        )
+        if record.state == "cancelled":
+            raise OperationCancelledError(
+                "operation was cancelled", operation_id=acquired.operation_id
+            )
+        return response
     except BaseException as exc:
         cancelled = await _complete_failed(durable, acquired, exc)
         if cancelled:
@@ -279,31 +328,20 @@ async def _run_and_complete(
             ) from None
         raise
     finally:
-        stop_renewal.set()
-        # Always drain the lease task, including repeated HTTP cancellation.
-        await drain_task(renewal)
-    await run_blocking(durable.reconcile)
-    record = await run_blocking(
-        durable.complete_attempt,
-        operation_id=acquired.operation_id,
-        ownership_generation=acquired.ownership_generation,
-        worker_id=acquired.worker_id,
-        outcome="finished",
-        result_inline=response.model_dump(mode="json"),
-    )
-    # An actual successful synchronous result is evidence even if cancellation
-    # won logical arbitration. Returning an exception is never this evidence.
-    await run_blocking(
-        durable.confirm_attempt_terminated,
-        attempt_id=acquired.attempt_id,
-        evidence_kind="provider_termination_confirmed",
-        evidence_detail="synchronous provider execution returned a completed result",
-    )
-    if record.state == "cancelled":
-        raise OperationCancelledError(
-            "operation was cancelled", operation_id=acquired.operation_id
-        ) from None
-    return response
+        try:
+            if provider_completed:
+                # A returned successful call proves physical completion even when
+                # storing/committing its result fails or loses ownership afterwards.
+                await run_blocking(
+                    durable.confirm_attempt_terminated,
+                    attempt_id=acquired.attempt_id,
+                    evidence_kind="provider_termination_confirmed",
+                    evidence_detail="provider execution returned a completed result",
+                )
+        finally:
+            stop_renewal.set()
+            # Always drain the lease task, including repeated HTTP cancellation.
+            await drain_task(renewal)
 
 
 async def _complete_failed(
@@ -376,6 +414,7 @@ async def admit_and_run(
             operation_id,
             task_id=task_id,
             expected_authority_id=expected_authority_id,
+            runner=runner,
         )
 
     if not slots.acquire(blocking=False):
@@ -416,6 +455,7 @@ async def admit_and_run(
                 operation_id,
                 task_id=task_id,
                 expected_authority_id=expected_authority_id,
+                runner=runner,
             )
         return await _run_and_complete(
             durable,
