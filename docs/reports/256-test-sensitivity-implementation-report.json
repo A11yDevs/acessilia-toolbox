@@ -1,0 +1,93 @@
+{
+  "report_version": 1,
+  "scope": "Focused RV-02 through RV-05 test-sensitivity follow-up to the merged canonical-export increment; RV-01 remains open",
+  "issue": "https://github.com/A11yDevs/acessilia-toolbox/issues/256",
+  "source_reviews": [
+    "https://github.com/A11yDevs/acessilia-toolbox/pull/262#pullrequestreview-6225448286",
+    "https://github.com/A11yDevs/acessilia-toolbox/pull/262#pullrequestreview-6225638452"
+  ],
+  "base_branch": "develop",
+  "base_commit": "5438573181f747e421bb681f48f0180e5904bc36",
+  "branch": "test/canonical-export-sensitivity",
+  "tested_implementation_commit": "07a6bb7ca9b2c621c384797a545bb1c981d16d85",
+  "findings": [
+    {
+      "id": "RV-01",
+      "proposal": "UNCHANGED",
+      "evidence": "The Docstruct-owned block.children item-schema condition remains open; neither the published schemas nor the pinned Docstruct package is changed",
+      "remaining": "Owner disposition and explicit compatibility treatment before public activation; broader cross-format child characterization remains future work"
+    },
+    {
+      "id": "RV-02",
+      "proposal": "FIX_REPORTED",
+      "evidence": "Four freshly composed receipt-byte cases are decoded and validated against schemas/canonical-export-receipt@1.json, with independent SHA-256 artifact/receipt linkage, media type, size and format/profile assertions; controlled binary renderers execute once for DOCX/PDF-UA and never for TXT/HTML"
+    },
+    {
+      "id": "RV-03",
+      "proposal": "FIX_REPORTED",
+      "evidence": "Four otherwise schema-valid document cases with only source.document_id mismatched require CanonicalBindingError/canonical_binding_mismatch and zero AST or renderer calls; input digest is recomputed, and docs distinguish the early input-digest check from normalized identity checking after schema validation"
+    },
+    {
+      "id": "RV-04",
+      "proposal": "FIX_REPORTED",
+      "evidence": "Three real post-filter failure witnesses for TXT/DOCX/PDF-UA use a schema-permitted technical paragraph under a basic block's children; the current filter retains it and real profile validation raises CanonicalProfileError/canonical_profile_invalid before AST/rendering without a schema fork"
+    },
+    {
+      "id": "RV-05",
+      "proposal": "FIX_REPORTED",
+      "evidence": "Six isolated invalid-magic/empty-provider/empty-toolchain cases plus four incompatible adapter/output media-type cases cover both binary formats; each requires CanonicalRendererError/canonical_renderer_invalid, a raised call rather than a successful receipt and exactly one renderer attempt; adapter execute is called once for bad output media and zero times for an incompatible adapter"
+    }
+  ],
+  "architecture": [
+    "Production code, published schemas, Docstruct snapshot, dependencies and lockfile are unchanged; no production test seam was needed",
+    "No public capability activation, consumer change, issue or Project mutation, merge or independent review is included",
+    "The post-filter witness characterizes existing Docstruct 0.6.0 behavior and does not strengthen or resolve its separately owned recursive-child contract",
+    "External renderer provenance remains bound through the trusted retained evidence digest; mock magic bytes are not semantic, accessibility or executor-attestation evidence"
+  ],
+  "validation": [
+    {
+      "revision": "07a6bb7ca9b2c621c384797a545bb1c981d16d85",
+      "command": "PYTHONPATH=src <existing-venv>/bin/python -m pytest tests/unit/test_canonical_export.py -q",
+      "result": "98 passed in 3.49s, including 21 new cases; one local process",
+      "environment": "Reused the existing canonical-export implementation environment read-only, without installation or modification; this checkout's src is first on the import path"
+    },
+    {
+      "revision": "07a6bb7ca9b2c621c384797a545bb1c981d16d85",
+      "command": "<existing-venv>/bin/ruff check tests/unit/test_canonical_export.py",
+      "result": "All checks passed"
+    },
+    {
+      "revision": "07a6bb7ca9b2c621c384797a545bb1c981d16d85",
+      "command": "git diff --check; git diff 5438573181f747e421bb681f48f0180e5904bc36 -- src schemas contract pyproject.toml uv.lock",
+      "result": "Passed; production, schema, dependency and lockfile delta is empty"
+    }
+  ],
+  "test_sensitivity": {
+    "method": "Static counterfactual analysis, not executed mutation testing",
+    "observations": [
+      "Missing or malformed required receipt evidence fails the published receipt schema; wrong format/media/digest/size linkage fails the independent assertions",
+      "Removing the normalized identity guard causes success or an unexpected AST assertion rather than the required typed identity refusal",
+      "Removing post-filter profile validation causes success or an unexpected AST assertion rather than the required typed profile refusal",
+      "Removing each renderer guard independently lets its otherwise valid case return a successful composition, violating pytest.raises; call-count assertions expose implicit retries"
+    ]
+  },
+  "environment": {
+    "python": "3.13.13",
+    "toolbox": "0.2.0",
+    "docstruct": "0.6.0",
+    "pytest": "9.2.0",
+    "jsonschema": "4.26.0",
+    "resource_policy": "One local test process; no subagents, heavy suites, dependency installation, service initialization or Docker operations"
+  },
+  "limitations": [
+    "Developer FIX_REPORTED proposals are not independent resolution or review approval; original P2/P3 findings and non-blocking review assessments remain historical",
+    "No real DOCX/PDF-UA rendering, semantic equivalence, accessibility qualification, PDF-UA conformance or live sidecar execution was performed",
+    "No systematic mutation experiment or additional full-suite local run was performed",
+    "Full CI and independent assessment of the published follow-up HEAD remain separate from the local focused evidence"
+  ],
+  "open_decisions": [
+    "RV-01 Docstruct-owned children policy and compatibility approval before public reuse; no schema fork is proposed",
+    "The original envelope/binding, cross-language digest encoding, historical replay, output/execution budgets and authorized PDF-UA recovery decisions remain open",
+    "Public activation, compatible SDK/Core consumer integration, release qualification and full issue 256 acceptance remain outside this follow-up"
+  ]
+}

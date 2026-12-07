@@ -50,14 +50,15 @@ authentication and the Core's policy decision remain with their existing owners.
 
 ## Gate and failure boundaries
 
-After strict envelope and source binding checks, the order is:
+After strict envelope validation and input-digest binding, the order is:
 
 1. Docstruct's existing canonical sanitizer, on a private input snapshot.
 2. Existing structural/accessibility audit; blockers keep precedence.
 3. Strict validation of the **entire normalized mapping** with the unchanged
    packaged Docstruct schema and an injected `jsonschema.validate` engine.
-4. Verify authorized language/profile, apply Docstruct's existing profile filter
-   and validate the resulting profile. Record the actual profile definition.
+4. Check source document identity against the normalized mapping, then verify
+   authorized language/profile, apply Docstruct's existing profile filter and
+   validate the resulting profile. Record the actual profile definition.
 5. Serialize TXT/HTML or build a Pandoc AST for DOCX/PDF/UA and render once.
 6. Bind the receipt to the resulting bytes and return both to the caller.
 
@@ -74,6 +75,12 @@ when they look like custom blocks. This increment preserves that ADR-0026 behavi
 and tests it explicitly. A stronger recursive block contract needs a Docstruct-owned
 schema change and explicit compatibility approval; this is an open acceptance gap.
 The gate is not a claim that all schema-permitted extensions have semantic coverage.
+
+The post-filter profile check can reject a technical paragraph nested in a basic
+block's `children` for TXT/DOCX/PDF-UA: the current filter handles section-level
+blocks, while profile validation also walks block children. Focused tests exercise
+that refusal as `canonical_profile_invalid` before AST/rendering. This witness
+uses the unchanged schema and does not resolve the Docstruct-owned RV-01 condition.
 
 The operation never creates directories, overwrites files, stores artifacts, caches
 success, publishes downloads or registers tokens. Rejection returns no receipt or
@@ -171,6 +178,13 @@ Run `python scripts/check_canonical_export_fixtures.py` with standard Python and
 fixture hashes, input/normalized/evidence/artifact linkage and schema-negative
 examples. The audit-negative duplicate-ID oracle is declared in the fixture and
 exercised by focused operational tests; generic JSON Schema cannot detect it.
+
+The [test-sensitivity follow-up report](reports/256-test-sensitivity-implementation-report.json)
+records RV-02–RV-05 evidence from freshly composed receipt-schema checks in all four
+formats, an isolated schema-valid source-identity mismatch, the post-filter profile
+refusal and typed binary renderer guard failures without retries or successful
+receipts. Controlled binary bytes establish contract behavior only; real renderer
+and accessibility qualification remain separate.
 
 ## Remaining decisions and acceptance
 
