@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
+from hashlib import sha256
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -11,6 +12,7 @@ import httpx
 import jsonschema
 import pytest
 
+from acessilia_toolbox.core.normalization.extraction import BinaryOutput
 from acessilia_toolbox.operations import canonical_export as export
 from acessilia_toolbox.providers.pandoc_docx import PandocDocxProvider
 from acessilia_toolbox.providers.pandoc_pdf_ua import PandocPdfUaProvider
@@ -135,6 +137,43 @@ def test_valid_inputs_gate_order_and_format_coverage(output_format, monkeypatch)
 
 
 @pytest.mark.parametrize(
+    "output_format,media_type,content",
+    [
+        ("txt", "text/plain", None),
+        ("html", "text/html", None),
+        (
+            "docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            b"PK\x03\x04controlled-docx",
+        ),
+        ("pdf_ua", "application/pdf", b"%PDF-controlled-pdf"),
+    ],
+)
+def test_fresh_receipt_matches_published_schema_and_artifact(output_format, media_type, content):
+    renderer = Mock(
+        return_value=export.RenderedArtifact(content, "controlled-renderer", {"version": "test"})
+    )
+    result = export.compose(payload(request(output_format)), renderer=renderer)
+    receipt = json.loads(result.receipt)
+    schema = json.loads((ROOT / "schemas/canonical-export-receipt@1.json").read_text())
+    jsonschema.validate(receipt, schema)
+    artifact_digest = "sha256:" + sha256(result.artifact).hexdigest()
+    assert receipt["format"] == receipt["authorization"]["profile"] == output_format
+    assert receipt["artifact"] == {
+        "artifact_id": artifact_digest,
+        "media_type": media_type,
+        "size_bytes": len(result.artifact),
+    }
+    assert receipt["renderer"]["output_digest"] == artifact_digest
+    assert result.evidence_digest == "sha256:" + sha256(result.receipt).hexdigest()
+    if content is None:
+        renderer.assert_not_called()
+    else:
+        renderer.assert_called_once()
+        assert result.artifact == content
+
+
+@pytest.mark.parametrize(
     "target",
     [
         "normalized_document",
@@ -252,11 +291,54 @@ def test_schema_precedes_profile_pair_and_source_identity_checks():
         export.compose(payload(value))
 
 
+@pytest.mark.parametrize("output_format", ["txt", "html", "docx", "pdf_ua"])
+def test_schema_valid_source_identity_mismatch_precedes_ast_and_renderer(
+    output_format, monkeypatch
+):
+    value = request(output_format)
+    value["source"]["document_id"] = "different-id"
+    schema = json.loads((ROOT / "contract/canonical-export@1/docstruct-schema.json").read_text())
+    jsonschema.validate(value["document"], schema)
+    ast = Mock(side_effect=AssertionError("AST must not be constructed"))
+    renderer = Mock(side_effect=AssertionError("Renderer must not execute"))
+    monkeypatch.setattr(export, "build_pandoc_ast", ast)
+    with pytest.raises(export.CanonicalBindingError) as caught:
+        export.compose(payload(value), renderer=renderer)
+    assert caught.value.code == "canonical_binding_mismatch"
+    ast.assert_not_called()
+    renderer.assert_not_called()
+
+
 def test_profile_pair_is_checked_after_schema():
     value = request()
     value["authorization"]["profile"] = "html"
     with pytest.raises(export.CanonicalProfileError):
         export.compose(payload(value))
+
+
+@pytest.mark.parametrize("output_format", ["txt", "docx", "pdf_ua"])
+def test_post_filter_nested_profile_failure_precedes_ast_and_renderer(output_format, monkeypatch):
+    value = request(output_format)
+    child = {
+        "id": "technical-child",
+        "type": "paragraph",
+        "text": "Technical detail.",
+        "verbosity": "technical",
+    }
+    value["document"]["sections"][0]["blocks"][0]["children"] = [child]
+    # This is permitted by the pinned schema, whose child policy remains RV-01.
+    schema = json.loads((ROOT / "contract/canonical-export@1/docstruct-schema.json").read_text())
+    jsonschema.validate(value["document"], schema)
+    profiled = export.strip_internal_audit_blocks(value["document"], output_format)
+    assert profiled["sections"][0]["blocks"][0]["children"] == [child]
+    ast = Mock(side_effect=AssertionError("AST must not be constructed"))
+    renderer = Mock(side_effect=AssertionError("Renderer must not execute"))
+    monkeypatch.setattr(export, "build_pandoc_ast", ast)
+    with pytest.raises(export.CanonicalProfileError, match="does not satisfy") as caught:
+        export.compose(payload(value), renderer=renderer)
+    assert caught.value.code == "canonical_profile_invalid"
+    ast.assert_not_called()
+    renderer.assert_not_called()
 
 
 def test_canonical_metadata_extensions_and_schema_version_are_not_restricted():
@@ -345,6 +427,60 @@ def test_failed_renderer_never_retries_or_returns_success():
     with pytest.raises(export.CanonicalRendererError, match="rejected"):
         export.compose(source, renderer=renderer)
     renderer.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "output_format,magic,wrong_magic",
+    [("docx", b"PK\x03\x04", b"%PDF-"), ("pdf_ua", b"%PDF-", b"PK\x03\x04")],
+)
+@pytest.mark.parametrize("invalid_field", ["magic", "provider", "toolchain"])
+def test_invalid_renderer_output_never_retries_or_returns_receipt(
+    output_format, magic, wrong_magic, invalid_field
+):
+    renderer = Mock(
+        return_value=export.RenderedArtifact(
+            (wrong_magic if invalid_field == "magic" else magic) + b"controlled-binary",
+            "" if invalid_field == "provider" else "controlled-renderer",
+            {} if invalid_field == "toolchain" else {"version": "test"},
+        )
+    )
+    with pytest.raises(export.CanonicalRendererError) as caught:
+        export.compose(payload(request(output_format)), renderer=renderer)
+    assert caught.value.code == "canonical_renderer_invalid"
+    renderer.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "provider_class,output_format,content",
+    [
+        (PandocDocxProvider, "docx", b"PK\x03\x04controlled-docx"),
+        (PandocPdfUaProvider, "pdf_ua", b"%PDF-controlled-pdf"),
+    ],
+)
+@pytest.mark.parametrize("invalid_media_at", ["adapter", "output"])
+def test_incompatible_renderer_media_type_never_retries_or_returns_receipt(
+    provider_class, output_format, content, invalid_media_at
+):
+    adapter = Mock(spec=provider_class)
+    adapter.MEDIA_TYPE = (
+        "text/plain" if invalid_media_at == "adapter" else provider_class.MEDIA_TYPE
+    )
+    adapter.execute.return_value = Mock(
+        version_verified=True,
+        outputs=(BinaryOutput(content, "text/plain", "document.bin"),),
+        backend="controlled-renderer",
+        reported_components={"version": "test"},
+    )
+    renderer = Mock(wraps=export.pandoc_renderer(adapter))
+    message = "does not implement" if invalid_media_at == "adapter" else "incompatible media type"
+    with pytest.raises(export.CanonicalRendererError, match=message) as caught:
+        export.compose(payload(request(output_format)), renderer=renderer)
+    assert caught.value.code == "canonical_renderer_invalid"
+    renderer.assert_called_once()
+    if invalid_media_at == "adapter":
+        adapter.execute.assert_not_called()
+    else:
+        adapter.execute.assert_called_once()
 
 
 @pytest.mark.parametrize("cancel_at", [1, 2, 3])
