@@ -1,0 +1,108 @@
+{
+  "protocol": "ACP",
+  "message_type": "implementation-report",
+  "report_version": 1,
+  "status": "ready_for_external_review",
+  "issue": "https://github.com/A11yDevs/acessilia/issues/804",
+  "scope": "F1b slice: common mono/dual fusion candidate contract, semantics and fixtures in the Toolbox, following the merged F1a producer (PR #264). No public capability activation and no Core integration.",
+  "base_commit": "ffd523ab7c96a270ae346674516b8a36b34c443f",
+  "base_branch": "develop",
+  "branch": "marceloakira/f1b-fusion-prep",
+  "contract_commit": "pending (attached to the opened pull request)",
+  "implementation_commit": "pending (attached to the opened pull request)",
+  "external_review": "Pending; no independent reviewer was launched and no review or approval is claimed",
+  "changes": [
+    "Added the private operations.fusion_candidate composition exposing compose_fusion_candidate and verify_fusion_candidate over unchanged hash-pinned Docstruct 0.6.0 (docstruct.fusion.payload.fuse_extraction_payloads, docstruct.policy.FusionPolicy)",
+    "Defined fusion-candidate@1: a request binding primary (and, for mode=dual, a distinct-provider secondary) already-extracted pages/elements artifacts to an opaque named strategy ('default' is the only supported name today), and a result binding provider identities/digests to a candidate",
+    "Distinguished the three MG-02 concepts structurally: the primary/routed result (untouched, outside this module), the fused candidate (status=single-source for mono, status=fused for dual, with per-page fusion_stats/fusion_evidence), and adoption (not implemented here at all -- no API substitutes the candidate for the primary result)",
+    "Added five typed failure classes with distinct codes for corrupt/missing/incompatible sources, an unsupported strategy, and binding/cache mismatches, each with bounded diagnostics",
+    "Added cooperative cancellation checks before each phase (parse, after primary validation, after secondary validation/fusion, before returning), propagated uncaught with no retry or local fallback",
+    "Added independent fixtures for mono, two-page dual with auto text-pick, a partial page-overlap case demonstrating per-page degradation inside a still-successful dual candidate, and three Core #992 repetition-characterization cases (primary-only, secondary-only, both), explicitly labeled as characterizing today's behavior and not asserting correctness",
+    "Added 42 focused tests covering positive oracles, binding-substitution negatives, warm-cache verification that never re-invokes fuse_extraction_payloads, missing/corrupt/incompatible sources, same-provider rejection, unsupported strategy, byte/depth/count limits, stale Docstruct runtime, and cancellation ordering",
+    "Documented the internal contract, typed-failure table, cache/warm-verify semantics and the #992 limitation in docs/fusion-candidate-f1b.md"
+  ],
+  "architecture": [
+    "Accepted Core ADR-0032 (Toolbox runtime library placement) at f5ee6c730158d0244be738ac91a797dc280e01b1 governs this composition's placement; Docstruct remains an independent pure library at the unchanged 0.6.0 wheel, pyproject.toml and uv.lock unchanged",
+    "Policy is separated from technical calibration per MG-02: Core only ever supplies an opaque strategy name; the Toolbox owns the FusionPolicy mapping and every alignment/comparison parameter behind it",
+    "The composition never performs page routing and never calls docstruct.fusion.payload.route_pages/apply_page_routes; that existing primary+routing behavior is preserved completely unchanged because this module does not touch it",
+    "Adoption is categorically absent: compose_fusion_candidate and verify_fusion_candidate only ever produce or re-validate a candidate; there is no code path that substitutes it for a primary/routed result",
+    "Non-idempotent passes (the fusion merge itself) run at most once per compose call; verify_fusion_candidate is proven, via monkeypatch, to never reach fuse_extraction_payloads on the warm path",
+    "Cancellation uses the same caller-supplied check_cancelled(), propagated uncaught, as F1a -- never a generic ToolboxError catch (Core #1003)",
+    "Digests establish contextual integrity relative to a trusted retained digest; they are not cryptographic executor attestation, and verify_fusion_candidate's inner sources_digest/candidate_digest fields catch forgery even when an attacker also controls the outer trusted digest (tested explicitly)"
+  ],
+  "validation": [
+    {
+      "revision": "working tree at base ffd523ab7c96a270ae346674516b8a36b34c443f (attached pull request carries the exact commit)",
+      "command": ".venv/bin/python -m pytest tests/unit/test_fusion_candidate.py -q",
+      "result": "42 passed in 0.6s; one local worker",
+      "coverage": "Mono and dual positive oracles against hand-verified expected candidates, result-substitution binding negatives (with both the outer-digest and inner sources/candidate-digest defenses exercised), warm-cache no-recompute, missing/corrupt/incompatible sources, same-provider rejection, unsupported strategy, strict JSON/limits, stale runtime, and cancellation ordering"
+    },
+    {
+      "revision": "same",
+      "command": ".venv/bin/python -m pytest tests/unit/test_fusion_candidate.py tests/unit/test_bootstrap_facts.py tests/unit/test_architecture.py -q",
+      "result": "145 passed in under 1s; one local worker",
+      "coverage": "Confirms no regression against the merged F1a producer suite and the existing architecture/import-boundary guard tests"
+    },
+    {
+      "revision": "same",
+      "command": ".venv/bin/ruff check src/acessilia_toolbox/operations/fusion_candidate.py tests/unit/test_fusion_candidate.py",
+      "result": "All checks passed"
+    },
+    {
+      "revision": "same",
+      "command": ".venv/bin/mypy src/acessilia_toolbox/operations/fusion_candidate.py --follow-imports=silent",
+      "result": "Success: no issues found in 1 source file"
+    },
+    {
+      "revision": "same",
+      "command": ".venv/bin/mypy (full project config)",
+      "result": "1 pre-existing unrelated error (missing edge_tts stub, src/acessilia_toolbox/providers/edge_tts_provider.py) from an optional extra not installed in this worktree; no error in any file this PR touches"
+    },
+    {
+      "revision": "same",
+      "command": "git diff --check; inspect pyproject.toml/uv.lock delta from base",
+      "result": "Passed; no dependency or lockfile changes"
+    }
+  ],
+  "environment": {
+    "platform": "macOS 15.7.9 x86_64",
+    "python": "3.13.13",
+    "toolbox": "0.2.0",
+    "docstruct": "0.6.0",
+    "pydantic": "2.13.5",
+    "pytest": "9.2.0",
+    "ruff": "0.17.6",
+    "mypy": "2.4.1",
+    "configuration": "Isolated worktree venv synced from the frozen lockfile (api/storage/cache/pdf/media extras plus pytest/ruff/mypy installed from the local uv cache; the music/audio extras, unrelated to this change, were not installed because the homr dependency onnxruntime has no wheel for this platform)",
+    "corpus": "Synthetic hand-authored fixture corpus derived from actually running the composition against docstruct.fusion.payload; no private dataset, Core runtime, live provider or SDK",
+    "resource_policy": "No subagents, unrestricted test parallelism, heavy local suites, Docker builds or service initialization; one local pytest worker throughout"
+  },
+  "known_limitations": [
+    "Inherits Core #992 unchanged: a degenerate repetition loop in the text a provider's own content 'justifies' for itself is not cut by the existing guard. Characterized by three fixtures, not fixed; fixing it is explicitly left to its own change under the Toolbox fusion migration (#735)",
+    "Only one named strategy ('default') is supported; no public strategy catalog, parameter negotiation, or SDK binding exists yet",
+    "No public REST/MCP capability registration, consumer switch, persistence/recovery implementation, or page-routing integration is included",
+    "Historical candidate verification currently requires the same supported Docstruct runtime/algorithm combination",
+    "JSON hashing uses the existing Toolbox Python encoding rather than RFC 8785; cross-language numeric serialization requires agreement",
+    "Fixtures are synthetic two-provider text paragraphs; no real Docling/MinerU corpus, picture/table/formula structural-type fusion, or XY-cut/skeleton reading-order interaction is exercised",
+    "Cancellation is cooperative at composition boundaries and does not preempt a synchronous in-process fusion call"
+  ],
+  "open_decisions": [
+    "Agree the integration seam in Core's toolbox_extractor._fuse_dual_extractions, pipeline/fusion, handlers/fusion._obtain_fusion_payload/_reusable_fusion_payload and the SDK operations/fusion._collect_outcomes, with a named integration owner, per MG-05's F1b row",
+    "Agree how and where Core calls this composition relative to the existing page-routing seam, and whether/how a verified candidate is later surfaced for a planned method's authorized consumption",
+    "Define additional named strategies (if any) and who approves them, keeping the policy/technical-calibration split intact",
+    "Resolve Core #992 (self-referential repetition guard) through its own reviewed change",
+    "Agree supported structural-type (picture/table/formula) fusion coverage and a representative provider corpus for F2's shared consumption of this composition"
+  ],
+  "outstanding_validations": [
+    "Existing PR CI; no CI result is claimed in this report",
+    "External review of this implementation revision and contract by the responsible owners",
+    "Real Docling/MinerU corpus and independent content/structure/provenance equivalence oracles",
+    "Core integration, F2's shared consumption, and release-wide acceptance"
+  ],
+  "delivery": {
+    "target": "Pull request from marceloakira/f1b-fusion-prep to develop",
+    "pr_payload": "Contract/semantics summary, validation evidence and limitations are in the PR body; this report is attached as a general PR comment; the coordinator receives the PR link or this validated payload on publication failure",
+    "issue_804_closure": "Not requested; this is one slice of a multi-slice migration plan",
+    "excluded": ["Issue #255", "PR #261", "PR #264", "Core integration", "public capability activation", "merges", "approvals", "issue creation/closure", "Project field changes"]
+  }
+}
