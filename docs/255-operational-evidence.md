@@ -1,5 +1,9 @@
 # #255 operational identity and durable REST evidence
 
+The later [internal asynchronous lifecycle evidence](255-async-evidence.md)
+records the subsequent dispatcher and reference-replay slice, with its separate
+qualification limits. The results below remain the historical synchronous pilot record.
+
 Date: 2026-12-06. This is a Draft pilot report, not release/gate acceptance.
 The source revisions below describe the initial Draft; the later AR-03 correction and its
 independent validation are recorded in [the physical-lifetime report](259-ar03-physical-lifetime.md).

@@ -264,9 +264,12 @@ blocking work and lease renewal have drained.
 
 Query/poll reconciliation moves expired ownership to conservative recovery. Cancellation
 survives restart and suppresses reacquisition; possibly active work continues consuming
-capacity until explicit physical termination evidence is supplied. This synchronous pilot
-has no standalone background dispatcher: a queued operation requires an identical request
-to execute, and an orphaned attempt requires reconciliation/evidence before safe retry.
+capacity until explicit physical termination evidence is supplied. The public application
+does not start a dispatcher automatically. The opt-in internal `DurableDispatcher` handles
+recoverable `math.recognize@1` commands without a waiting request; its host must explicitly
+construct, run and drain it. Without that host, queued work still requires an identical
+request. Orphaned attempts require reconciliation and physical-termination evidence before
+safe retry. See the [internal async evidence and limits](255-async-evidence.md).
 Named `POST /v1/artifacts` uploads are refused before admission when the durable
 store is enabled, rather than creating an independent volatile operation. Upload input
 without operation headers, then use its immutable artifact reference for identified
@@ -282,11 +285,13 @@ while completed/in-flight shared artifact/cache writes may remain. Authority los
 ownership stops cooperative publication. Legacy identified sync conflicts stay
 `400 invalid_input`; the explicitly negotiated candidate profile returns `409 operation_conflict`.
 
-Current limits: REST replay supports inline retained results, not store results delivered
-only by reference; the store's inline result cap remains 64 KiB. There is no independent
+REST replay supports inline results and verified references to the unchanged execution
+envelope; the store's inline result cap remains 64 KiB. There is no independent
 preparation/joiner concurrency budget on this pilot path. Retention maintenance is explicit
-(`prune_retention`), not a new background service. Full async dispatch, provider qualification,
-consumer integration and post-window late-ID prevention remain separate work.
+(`prune_retention`), not a new background service. Public async submission, provider
+qualification and consumer integration remain separate work. Post-window server-side
+late-ID prevention is deferred by the ratified policy; consumers must prohibit replay
+after expiry, including after marker deletion.
 
 ## 8. Evidence and qualification boundary
 
