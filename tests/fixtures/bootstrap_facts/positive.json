@@ -1,0 +1,85 @@
+{
+  "origin": "Synthetic hand-authored F1a structures and independent expected identities/order/gaps; no provider or private corpus.",
+  "cases": [
+    {
+      "name": "default-missing-id",
+      "refine": false,
+      "presentation": "not-requested",
+      "routing": "not-requested",
+      "structure": {
+        "pages": [{"page_number": 1, "element_ids": ["title", "stale"]}],
+        "elements": [
+          {"id": "title", "type": "title", "raw_label": "title", "hierarchy_level": 9, "reading_order": 1, "page_number": 1, "text": "Title"},
+          {"type": "heading", "raw_label": "heading", "hierarchy_level": 3, "reading_order": 2, "page_number": 1, "text": "Gap"}
+        ]
+      },
+      "expected_ids": ["title", "element-p1-2"],
+      "expected_ranks": [1, 2],
+      "expected_pages": [["title", "element-p1-2"]],
+      "expected_gaps": [{"element_id": "element-p1-2", "previous_level": 1, "current_level": 3}]
+    },
+    {
+      "name": "refined-bottomleft-and-marginals",
+      "refine": true,
+      "presentation": "not-requested",
+      "routing": "not-requested",
+      "structure": {
+        "pages": [{"page_number": 1, "element_ids": ["h3", "h2", "title", "footer", "header"]}],
+        "elements": [
+          {"id": "h3", "type": "heading", "raw_label": "heading", "hierarchy_level": 3, "reading_order": 1, "page_number": 1, "provenance": [{"page_number": 1, "bbox": {"left": 0, "top": 40, "right": 100, "bottom": 30, "coord_origin": "BOTTOMLEFT"}}]},
+          {"id": "h2", "type": "heading", "raw_label": "heading", "hierarchy_level": 2, "reading_order": 2, "page_number": 1, "provenance": [{"page_number": 1, "bbox": {"left": 0, "top": 60, "right": 100, "bottom": 50, "coord_origin": "BOTTOMLEFT"}}]},
+          {"id": "title", "type": "title", "raw_label": "title", "hierarchy_level": 0, "reading_order": 3, "page_number": 1, "provenance": [{"page_number": 1, "bbox": {"left": 0, "top": 90, "right": 100, "bottom": 80, "coord_origin": "BOTTOMLEFT"}}]},
+          {"id": "footer", "type": "page_footer", "raw_label": "page_footer", "hierarchy_level": 0, "reading_order": 4, "page_number": 1},
+          {"id": "header", "type": "paragraph", "raw_label": "page_header", "hierarchy_level": 0, "reading_order": 5, "page_number": 1}
+        ]
+      },
+      "expected_ids": ["header", "title", "h2", "h3", "footer"],
+      "expected_ranks": [1, 2, 3, 4, 5],
+      "expected_pages": [["header", "title", "h2", "h3", "footer"]],
+      "expected_gaps": []
+    },
+    {
+      "name": "post-split-final-presentation",
+      "refine": true,
+      "presentation": "complete",
+      "routing": "not-requested",
+      "structure": {
+        "pages": [{"page_number": 1, "element_ids": ["heading-slide-1"]}, {"page_number": 2, "element_ids": ["heading-slide-2", "slide-title-2"]}],
+        "elements": [
+          {"id": "heading-slide-1", "type": "title", "raw_label": "title", "hierarchy_level": 1, "reading_order": 1, "page_number": 1, "metadata": {"original_id": "heading", "slide_role": "title"}},
+          {"id": "heading-slide-2", "type": "heading", "raw_label": "heading", "hierarchy_level": 4, "reading_order": 2, "page_number": 2, "metadata": {"original_id": "heading"}},
+          {"id": "slide-title-2", "type": "heading", "raw_label": "heading", "hierarchy_level": 2, "reading_order": 3, "page_number": 2, "metadata": {"slide_role": "title"}}
+        ]
+      },
+      "expected_ids": ["heading-slide-1", "heading-slide-2", "slide-title-2"],
+      "expected_ranks": [1, 2, 3],
+      "expected_pages": [["heading-slide-1"], ["heading-slide-2", "slide-title-2"]],
+      "expected_gaps": [{"element_id": "heading-slide-2", "previous_level": 1, "current_level": 4}]
+    },
+    {
+      "name": "dual-routed-primary-not-candidate",
+      "refine": true,
+      "presentation": "not-requested",
+      "routing": "complete",
+      "structure": {
+        "pages": [{"page_number": 1, "element_ids": ["primary-title"]}, {"page_number": 2, "element_ids": ["secondary-page2-heading"]}],
+        "elements": [
+          {"id": "primary-title", "type": "title", "raw_label": "title", "hierarchy_level": 1, "reading_order": 1, "page_number": 1, "metadata": {"source_backend": "primary"}},
+          {"id": "secondary-page2-heading", "type": "heading", "raw_label": "heading", "hierarchy_level": 4, "reading_order": 2, "page_number": 2, "metadata": {"source_backend": "secondary", "routed": true}}
+        ]
+      },
+      "expected_ids": ["primary-title", "secondary-page2-heading"],
+      "expected_ranks": [1, 2],
+      "expected_pages": [["primary-title"], ["secondary-page2-heading"]],
+      "expected_gaps": [{"element_id": "secondary-page2-heading", "previous_level": 1, "current_level": 4}]
+    },
+    {
+      "name": "empty-fragment",
+      "refine": true,
+      "presentation": "not-requested",
+      "routing": "not-requested",
+      "structure": {"pages": [], "elements": []},
+      "expected_ids": [], "expected_ranks": [], "expected_pages": [], "expected_gaps": []
+    }
+  ]
+}
