@@ -28,14 +28,14 @@
     "Adoption is categorically absent: compose_fusion_candidate and verify_fusion_candidate only ever produce or re-validate a candidate; there is no code path that substitutes it for a primary/routed result",
     "Non-idempotent passes (the fusion merge itself) run at most once per compose call; verify_fusion_candidate is proven, via monkeypatch, to never reach fuse_extraction_payloads on the warm path",
     "Cancellation uses the same caller-supplied check_cancelled(), propagated uncaught, as F1a -- never a generic ToolboxError catch (Core #1003)",
-    "Digests establish contextual integrity relative to a trusted retained digest; they are not cryptographic executor attestation, and verify_fusion_candidate's inner sources_digest/candidate_digest fields catch forgery even when an attacker also controls the outer trusted digest (tested explicitly)"
+    "Digests establish contextual integrity relative to a trusted retained digest; they are not cryptographic executor attestation and cannot authenticate a digest obtained from the same untrusted response. verify_fusion_candidate's inner sources_digest/candidate_digest fields only catch an internally inconsistent tamper (content changed without recomputing its matching inner digest, which is what the negative tests exercise); a forger who recomputes every digest consistently defeats them exactly as it defeats the outer check, so the real security boundary is solely the caller's independently retained trusted_result_digest (corrected after RV-05, A11yDevs/acessilia-toolbox#266 review 6227326724)"
   ],
   "validation": [
     {
       "revision": "working tree at base ffd523ab7c96a270ae346674516b8a36b34c443f (attached pull request carries the exact commit)",
       "command": ".venv/bin/python -m pytest tests/unit/test_fusion_candidate.py -q",
       "result": "42 passed in 0.6s; one local worker",
-      "coverage": "Mono and dual positive oracles against hand-verified expected candidates, result-substitution binding negatives (with both the outer-digest and inner sources/candidate-digest defenses exercised), warm-cache no-recompute, missing/corrupt/incompatible sources, same-provider rejection, unsupported strategy, strict JSON/limits, stale runtime, and cancellation ordering"
+      "coverage": "Mono and dual positive oracles against hand-verified expected candidates, result-substitution binding negatives (covering both an outer-digest mismatch and an internally inconsistent inner-digest tamper; a fully consistent forger defeats both and is not claimed to be caught), warm-cache no-recompute, missing/corrupt/incompatible sources, same-provider rejection, unsupported strategy, strict JSON/limits, stale runtime (distinguished from a binding mismatch after RV-01), and cancellation ordering"
     },
     {
       "revision": "same",

@@ -140,12 +140,20 @@ cancellation behind a generic `ToolboxError` catch (Core #1003).
 
 | Error | Code | HTTP | Condition |
 | --- | --- | --- | --- |
-| `FusionError` | `fusion_candidate_invalid` | 422 | Malformed JSON/envelope, mono request carrying a secondary source |
+| `FusionError` | `fusion_candidate_invalid` | 422 | Malformed JSON/envelope, mono request carrying a secondary source, or an unsupported Docstruct runtime |
 | `FusionSourceCorruptError` | `fusion_candidate_source_corrupt` | 422 | A source's structural payload is malformed or violates document invariants |
 | `FusionSourceMissingError` | `fusion_candidate_source_missing` | 422 | `mode="dual"` declared but no secondary source supplied |
 | `FusionSourceIncompatibleError` | `fusion_candidate_source_incompatible` | 422 | Same provider on both sides, or primary/secondary share no page to pair |
 | `FusionStrategyUnsupportedError` | `fusion_candidate_strategy_unsupported` | 422 | An unapproved strategy name |
-| `FusionBindingError` | `fusion_candidate_binding_mismatch` | 409 | Stale/forged cache linkage, or an unsupported Docstruct runtime |
+| `FusionBindingError` | `fusion_candidate_binding_mismatch` | 409 | Stale/forged cache linkage only |
+
+An unsupported Docstruct runtime is a precondition failure on the request,
+not a cache/identity mismatch, so it raises the base `FusionError` (422)
+rather than `FusionBindingError` (409) -- matching F1a's
+`bootstrap_facts._versions()`, which raises its own base
+`BootstrapFactsError` for the identical condition. The two classes are
+distinguished by an explicit test (`test_stale_runtime_version_is_refused`),
+not only by `match=`.
 
 Each has a distinct code so a caller can tell cold-start failure modes
 apart, per MG-07's "distinct recovery outcomes" requirement for missing,
@@ -163,11 +171,17 @@ identity/digests, and candidate-shape invariants, but **never re-runs
 `fuse_extraction_payloads`**. A cold path is simply a fresh
 `compose_fusion_candidate` call. Absent/corrupt/incompatible retained
 results refuse; verification does not silently re-extract, choose an
-alternative provider, or fall back locally. As with F1a, a trusted digest
-must come from a channel independent of the response itself: `binding`
-carries inner `sources_digest`/`candidate_digest` fields precisely so a
-forged response that also forges its own outer digest is still caught by
-the inner cross-checks (tested explicitly; see Validation below).
+alternative provider, or fall back locally. As with F1a, hashes establish
+contextual integrity relative to the trusted retained digest; they are
+**not** executor attestation and cannot authenticate a digest obtained from
+the same untrusted response. The inner `sources_digest`/`candidate_digest`
+fields only catch an internally **inconsistent** forgery -- content changed
+without recomputing the matching inner digest, which is what the negative
+tests exercise. A forger capable of recomputing every digest consistently
+(outer and inner alike) defeats this exactly as it defeats the outer
+`fingerprint_bytes(result)` check; the real security boundary is solely the
+caller's independently retained `trusted_result_digest`, never a property of
+the response's own internal cross-references.
 
 There is no cache/checkpoint storage, operation registry, asynchronous
 lifecycle, artifact publication or durable recovery implementation in this
@@ -177,16 +191,19 @@ module, consistent with F1a and with Toolbox #255's separate scope.
 
 [Core #992](https://github.com/A11yDevs/acessilia/issues/992) documents that
 `docstruct`'s repetition guard treats each provider's own text as a valid
-reference for itself, so a degenerate repetition loop present only in the
-provider whose text the auto-pick selects is never cut. This composition
-calls the same unchanged `fuse_extraction_payloads`/`merge_blocks` path, so
-it inherits that behavior unchanged. Fixtures
+reference for itself, so a degenerate repetition loop that reaches the
+delivered candidate -- whether because the pair-selection logic picked that
+provider's text, or because the two sides' blocks were never paired at all
+and both survive as separate unilateral blocks -- is never cut. This
+composition calls the same unchanged `fuse_extraction_payloads`/
+`merge_blocks` path, so it inherits that behavior unchanged. Fixtures
 `dual-repetition-primary-only`, `dual-repetition-secondary-only` and
 `dual-repetition-both` in `tests/fixtures/fusion_candidate/positive.json`
-characterize today's actual result for representative inputs; they do not
-assert it is correct. Per MG-07 invariant 8 ("parity with a known defect
-cannot establish correctness"), fixing #992 is explicitly left to its own
-PR under the Toolbox fusion migration (#735), not this slice.
+characterize today's actual result for representative inputs, each noting
+the specific mechanism that let its loop through; they do not assert it is
+correct. Per MG-07 invariant 8 ("parity with a known defect cannot
+establish correctness"), fixing #992 is explicitly left to its own PR under
+the Toolbox fusion migration (#735), not this slice.
 
 ## Validation
 

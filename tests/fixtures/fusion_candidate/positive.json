@@ -236,7 +236,7 @@
             {
               "id": "p1", "type": "paragraph", "raw_label": "text", "hierarchy_level": 0,
               "reading_order": 1, "page_number": 1,
-              "text": "5 5 5 5 5 5 5 5 5 5 Normal content follows here for the page body text that is long enough."
+              "text": "5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 Normal content follows here for the page body text that is long enough."
             }
           ]
         }
@@ -262,27 +262,32 @@
               "type": "paragraph",
               "text": "Normal content follows here for the page body text that is long enough.",
               "reading_order": 1, "page": 0, "page_number": 1
+            },
+            {
+              "type": "paragraph",
+              "text": "5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 Normal content follows here for the page body text that is long enough.",
+              "reading_order": 2, "page": 0, "page_number": 1
             }
           ]
         },
-        "fusion_stats": {"pair-text-auto->mineru": 1, "pic-suppress-skipped(mineru-no-text)": 1},
+        "fusion_stats": {"pic-suppress-skipped(mineru-no-text)": 1, "unilateral-docling": 1, "unilateral-mineru": 1},
         "fusion_evidence": {
           "pages": [
             {
               "page_number": 1,
               "stats": {
-                "pair-text-auto->mineru": 1, "pic-suppress-skipped(mineru-no-text)": 1,
+                "pic-suppress-skipped(mineru-no-text)": 1, "unilateral-docling": 1, "unilateral-mineru": 1,
                 "provider_count": 2, "provider_divergence": true, "route": "docling",
-                "route_reason": "default_docling", "similarity": 0.875,
+                "route_reason": "default_docling", "similarity": 0.7368,
                 "structure_counts": {"docling": {}, "mineru": {}},
                 "structure_divergence": false, "table_divergence": false,
-                "text_divergence": true, "text_similarity": 0.875
+                "text_divergence": true, "text_similarity": 0.7368
               }
             }
           ]
         }
       },
-      "note": "Today the auto text pick favors the secondary's clean text for this input, so the primary-only loop happens not to reach the delivered candidate. repetition_tokens_cut is 0: no repetition guard fired, the loop was simply never picked."
+      "note": "At this loop length, alignment no longer pairs the two sides at all: each survives as its own unilateral block (unilateral-docling/unilateral-mineru), so the primary's loop reaches the candidate completely unguarded, verbatim and uncut, alongside the secondary's clean text as a separate element. guard_page justifies the run against the block's own source (the primary's own text), which is exactly #992's self-reference defect. A shorter loop (replicated in the RV-03 correction) instead got paired and lost to the secondary's clean text by auto text-pick, which characterized a different (and, for this fixture's name, misleading) outcome."
     },
     {
       "name": "dual-repetition-secondary-only",

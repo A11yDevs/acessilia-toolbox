@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import inspect
 import json
 from pathlib import Path
 
@@ -81,14 +82,19 @@ def test_mono_candidate_never_fuses_or_reports_evidence():
     assert candidate["document"]["elements"][0]["id"] == "p1"
 
 
-def test_dual_candidate_never_adopted_primary_stays_untouched():
-    """The composition only ever returns a *candidate*; it never mutates or
-    replaces the caller's primary/routed result (MG-02: adoption is never
-    automatic)."""
-    value = request(DUAL_CASE)
-    primary_before = copy.deepcopy(value["primary"])
-    fcand.compose_fusion_candidate(fcand.encode(value))
-    assert value["primary"] == primary_before
+def test_module_exposes_no_adoption_or_routing_api():
+    """Non-adoption (MG-02) is a structural property of this module, not a
+    runtime behavior compose_fusion_candidate's signature could ever violate
+    (it only ever receives encoded bytes, so it cannot alias or mutate a
+    caller's primary mapping). The real guard is that nothing importable or
+    defined here can route pages or adopt a candidate in the first place."""
+    forbidden = {"route_pages", "apply_page_routes", "adopt_elements"}
+    exported = set(vars(fcand))
+    assert not (forbidden & exported)
+    assert not any("adopt" in name.lower() for name in exported)
+    source = inspect.getsource(fcand)
+    for name in forbidden:
+        assert name not in source
 
 
 @pytest.mark.parametrize("case", NEGATIVE, ids=lambda c: c["name"])
@@ -108,8 +114,12 @@ def test_negative_result_substitutions(case):
             request_payload=payload,
             trusted_result_digest=fingerprint_bytes(result),
         )
-    # A trusted digest must never be derived from the same untrusted bytes;
-    # the inner binding/candidate digests still catch this class of forgery.
+    # A trusted digest must never be derived from the same untrusted bytes.
+    # This only proves the inner digests catch an *inconsistent* tamper (the
+    # content below changed but its matching inner digest field was not
+    # recomputed); a forger who recomputes every digest consistently is not
+    # caught by anything here -- only by an outer digest retained
+    # independently of the response, which this case deliberately forgoes.
     changed2 = json.loads(result)
     target2 = changed2
     for part in case["path"][:-1]:
@@ -309,10 +319,18 @@ def test_limits_bytes_depth_and_element_count(monkeypatch):
 
 
 def test_stale_runtime_version_is_refused(monkeypatch):
+    """An unsupported runtime is the base FusionError (422), distinct from
+    FusionBindingError (409): the contract assigns them different HTTP
+    statuses, so the exact class and code must be checked, not only that
+    some FusionError subclass was raised (FusionBindingError is one)."""
     value = request(DUAL_CASE)
     monkeypatch.setattr(fcand, "version", lambda _: "0.6.1")
-    with pytest.raises(fcand.FusionError, match="runtime"):
+    with pytest.raises(fcand.FusionError, match="runtime") as raised:
         fcand.compose_fusion_candidate(fcand.encode(value))
+    assert type(raised.value) is fcand.FusionError
+    assert not isinstance(raised.value, fcand.FusionBindingError)
+    assert raised.value.to_payload()["code"] == "fusion_candidate_invalid"
+    assert raised.value.http_status == 422
 
 
 def test_cancellation_is_checked_before_each_phase_and_never_caught():
@@ -335,13 +353,18 @@ def test_cancellation_is_checked_before_each_phase_and_never_caught():
     assert checks == 3
 
 
-def test_cancellation_during_verify_propagates_uncaught():
+def test_corrupt_retained_bytes_are_rejected_during_verify():
+    """verify_fusion_candidate has no check_cancelled parameter (like F1a's
+    verify_bootstrap_facts, it never re-runs the algorithm, so there is
+    nothing expensive to cancel out of); this instead checks that malformed
+    retained bytes fail as a typed FusionError, with no silent recovery or
+    fallback to the request's fresh data."""
+    assert "check_cancelled" not in inspect.signature(fcand.verify_fusion_candidate).parameters
     value = request(DUAL_CASE)
     payload = fcand.encode(value)
-    result = fcand.compose_fusion_candidate(payload)
     corrupt = b'{"broken":'
-    with pytest.raises(fcand.FusionError):
+    with pytest.raises(fcand.FusionError) as raised:
         fcand.verify_fusion_candidate(
             corrupt, request_payload=payload, trusted_result_digest="untrusted"
         )
-    assert fingerprint_bytes(result)  # sanity: the retained result is well-formed
+    assert raised.value.to_payload()["code"] == "fusion_candidate_invalid"
