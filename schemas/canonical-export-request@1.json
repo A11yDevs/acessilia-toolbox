@@ -1,0 +1,126 @@
+{
+  "$defs": {
+    "Authorization": {
+      "additionalProperties": false,
+      "properties": {
+        "profile": {
+          "enum": [
+            "txt",
+            "html",
+            "docx",
+            "pdf_ua"
+          ],
+          "title": "Profile",
+          "type": "string"
+        },
+        "options": {
+          "$ref": "#/$defs/AuthorizedOptions"
+        },
+        "recovery": {
+          "const": "none",
+          "title": "Recovery",
+          "type": "string"
+        }
+      },
+      "required": [
+        "profile",
+        "options",
+        "recovery"
+      ],
+      "title": "Authorization",
+      "type": "object"
+    },
+    "AuthorizedOptions": {
+      "additionalProperties": false,
+      "description": "Only this explicit option set is supported in the first increment.",
+      "properties": {
+        "lang": {
+          "maxLength": 64,
+          "minLength": 2,
+          "title": "Lang",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lang"
+      ],
+      "title": "AuthorizedOptions",
+      "type": "object"
+    },
+    "SourceBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "document_id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Document Id",
+          "type": "string"
+        },
+        "revision": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Revision",
+          "type": "string"
+        },
+        "digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Digest",
+          "type": "string"
+        }
+      },
+      "required": [
+        "document_id",
+        "revision",
+        "digest"
+      ],
+      "title": "SourceBinding",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "contract": {
+      "const": "canonical-export@1",
+      "title": "Contract",
+      "type": "string"
+    },
+    "representation": {
+      "const": "docstruct-canonical-mapping",
+      "title": "Representation",
+      "type": "string"
+    },
+    "source": {
+      "$ref": "#/$defs/SourceBinding"
+    },
+    "document": {
+      "additionalProperties": true,
+      "title": "Document",
+      "type": "object"
+    },
+    "format": {
+      "enum": [
+        "txt",
+        "html",
+        "docx",
+        "pdf_ua"
+      ],
+      "title": "Format",
+      "type": "string"
+    },
+    "authorization": {
+      "$ref": "#/$defs/Authorization"
+    }
+  },
+  "required": [
+    "contract",
+    "representation",
+    "source",
+    "document",
+    "format",
+    "authorization"
+  ],
+  "title": "ExportRequest",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:a11y-devs:schema:canonical-export-request:1.0.0"
+}
