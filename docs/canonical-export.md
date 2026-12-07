@@ -2,6 +2,8 @@
 
 This is the first Toolbox [#256](https://github.com/A11yDevs/acessilia-toolbox/issues/256)
 increment, based on `develop` at `db44fae7b1faff23b40a19a9b14a7bbd9d7a80e2`.
+The [ACP implementation report](reports/256-acp-implementation-report.json) records
+the implementation revision, local evidence, limitations and pending acceptance.
 It publishes an integration contract and an **internal synchronous composition**,
 `acessilia_toolbox.operations.canonical_export.compose`. No new REST/MCP capability
 is registered and existing Pandoc AST capabilities retain their contracts. This

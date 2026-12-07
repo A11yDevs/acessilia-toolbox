@@ -1,0 +1,112 @@
+{
+  "protocol": "ACP",
+  "message_type": "implementation-report",
+  "report_version": 1,
+  "status": "ready_for_external_review",
+  "issue": "https://github.com/A11yDevs/acessilia-toolbox/issues/256",
+  "scope": "First increment: versioned canonical mapping/export contract and offline fixtures, followed by the internal canonical gate composition",
+  "base_commit": "db44fae7b1faff23b40a19a9b14a7bbd9d7a80e2",
+  "base_branch": "develop",
+  "branch": "marceloakira/aep-256-contract-fixtures",
+  "contract_commit": "b2292d83f80ff5b03b6d4fb431cac34ff4ea195d",
+  "implementation_commit": "53858bfaf87591a136d541deda7e93cf7a6d2a8c",
+  "external_review": "Pending; no independent reviewer was launched and no review or approval is claimed",
+  "changes": [
+    "Published canonical-export@1 request and receipt schemas, contract revision canonical-export/1.0.0, representation, ownership, supported authority/options and typed errors",
+    "Published a value-identical Docstruct canonical schema snapshot for offline consumption, six complete gate-negative fixtures, seven substitution fixtures, positive normalized mapping, exact TXT bytes and a hash-linked sample receipt",
+    "Implemented private-snapshot normalization, audit precedence, whole-normalized-document strict schema validation, source/authorized-profile checks, profile application, format serialization/AST and one renderer attempt",
+    "Bound input identity/revision/digest, normalized mapping/digest, schema/algorithm revisions, authorization/effective profile, transformations, renderer provenance and artifact bytes in an immutable receipt",
+    "Added verification against a trusted retained evidence digest before future publication/delivery boundaries, safe typed errors and cooperative cancellation checks",
+    "Reused the existing Pandoc sidecar adapters directly; added no new capability, persistence, service or dependency"
+  ],
+  "architecture": [
+    "Accepted Core ADR-0026 and ADR-0032 at f5ee6c730158d0244be738ac91a797dc280e01b1 govern the gate and runtime placement",
+    "Docstruct remains an independent pure library at the unchanged 0.6.0 wheel SHA-256 b63b809bfc1d7b1dd7072273c5dd829b00843332017415d68d6ca962ab5b4120; pyproject.toml and uv.lock are unchanged",
+    "The Toolbox executes an explicit bounded contract; Core retains semantic policy/profile selection, degradation authority, delivery/download authorization, ZIP packaging and logical acceptance",
+    "Composition returns immutable receipt/artifact bytes and performs no artifact writes, cache writes, download registration or publication",
+    "Digests establish integrity/context binding and require a trusted retained execution receipt digest; they are not cryptographic executor attestation"
+  ],
+  "validation": [
+    {
+      "revision": "53858bfaf87591a136d541deda7e93cf7a6d2a8c",
+      "command": ".venv/bin/pytest tests/unit/test_canonical_export.py -q",
+      "result": "77 passed in 3.47s; one local worker",
+      "coverage": "Four-format early rejection, independent TXT/normalized oracles, gate order, metadata/schema-version compatibility, numeric normalization, structured warnings, evidence/source/profile/artifact substitutions, strict JSON, limits, cancellation and existing adapter HTTP contracts"
+    },
+    {
+      "revision": "53858bfaf87591a136d541deda7e93cf7a6d2a8c",
+      "command": ".venv/bin/pytest tests/unit/test_docx_export.py tests/unit/test_pdf_ua_export.py -q -k 'adapter or versions or rejected_ast or non_pdf or non_docx or unreachable_sidecar or unready_sidecar or timeout'",
+      "result": "13 passed, 69 deselected in 6.09s; one local worker; two dependency deprecation warnings",
+      "coverage": "Focused existing renderer adapter regressions using mocked transport; no real rendering"
+    },
+    {
+      "revision": "53858bfaf87591a136d541deda7e93cf7a6d2a8c",
+      "command": ".venv/bin/ruff check src/acessilia_toolbox/operations/canonical_export.py tests/unit/test_canonical_export.py scripts/check_canonical_export_fixtures.py",
+      "result": "All checks passed"
+    },
+    {
+      "revision": "53858bfaf87591a136d541deda7e93cf7a6d2a8c",
+      "command": ".venv/bin/mypy src/acessilia_toolbox/operations/canonical_export.py --follow-imports=silent",
+      "result": "Success: no issues found in 1 source file"
+    },
+    {
+      "revision": "b2292d83f80ff5b03b6d4fb431cac34ff4ea195d",
+      "command": ".venv/bin/python -I scripts/check_canonical_export_fixtures.py",
+      "result": "Schemas, hashes and linkage passed; separate isolated run asserted that no Docstruct, Toolbox, Core or SDK module was imported"
+    },
+    {
+      "revision": "53858bfaf87591a136d541deda7e93cf7a6d2a8c",
+      "command": "Isolated Python composition/verification smoke with Core and SDK unavailable",
+      "result": "Composition and verification passed; importlib confirmed Core and SDK were not installed and neither was imported"
+    },
+    {
+      "revision": "53858bfaf87591a136d541deda7e93cf7a6d2a8c",
+      "command": "git diff --check; inspect pyproject.toml/uv.lock delta from base",
+      "result": "Passed; no dependency or lockfile changes"
+    }
+  ],
+  "environment": {
+    "platform": "macOS 15.7.9 x86_64",
+    "python": "3.13.13",
+    "toolbox": "0.2.0",
+    "docstruct": "0.6.0",
+    "jsonschema": "4.26.0",
+    "pydantic": "2.13.5",
+    "pytest": "9.2.0",
+    "ruff": "0.17.6",
+    "mypy": "2.4.1",
+    "configuration": "Isolated worktree venv from frozen runtime/API lock; focused development tools installed from local cache; TOOLBOX_OUTPUT_VALIDATION=enforce in tests",
+    "corpus": "Synthetic hand-authored fixture corpus; no private dataset, Core runtime, live sidecar or SDK",
+    "providers": "Docstruct in process; existing Pandoc DOCX/PDF-UA adapters with mocked HTTP transport",
+    "resource_policy": "No subagents, unrestricted test parallelism, heavy local suites, Docker builds or service initialization"
+  },
+  "known_limitations": [
+    "Docstruct 0.6.0 block.children has no item schema; arbitrary child mappings remain accepted under ADR-0026 actual-schema compatibility and are explicitly characterized, so broader recursive-block rejection is not claimed",
+    "Only canonical mappings and matching format/profile pairs with explicit language and recovery=none are supported; plain-text builders, localized export labels and all existing Core configuration combinations are not yet covered",
+    "No public REST/MCP capability registration, consumer switch, SDK binding, persistence/recovery implementation or download authorization is included",
+    "DOCX/PDF-UA tests use fake bytes/mocked transport; no genuine format conformance, accessibility qualification, veraPDF run or real renderer equivalence is claimed",
+    "Cancellation is cooperative at composition boundaries and does not preempt a synchronous remote request",
+    "Historical receipt verification currently requires the same supported runtime/algorithm combination",
+    "JSON hashing uses the existing Toolbox Python encoding rather than RFC 8785; cross-language numeric serialization requires agreement",
+    "Binary output size/execution budgets, authorized PDF-UA degradation/revalidation and internal scientific Markdown remain later increments"
+  ],
+  "open_decisions": [
+    "Agree envelope, provenance, revision semantics and cross-language digest encoding with Core #632/#908",
+    "Agree capability granularity, provider constraints, supported combinations, SDK bindings and compatibility window with #639/#804",
+    "Resolve the Docstruct block.children item-schema gap through its owner and an explicit compatibility decision",
+    "Agree localization, output limits, timeouts, budgets, supported retained-input recovery and rollout/rollback criteria",
+    "Define later authorized PDF-UA recovery/property revalidation and retain scientific DRBench Markdown separation"
+  ],
+  "outstanding_validations": [
+    "Existing PR CI; no CI result is claimed in this report",
+    "External review of this implementation revision and contract by the responsible owners",
+    "Real DOCX/PDF-UA renderers and independent accessibility/content/structure/provenance equivalence oracles",
+    "Core/SDK integration, full historical corpus, retained-input recovery, public adapter publication/failure side effects and release-wide acceptance"
+  ],
+  "delivery": {
+    "target": "Pull request from marceloakira/aep-256-contract-fixtures to develop",
+    "pr_payload": "Contract/gate summary, validation evidence and limitations are in the PR body; coordinator receives the PR link or publication failure payload",
+    "issue_256_closure": "Not requested; this is a first increment",
+    "excluded": ["Issue #255", "PR #261", "merges", "approvals", "issue creation/closure", "Project field changes"]
+  }
+}
