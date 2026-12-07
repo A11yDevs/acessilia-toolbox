@@ -21,6 +21,10 @@ named volumes when adopting this configuration on VM1.
   in the deployment inventory. The `34802e4` baseline and the future `v0.2.0`
   merge/tag build are distinct artifacts; do not label them equivalent without
   recorded evidence. Keep the tagged digest unset until it has been resolved.
+- Every registered provider states its `version`, and it must satisfy the
+  capability manifests (`docs/capability-model.md`, Provider versions, #190).
+  A custom provider file that omits it, or pins a version below a manifest's
+  minimum, now fails at startup with `configuration_error`.
 - The production registry omits unused Nougat and Audiveris providers and their
   services. All retained services have `*-production` names. No host ports are
   published, including the Toolbox API, sidecars, MinIO and Valkey.
@@ -33,6 +37,40 @@ named volumes when adopting this configuration on VM1.
   `VLM_MAX_CONCURRENCY=2`, matching the model's two parallel slots. The local
   Toolbox limit of four does not replace that shared global limit.
 
+## Fixed adapter identity migration
+
+Before promoting an image with the #211/#218 identity checks, migrate every
+externally maintained or mounted provider registry, even if the affected
+provider is not called. The full API and gateway reject an inconsistent fixed
+identity during startup; exact equality is intentional.
+
+| Provider | Legacy spelling | Required adapter identity |
+|---|---|---|
+| `pure-text`, `pure-code`, `pure-accessibility`, `pure-chem` | `1.0` | `1.0.0` |
+| `pure-media-inspect` | `1.1` | `1.1.0` |
+| `homr` | `0.1` | `0.1.0` |
+
+1. Inventory the actual `TOOLBOX_PROVIDERS_CONFIG` and mounted files in each
+   deployment. Back up the previous image digest and matching configuration
+   together. Do not replace credentials, endpoints or optional-provider choices.
+2. Set the exact identities above, including an omitted version. A descriptor
+   claiming another implementation version requires investigation, not silent
+   rewriting. Regenerate repository profile files with
+   `scripts/derive_providers_config.py`; migrate external files deliberately.
+3. In the candidate image and the intended environment, validate the actual
+   full-API capability/provider files with `catalogue.load_catalogue`. For a
+   gateway, validate registered fixed identities with
+   `check_catalogue(CapabilityRegistry([]), providers)`. These checks require no
+   sidecar probes and do not establish remote engine/model identity. Then verify
+   the intended REST/MCP or gateway service starts and run its acceptance checks.
+4. Record the configuration revision/hash, candidate image digest, startup and
+   acceptance evidence in the deployment inventory before reopening traffic.
+   Keep the previous image/configuration pair for rollback, and repeat startup
+   and acceptance checks after restoring that pair.
+
+Repository CI validates the committed configurations. Externally maintained
+production files require their own migration and verification before rollout.
+
 ## Prepare without starting services
 
 Run as the deployment user with Docker access, from a reviewed checkout:
@@ -42,7 +80,7 @@ umask 077
 mkdir -p /opt/acessilia/toolbox
 # New installation only: do not overwrite any existing file or credential.
 cp -n docker-compose.production.yml /opt/acessilia/toolbox/
-cp -n deploy/production/providers-config.yaml /opt/acessilia/toolbox/
+cp -n deploy/providers-config.default.yaml /opt/acessilia/toolbox/providers-config.yaml
 cp -n deploy/production/runtime.env.example /opt/acessilia/toolbox/.env
 cp -n deploy/production/deploy.env.example /opt/acessilia/toolbox/.deploy.env
 chmod 600 /opt/acessilia/toolbox/.env /opt/acessilia/toolbox/.deploy.env
@@ -112,6 +150,33 @@ restore, success cache, image pruning or volume deletion. To roll back, restore
 the previously approved configuration/image set and compatible persistent data
 from the offline backup when necessary; verify dependencies before reopening
 traffic. Never reopen direct model access as a rollback shortcut.
+
+## MinerU 4 sidecar migration
+
+The Toolbox adapter now calls MinerU 4's `/v1/file_parse` and `/v1/health`
+routes and expects `mineru-kit api-server --tier basic`. A MinerU 2.1 sidecar
+cannot serve those routes. The registry probes `/v1/health` instead of
+`/openapi.json`: MinerU 4 can still expose the OpenAPI document when
+`MINERU_API_ENABLE_FASTAPI_DOCS` is enabled, but optional documentation is not
+a protocol or readiness signal. Promote the Toolbox image,
+`deploy/providers-config.default.yaml` and `docker-compose.production.yml`
+together.
+
+- Re-pin `PRODUCTION_MINERU_IMAGE` to the digest of the MinerU 4.0.12 CPU image
+  approved for production. Do not reuse the 0.2.0 baseline digest: it is
+  MinerU 2.1.
+- The new cache layout is `mineru-models:/home/mineru/.mineru` plus the Hugging
+  Face cache. Existing ModelScope contents are unused; retain them until the
+  rollback window closes, and provision disk and network access because the
+  first start downloads the MinerU 4 models again.
+- The Compose service runs `mineru-kit api-server --tier basic`, uses
+  `MINERU_MODEL_SMALL_BACKEND=onnx` on CPU and probes `/v1/health`.
+- Run the normal suspended-traffic acceptance for structure extraction, layout
+  and OCR, including a partial page range. Health alone does not prove that the
+  models loaded.
+- Rollback requires the previous Toolbox image, the previous MinerU sidecar and
+  the previous provider registry together. Restoring only one side leaves an
+  incompatible protocol.
 
 ## Staging and BHS closure
 

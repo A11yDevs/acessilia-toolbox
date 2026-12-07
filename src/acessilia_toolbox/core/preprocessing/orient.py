@@ -194,3 +194,25 @@ def detect_and_orient_image(
         original_dimensions=original,
         oriented_dimensions=oriented,
     )
+
+
+def orientation_payload(
+    result: OrientationResult | None, *, include_confidence: bool = True
+) -> dict[str, Any] | None:
+    """Record the preprocessing decision so a rotated result stays auditable.
+
+    Provenance keeps the confidence; the cache identity leaves it out, since a
+    non-deterministic score would otherwise prevent every cache hit.
+    """
+    if result is None:
+        return None
+    payload: dict[str, Any] = {
+        "angle": result.angle,
+        "stage": result.stage,
+        "auto_rotated": result.auto_rotated,
+        "original_dimensions": list(result.original_dimensions),
+        "oriented_dimensions": list(result.oriented_dimensions),
+    }
+    if include_confidence:
+        payload["confidence"] = result.confidence
+    return payload

@@ -6,7 +6,6 @@ page fragments, and cleans up whitespace artifacts from extracted text.
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -14,7 +13,12 @@ from time import perf_counter
 from typing import Any
 
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
-from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
+from acessilia_toolbox.core.payload import decode_json_object
+from acessilia_toolbox.core.provider import (
+    ProviderDescriptor,
+    ProviderHealth,
+    require_implemented_version,
+)
 
 VERSION = "1.0.0"
 
@@ -207,7 +211,10 @@ def _postprocess_text(document: dict[str, Any]) -> dict[str, Any]:
 class PureTextProvider:
     """Pure-Python text postprocessing provider."""
 
+    implemented_version = VERSION
+
     def __init__(self, descriptor: ProviderDescriptor) -> None:
+        require_implemented_version(descriptor, self.implemented_version)
         self.descriptor = descriptor
 
     def execute(
@@ -223,7 +230,7 @@ class PureTextProvider:
         started_clock = perf_counter()
 
         params = dict(parameters or {})
-        document = json.loads(payload.decode("utf-8", errors="replace"))
+        document = decode_json_object(payload, capability=capability_id)
         result = _postprocess_text(document)
 
         completed_at = datetime.now(UTC)

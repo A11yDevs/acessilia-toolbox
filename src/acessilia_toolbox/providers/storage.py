@@ -7,6 +7,7 @@ core install light.
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -14,10 +15,12 @@ import shutil
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
-from typing import Any, BinaryIO, TypeVar, cast
+from typing import Any, BinaryIO, NoReturn, TypeVar, cast
 from urllib.parse import quote, unquote
 
 from acessilia_toolbox.core.artifact import ArtifactRef, ArtifactStore, shards
@@ -26,18 +29,67 @@ from acessilia_toolbox.core.errors import (
     ConfigurationError,
     InvalidInputError,
     ProviderUnavailableError,
+    ToolboxError,
 )
 from acessilia_toolbox.core.fingerprint import fingerprint_bytes, fingerprint_stream
 from acessilia_toolbox.core.input_memory import check_in_memory_size, read_in_memory
 from acessilia_toolbox.core.provider import ProviderDescriptor
+from acessilia_toolbox.providers.s3_errors import (
+    DIAGNOSTIC_CODES,
+    MISSING_CODES,
+    S3Failure,
+    classify,
+    error_fields,
+    is_service_error,
+)
 
 METADATA_SUFFIX = ".meta.json"
 LOG = logging.getLogger(__name__)
 T = TypeVar("T")
 _STORAGE_READY_CACHE_TTL_SECONDS = 5.0
 _STORAGE_READY_LOCK = threading.RLock()
-_STORAGE_READY_CACHE: dict[int, tuple[object, float, bool]] = {}
+_monotonic = time.monotonic
 FALLBACK_MODES = frozenset({"disabled", "local", "shared"})
+# Expected storage failures; invalid descriptors/arguments and programming errors propagate.
+_FILESYSTEM_WRITE_UNAVAILABLE = frozenset({
+    errno.EACCES, errno.EPERM, errno.EROFS, errno.ENOSPC, errno.EDQUOT,
+    errno.EIO, errno.ESTALE, errno.ENODEV, errno.ENXIO, errno.ENOENT, errno.ENOTDIR,
+    errno.ETIMEDOUT, errno.EMFILE, errno.ENFILE,
+    errno.EFBIG,
+    # Exclusive publication requires working link/lock/rename primitives.
+    errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.ENOLCK,
+})
+# Feature/operation restrictions may permit lock + atomic rename instead.
+_HARD_LINK_FALLBACK_ERRORS = frozenset({
+    errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EXDEV, errno.EPERM,
+})
+
+
+def _filesystem_write_unavailable(exc: BaseException) -> bool:
+    """One write-eligibility predicate for publication and readiness.
+
+    ``PermissionError``/``TimeoutError`` are recognized even without an errno,
+    matching the errors the write path actually encounters. Other ``OSError``
+    instances are eligible only for the documented errno set.
+    """
+    return isinstance(exc, (PermissionError, TimeoutError)) or (
+        isinstance(exc, OSError) and exc.errno in _FILESYSTEM_WRITE_UNAVAILABLE
+    )
+
+
+@dataclass(frozen=True)
+class StorageReadiness:
+    """One cached write evaluation; it makes no claim about artifact reads."""
+
+    ready: bool
+    write_backend: str | None = None
+    fallback_mode: str | None = None
+    unavailability_code: str | None = None
+    # Internal cached policy only; not part of StorageReadinessDetails on the wire.
+    _fallback_eligible: bool = False
+
+
+_STORAGE_READY_CACHE: dict[int, tuple[object, float, StorageReadiness]] = {}
 
 
 def _copy_bounded(source: BinaryIO, destination: BinaryIO, max_bytes: int) -> None:
@@ -53,30 +105,36 @@ def _atomic_write(target: Path, payload: bytes, *, exclusive: bool = False) -> N
     fd, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
     temporary = Path(name)
     try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
+        try:
+            # Keep raw-descriptor ownership even when fdopen fails to construct.
+            with os.fdopen(fd, "wb", closefd=False) as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+        finally:
+            os.close(fd)
         if exclusive:
             try:
                 os.link(temporary, target)
             except FileExistsError:
                 pass
-            except OSError:
+            except OSError as exc:
+                if exc.errno not in _HARD_LINK_FALLBACK_ERRORS:
+                    raise
                 # Keep the lock file: unlinking it could let concurrent writers
                 # lock different inodes. Closing it releases the advisory lock.
                 try:
                     import fcntl
-
-                    with target.with_name(target.name + ".lock").open("a+b") as lock:
-                        fcntl.flock(lock, fcntl.LOCK_EX)
-                        if not target.exists():
-                            temporary.replace(target)
-                except (ImportError, OSError) as exc:
+                except ImportError as import_error:
+                    LOG.warning("filesystem metadata lock support unavailable", exc_info=True)
                     raise ProviderUnavailableError(
                         "filesystem metadata publication requires hard links or "
                         "shared advisory locks and atomic rename"
-                    ) from exc
+                    ) from import_error
+                with target.with_name(target.name + ".lock").open("a+b") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    if not target.exists():
+                        temporary.replace(target)
         else:
             temporary.replace(target)
     finally:
@@ -105,9 +163,26 @@ class FilesystemArtifactStore:
         self, stream: BinaryIO, *, media_type: str = "application/octet-stream",
         filename: str | None = None,
     ) -> ArtifactRef:
+        # Initial input validation/hashing is separate from backend publication;
+        # input I/O failures here retain their existing classification.
         stream.seek(0)
         artifact_id = fingerprint_stream(stream)
         size = stream.tell()
+        try:
+            return self._publish(
+                stream, artifact_id, size, media_type=media_type, filename=filename
+            )
+        except OSError as exc:
+            if not _filesystem_write_unavailable(exc):
+                raise
+            LOG.warning("filesystem artifact write unavailable", exc_info=True)
+            raise ProviderUnavailableError("filesystem artifact storage is unavailable") from exc
+
+    def _publish(
+        self, stream: BinaryIO, artifact_id: str, size: int, *,
+        media_type: str, filename: str | None,
+    ) -> ArtifactRef:
+        """Publish one object and its metadata without rolling back shared content."""
         target = self._path(artifact_id)
         target.parent.mkdir(parents=True, exist_ok=True)
         valid = False
@@ -118,11 +193,14 @@ class FilesystemArtifactStore:
             fd, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
             temporary = Path(name)
             try:
-                stream.seek(0)
-                with os.fdopen(fd, "wb") as out:
-                    shutil.copyfileobj(stream, out, length=1024 * 1024)
-                    out.flush()
-                    os.fsync(out.fileno())
+                try:
+                    with os.fdopen(fd, "wb", closefd=False) as out:
+                        stream.seek(0)
+                        shutil.copyfileobj(stream, out, length=1024 * 1024)
+                        out.flush()
+                        os.fsync(out.fileno())
+                finally:
+                    os.close(fd)
                 temporary.replace(target)
             finally:
                 temporary.unlink(missing_ok=True)
@@ -241,14 +319,36 @@ class S3ArtifactStore:
                 )
                 break
             except Exception as exc:
-                response = getattr(exc, "response", None) or {}
-                code = response.get("Error", {}).get("Code")
-                if code in {"PreconditionFailed", "412"}:
-                    return self.stat(artifact_id)
-                if code in {"ConditionalRequestConflict", "409"} and attempt < 2:
+                if not is_service_error(exc):
+                    raise self._failure(exc, "write") from exc
+                classified = classify(exc)
+                if classified.kind == "precondition":
+                    # Another publisher won the conditional write. Return its
+                    # metadata; if it disappeared in between, keep the bounded
+                    # publication race inside the write context.
+                    try:
+                        return self.stat(artifact_id)
+                    except ArtifactNotFoundError as missing:
+                        if attempt < 2:
+                            continue
+                        # The bounded race is exhausted: keep the write error,
+                        # but leave one sanitized diagnostic for readiness.
+                        self._log_failure(exc, "write", classified)
+                        raise ProviderUnavailableError(
+                            "object storage write failed"
+                        ) from missing
+                    except ProviderUnavailableError as unavailable:
+                        raise ProviderUnavailableError(
+                            "object storage write failed"
+                        ) from unavailable
+                    except ToolboxError as permanent:
+                        # Preserve configuration/rejection/internal
+                        # classification, but describe the attempted write.
+                        raise type(permanent)("object storage write failed") from permanent
+                if classified.kind == "conflict" and attempt < 2:
                     time.sleep(0.05 * (attempt + 1))
                     continue
-                raise ProviderUnavailableError(f"object storage write failed: {exc}") from exc
+                raise self._failure(exc, "write", classified) from exc
         return ArtifactRef(
             artifact_id=artifact_id,
             media_type=media_type,
@@ -259,79 +359,119 @@ class S3ArtifactStore:
         )
 
     def copy_to(self, artifact_id: str, destination: BinaryIO, *, max_bytes: int) -> None:
+        key = self._key(artifact_id)
         try:
-            response = self._client.get_object(Bucket=self.bucket, Key=self._key(artifact_id))
-            source = response["Body"]
-            try:
+            response = self._client.get_object(Bucket=self.bucket, Key=key)
+            with self._response_body(response["Body"]) as source:
                 _copy_bounded(source, destination, max_bytes)
-            finally:
-                close = getattr(source, "close", None)
-                if callable(close):
-                    close()
         except InvalidInputError:
             raise
         except Exception as exc:
             self._raise_read_error(exc, artifact_id)
 
     def get(self, artifact_id: str) -> bytes:
+        key = self._key(artifact_id)
         try:
-            response = self._client.get_object(Bucket=self.bucket, Key=self._key(artifact_id))
-            body: bytes = response["Body"].read()
+            response = self._client.get_object(Bucket=self.bucket, Key=key)
+            with self._response_body(response["Body"]) as source:
+                body: bytes = source.read()
         except Exception as exc:
             self._raise_read_error(exc, artifact_id)
         return body
 
     def exists(self, artifact_id: str) -> bool:
+        key = self._key(artifact_id)
         try:
-            self._client.head_object(Bucket=self.bucket, Key=self._key(artifact_id))
+            self._client.head_object(Bucket=self.bucket, Key=key)
         except Exception as exc:
             if self._is_missing(exc):
                 return False
-            raise ProviderUnavailableError(f"object storage lookup failed: {exc}") from exc
+            raise self._failure(exc, "lookup") from exc
         return True
 
     def stat(self, artifact_id: str) -> ArtifactRef:
+        key = self._key(artifact_id)
         try:
             head: dict[str, Any] = self._client.head_object(
-                Bucket=self.bucket, Key=self._key(artifact_id)
+                Bucket=self.bucket, Key=key
+            )
+            return ArtifactRef(
+                artifact_id=artifact_id,
+                media_type=head.get("ContentType", "application/octet-stream"),
+                size=int(head.get("ContentLength", 0)),
+                uri=f"s3://{self.bucket}/{key}",
+                storage_backend=self.backend,
+                filename=(
+                    unquote(head["Metadata"]["filename-utf8"])
+                    if "filename-utf8" in (head.get("Metadata") or {})
+                    else (head.get("Metadata") or {}).get("filename")
+                ),
             )
         except Exception as exc:
-            self._raise_read_error(exc, artifact_id)
-        return ArtifactRef(
-            artifact_id=artifact_id,
-            media_type=head.get("ContentType", "application/octet-stream"),
-            size=int(head.get("ContentLength", 0)),
-            uri=f"s3://{self.bucket}/{self._key(artifact_id)}",
-            storage_backend=self.backend,
-            filename=(
-                unquote(head["Metadata"]["filename-utf8"])
-                if "filename-utf8" in (head.get("Metadata") or {})
-                else (head.get("Metadata") or {}).get("filename")
-            ),
-        )
+            self._raise_read_error(exc, artifact_id, operation="lookup")
 
     def _key(self, artifact_id: str) -> str:
         return "objects/" + "/".join(shards(artifact_id))
 
-    @staticmethod
-    def _is_missing(exc: Exception) -> bool:
-        response = getattr(exc, "response", None)
-        if not isinstance(response, dict):
+    @classmethod
+    def _is_missing(cls, exc: Exception) -> bool:
+        if not is_service_error(exc):
             return False
-        error = response.get("Error")
-        return isinstance(error, dict) and str(error.get("Code")) in {
-            "404",
-            "NoSuchKey",
-            "NotFound",
-        }
+        code, _ = error_fields(exc)
+        return code in MISSING_CODES
 
     @classmethod
-    def _raise_read_error(cls, exc: Exception, artifact_id: str) -> None:
+    def _log_failure(
+        cls, exc: Exception, operation: str, classified: S3Failure | None = None,
+    ) -> None:
+        # Never copy driver text/tracebacks, even when the cause remains chained.
+        if classified is None:
+            classified = classify(exc)
+        code, status = error_fields(exc) if is_service_error(exc) else (None, None)
+        safe_code = code if code in DIAGNOSTIC_CODES else "unclassified"
+        LOG.warning(
+            "object storage %s failed (%s; kind=%s; code=%s; status=%s)",
+            operation, type(exc).__name__, classified.kind, safe_code,
+            status if status is not None else "unknown",
+        )
+
+    @classmethod
+    def _failure(
+        cls, exc: Exception, operation: str, classified: S3Failure | None = None,
+    ) -> ToolboxError:
+        if classified is None:
+            classified = classify(exc)
+        cls._log_failure(exc, operation, classified)
+        return classified.error_type(f"object storage {operation} failed")
+
+    @contextmanager
+    def _response_body(self, source: Any) -> Iterator[Any]:
+        """Close owned response bodies without hiding the primary failure."""
+        failed = False
+        try:
+            yield source
+        except BaseException:
+            failed = True
+            raise
+        finally:
+            close = getattr(source, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception as exc:
+                    if not failed:
+                        raise
+                    self._log_failure(exc, "close")
+
+    @classmethod
+    def _raise_read_error(
+        cls, exc: Exception, artifact_id: str, *, operation: str = "read",
+    ) -> NoReturn:
         if cls._is_missing(exc):
             raise ArtifactNotFoundError(
                 f"unknown artifact {artifact_id}", artifact_id=artifact_id
             ) from exc
-        raise ProviderUnavailableError(f"object storage read failed: {exc}") from exc
+        raise cls._failure(exc, operation) from exc
 
 
 class FailoverArtifactStore:
@@ -339,7 +479,9 @@ class FailoverArtifactStore:
 
     ``shared`` declares a backup visible to every replica. ``local`` is for
     single-instance deployments and offers no cross-host availability.
-    ``disabled`` preserves backup reads but propagates primary write failures.
+    ``disabled`` propagates primary write failures but still serves backup reads
+    for missing objects and classified availability failures; permanent
+    configuration, rejection and internal failures stop reads and writes.
     """
 
     backend = "failover"
@@ -473,18 +615,18 @@ def load_metadata(path: Path) -> dict[str, Any]:
 
 
 def storage_ready(store: ArtifactStore | None) -> bool:
-    """Check storage without loading payloads, caching results for five seconds.
+    """Whether the effective storage policy permits writes, cached for five seconds."""
+    return storage_readiness(store).ready
 
-    A failover store is ready when either backend can serve writes. If only the
-    fallback is available, readiness remains successful and logs the degraded
-    primary so operators can distinguish failover from full health.
-    """
+
+def storage_readiness(store: ArtifactStore | None) -> StorageReadiness:
+    """Evaluate write availability and its diagnosis together, including failures."""
     if store is None:
         LOG.warning("storage readiness failed: no artifact store is configured")
-        return False
+        return StorageReadiness(False, unavailability_code="not_configured")
 
     with _STORAGE_READY_LOCK:
-        now = time.monotonic()
+        now = _monotonic()
         cached = _STORAGE_READY_CACHE.get(id(store))
         if cached is not None and cached[0] is store:
             checked_at, result = cached[1], cached[2]
@@ -492,44 +634,74 @@ def storage_ready(store: ArtifactStore | None) -> bool:
                 return result
 
         try:
-            result = _storage_ready_uncached(store)
-        except Exception:
-            LOG.warning(
-                "storage readiness probe failed for backend %s",
-                getattr(store, "backend", type(store).__name__),
-                exc_info=True,
+            result = _storage_readiness_uncached(store)
+        except Exception as exc:
+            if isinstance(store, S3ArtifactStore):
+                # _failure() already emitted the single classified driver
+                # diagnostic for normalized errors. An exception escaping the
+                # normalizer still gets one sanitized line, never a traceback.
+                if not isinstance(exc, ToolboxError):
+                    store._log_failure(exc, "readiness")
+            else:
+                LOG.warning(
+                    "storage readiness probe failed for backend %s",
+                    getattr(store, "backend", type(store).__name__),
+                    exc_info=True,
+                )
+            result = StorageReadiness(
+                False,
+                fallback_mode=(
+                    store.fallback_mode if isinstance(store, FailoverArtifactStore) else None
+                ),
+                unavailability_code="write_unavailable",
+                _fallback_eligible=(
+                    isinstance(exc, ProviderUnavailableError)
+                    or (isinstance(store, FilesystemArtifactStore)
+                        and _filesystem_write_unavailable(exc))
+                ),
             )
-            result = False
 
-        _STORAGE_READY_CACHE[id(store)] = (store, time.monotonic(), result)
+        _STORAGE_READY_CACHE[id(store)] = (store, _monotonic(), result)
         for key, entry in tuple(_STORAGE_READY_CACHE.items()):
             if now - entry[1] >= _STORAGE_READY_CACHE_TTL_SECONDS * 12:
                 _STORAGE_READY_CACHE.pop(key, None)
         return result
 
 
-def _storage_ready_uncached(store: ArtifactStore) -> bool:
+def _storage_readiness_uncached(store: ArtifactStore) -> StorageReadiness:
     if isinstance(store, FailoverArtifactStore):
-        primary_ready = storage_ready(store.primary)
-        fallback_ready = storage_ready(store.fallback)
-        if not primary_ready and fallback_ready:
-            LOG.warning(
-                "primary artifact storage is unavailable; readiness is served by fallback"
-            )
-        return primary_ready or fallback_ready
+        primary = storage_readiness(store.primary)
+        if primary.ready:
+            return StorageReadiness(True, primary.write_backend, store.fallback_mode)
+        eligible = primary._fallback_eligible
+        if eligible and store.fallback_mode in {"local", "shared"}:
+            fallback = storage_readiness(store.fallback)
+            if fallback.ready:
+                LOG.warning(
+                    "primary artifact storage is unavailable; readiness is served by fallback"
+                )
+                return StorageReadiness(True, fallback.write_backend, store.fallback_mode)
+            eligible = fallback._fallback_eligible
+        return StorageReadiness(
+            False, fallback_mode=store.fallback_mode, unavailability_code="write_unavailable",
+            _fallback_eligible=eligible,
+        )
     if isinstance(store, FilesystemArtifactStore):
         fd, path = tempfile.mkstemp(dir=store.root)
         os.close(fd)
         os.unlink(path)
-        return True
+        return StorageReadiness(True, store.backend)
     if isinstance(store, S3ArtifactStore):
-        store._client.head_bucket(Bucket=store.bucket)
+        try:
+            store._client.head_bucket(Bucket=store.bucket)
+        except Exception as exc:
+            raise store._failure(exc, "readiness") from exc
         # A fixed, immutable probe checks write permission on a cache miss
         # without accumulating objects or requiring DeleteObject permission.
         store.put(b"acessilia-toolbox readiness probe\n")
-        return True
+        return StorageReadiness(True, store.backend)
     LOG.warning(
         "storage readiness is unsupported for backend %s",
         getattr(store, "backend", type(store).__name__),
     )
-    return False
+    return StorageReadiness(False, unavailability_code="probe_unsupported")

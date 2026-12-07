@@ -24,7 +24,12 @@ services:
       - "${TOOLBOX_PORT:-8002}:8002"
     environment:
       TOOLBOX_PORT: 8002
-      TOOLBOX_PROVIDERS_CONFIG: /app/providers-config.yaml
+      # Every provider except the optional sidecars (scripts/derive_providers_config.py).
+      # Set TOOLBOX_COMPOSE_PROVIDERS_CONFIG to the file matching the enabled
+      # profiles (docs/installation.md). A Compose-only name on purpose: .env sets
+      # TOOLBOX_PROVIDERS_CONFIG for runs outside Docker, and interpolating it
+      # here would load the full file whatever the profiles say.
+      TOOLBOX_PROVIDERS_CONFIG: ${TOOLBOX_COMPOSE_PROVIDERS_CONFIG:-/app/deploy/providers-config.default.yaml}
       DOCLING_SERVE_URL: ${DOCLING_SERVE_URL:-http://docling-serve:5001}
       # mineru-api listens on 8000 inside its container; MINERU_SERVE_PORT only
       # maps that port on the host, so the service-to-service URL must use 8000.
@@ -43,6 +48,7 @@ services:
       PDF_UA_RENDER_URL: ${PDF_UA_RENDER_URL:-http://pdf-ua-render:5007}
       VERAPDF_VALIDATE_URL: ${VERAPDF_VALIDATE_URL:-http://verapdf-validate:5008}
       MATH_SPEECH_URL: ${MATH_SPEECH_URL:-http://math-speech:5009}
+      PIPER_TTS_URL: ${PIPER_TTS_URL:-http://piper-tts:5012}
       VLM_SERVE_URL: ${VLM_SERVE_URL:-}
       VLM_API_KEY: ${VLM_API_KEY:-}
     env_file:
@@ -63,7 +69,7 @@ services:
   # ── Providers ────────────────────────────────────────────────────
   docling-serve:
     restart: unless-stopped
-    image: ${DOCLING_SERVE_IMAGE:-ghcr.io/docling-project/docling-serve-cpu:v1.32.0}
+    image: ${DOCLING_SERVE_IMAGE:-ghcr.io/docling-project/docling-serve-cpu:v1.37.0}
     container_name: docling-serve-staging
     ports:
       - "127.0.0.1:${DOCLING_SERVE_PORT:-5001}:5001"
@@ -83,9 +89,9 @@ services:
       retries: 30
       start_period: 60s
 
-  # MinerU document parsing (CPU pipeline backend), built by CI from
+  # MinerU document parsing (CPU Basic tier), built by CI from
   # docker/mineru-cpu.Dockerfile (MinerU publishes no pre-built images). On a
-  # GPU host, build with scripts/build-mineru-image.sh (vllm variant), set
+  # GPU host, build with scripts/build-mineru-image.sh (gpu-basic variant), set
   # MINERU_SERVE_IMAGE and add `deploy.resources.reservations.devices`.
   mineru-serve:
     restart: unless-stopped
@@ -93,17 +99,17 @@ services:
     mem_limit: ${MINERU_MEMORY_LIMIT:-0}
     image: ${MINERU_SERVE_IMAGE:-ghcr.io/a11ydevs/acessilia-toolbox-mineru:${TRACK_TAG:-develop}}
     container_name: mineru-serve-staging
-    entrypoint: ["mineru-api", "--host", "0.0.0.0", "--port", "8000"]
+    entrypoint: ["mineru-kit", "api-server", "--host", "0.0.0.0", "--port", "8000", "--tier", "basic"]
     ports:
       - "127.0.0.1:${MINERU_SERVE_PORT:-5002}:8000"
     environment:
-      MINERU_DEVICE_MODE: ${MINERU_DEVICE_MODE:-cpu}
+      MINERU_MODEL_SMALL_BACKEND: ${MINERU_MODEL_SMALL_BACKEND:-onnx}
       HF_HOME: /home/mineru/.cache/huggingface
     volumes:
-      - mineru-models:/home/mineru/.cache/modelscope
+      - mineru-models:/home/mineru/.mineru
       - mineru-huggingface:/home/mineru/.cache/huggingface
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/openapi.json')"]
+      test: ["CMD", "python3", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/v1/health')"]
       interval: 15s
       timeout: 5s
       retries: 20
@@ -114,6 +120,9 @@ services:
   # (POST /convert multipart -> MusicXML). Built by CI from
   # docker/audiveris-serve.Dockerfile.
   audiveris-serve:
+    # Optional (#108): started only with the "music" profile, together with
+    # the matching TOOLBOX_COMPOSE_PROVIDERS_CONFIG (docs/installation.md).
+    profiles: ["music"]
     image: ${AUDIVERIS_SERVE_IMAGE:-ghcr.io/a11ydevs/acessilia-toolbox-audiveris-serve:${TRACK_TAG:-develop}}
     container_name: audiveris-serve-staging
     ports:
@@ -129,6 +138,9 @@ services:
   # Nougat visual document transcription service (LaTeX math/tables).
   # Built by CI from docker/nougat-cpu.Dockerfile.
   nougat-serve:
+    # Optional (#108): started only with the "nougat" profile, together with
+    # the matching TOOLBOX_COMPOSE_PROVIDERS_CONFIG (docs/installation.md).
+    profiles: ["nougat"]
     image: ${NOUGAT_SERVE_IMAGE:-ghcr.io/a11ydevs/acessilia-toolbox-nougat:${TRACK_TAG:-develop}}
     container_name: nougat-serve-staging
     ports:
@@ -271,6 +283,21 @@ services:
       timeout: 5s
       retries: 10
 
+  piper-tts:
+    image: ${PIPER_TTS_IMAGE:-ghcr.io/a11ydevs/acessilia-toolbox-piper-tts:${TRACK_TAG:-develop}}
+    container_name: piper-tts-staging
+    ports:
+      - "127.0.0.1:${PIPER_TTS_PORT:-5012}:5012"
+    volumes:
+      - piper-models:/models
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:5012/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    restart: unless-stopped
+
       # ── One-shot bucket init ──────────────────────────────────────
   minio-init:
     image: ${MINIO_IMAGE:-cgr.dev/chainguard/minio@sha256:4cf4831a2bbcf13ddca09c1cbcc9faff716dd3c4247e0babc32864b8ee8e0034}
@@ -298,4 +325,5 @@ volumes:
   minio-data:
   nougat-models:
   nougat-torch-models:
+  piper-models:
   valkey-data:

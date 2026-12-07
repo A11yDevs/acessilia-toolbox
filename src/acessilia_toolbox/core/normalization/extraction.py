@@ -36,3 +36,5 @@ class ExtractionResult:
     version: str
     configuration: dict[str, Any] = field(default_factory=dict)
     outputs: tuple[BinaryOutput, ...] = ()
+    version_verified: bool = True
+    reported_components: dict[str, str] | None = None

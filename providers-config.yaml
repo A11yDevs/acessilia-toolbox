@@ -1,6 +1,6 @@
 providers:
   - id: docling
-    version: "1.32"
+    version: "1.37.0"
     transport: http
     endpoint: ${DOCLING_SERVE_URL}
     health_path: /health
@@ -20,7 +20,7 @@ providers:
       table_mode: accurate
 
   - id: docling-layout
-    version: "1.32"
+    version: "1.37.0"
     transport: http
     endpoint: ${DOCLING_SERVE_URL}
     health_path: /health
@@ -59,7 +59,7 @@ providers:
       - application/pdf
 
   - id: docling-math
-    version: "1.32"
+    version: "1.37.0"
     transport: http
     endpoint: ${DOCLING_SERVE_URL}
     health_path: /health
@@ -211,7 +211,7 @@ providers:
       table_hint_chars: 3000
 
   - id: docling-ocr
-    version: "1.32"
+    version: "1.37.0"
     transport: http
     endpoint: ${DOCLING_SERVE_URL}
     health_path: /health
@@ -224,12 +224,20 @@ providers:
       - image/tiff
       - application/pdf
 
+  # MinerU 4 sidecar (`mineru-kit api-server --tier basic`): basic tier runs
+  # small-model layout, OCR, table HTML and equation recognition. To keep
+  # document.structure.extract structural (#169), the adapter defaults
+  # formula_enable to false (preserving formula regions without basic-tier
+  # LaTeX so specialized math.recognize providers compete); table_enable stays
+  # true until #170.
   - id: mineru
-    version: "2.1"
+    version: "4.0.12"
     transport: http
     endpoint: ${MINERU_SERVE_URL}
-    health_path: /openapi.json
+    health_path: /v1/health
     timeout_seconds: 600
+    config:
+      tier: basic
     capabilities:
       - document.structure.extract
     media_types:
@@ -239,11 +247,13 @@ providers:
       - image/tiff
 
   - id: mineru-layout
-    version: "2.1"
+    version: "4.0.12"
     transport: http
     endpoint: ${MINERU_SERVE_URL}
-    health_path: /openapi.json
+    health_path: /v1/health
     timeout_seconds: 600
+    config:
+      tier: basic
     capabilities:
       - document.layout.analyze
     media_types:
@@ -253,11 +263,13 @@ providers:
       - image/tiff
 
   - id: mineru-ocr
-    version: "2.1"
+    version: "4.0.12"
     transport: http
     endpoint: ${MINERU_SERVE_URL}
-    health_path: /openapi.json
+    health_path: /v1/health
     timeout_seconds: 600
+    config:
+      tier: basic
     capabilities:
       - document.ocr
     media_types:
@@ -267,15 +279,33 @@ providers:
       - application/pdf
 
   - id: pure-code
-    version: "1.0"
+    version: "1.0.0"
     transport: in_process
     capabilities:
       - code.normalize
     media_types:
       - text/plain
 
+  - id: docstruct-repetition
+    version: "1.0.0"
+    transport: in_process
+    timeout_seconds: 5
+    capabilities:
+      - document.text.guard_repetition
+    media_types:
+      - application/json
+
+  - id: docstruct-text
+    version: "1.0.0"
+    transport: in_process
+    timeout_seconds: 5
+    capabilities:
+      - document.text.normalize
+    media_types:
+      - application/json
+
   - id: pure-text
-    version: "1.0"
+    version: "1.0.0"
     transport: in_process
     capabilities:
       - text.postprocess
@@ -283,7 +313,7 @@ providers:
       - application/json
 
   - id: pure-media-inspect
-    version: "1.1"
+    version: "1.1.0"
     transport: in_process
     capabilities:
       - media.inspect
@@ -297,7 +327,7 @@ providers:
       - text/html
 
   - id: pure-accessibility
-    version: "1.0"
+    version: "1.0.0"
     transport: in_process
     capabilities:
       - accessibility.mark
@@ -321,8 +351,39 @@ providers:
       - application/json
       - text/plain
 
+  # edge-tts: cloud-based neural TTS via Microsoft Edge speech service.
+  # Provides 1:1 parity with the legacy core executor (Acessilia #73).
+  - id: edge-tts
+    version: "6.1"
+    transport: in_process
+    timeout_seconds: 300
+    capabilities:
+      - audio.synthesize
+    media_types:
+      - text/plain
+      - text/markdown
+    config:
+      default_voice: pt-BR-FranciscaNeural
+      default_language: pt-BR
+
+  # piper-tts: local offline neural TTS via Piper sidecar container (HTTP).
+  - id: piper-tts
+    version: "1.2"
+    transport: http
+    endpoint: ${PIPER_TTS_URL:-http://piper-tts:5012}
+    health_path: /health
+    timeout_seconds: 300
+    capabilities:
+      - audio.synthesize
+    media_types:
+      - text/plain
+      - text/markdown
+    config:
+      default_voice: pt_BR-faber-medium
+      default_language: pt-BR
+
   - id: pure-chem
-    version: "1.0"
+    version: "1.0.0"
     transport: in_process
     capabilities:
       - chem.convert
@@ -331,7 +392,7 @@ providers:
       - text/plain
 
   - id: docling-chem
-    version: "1.32"
+    version: "1.37.0"
     transport: http
     endpoint: ${DOCLING_SERVE_URL}
     health_path: /health
@@ -344,7 +405,7 @@ providers:
       - image/tiff
 
   - id: homr
-    version: "0.1"
+    version: "0.1.0"
     transport: in_process
     capabilities:
       - music.omr

@@ -90,9 +90,9 @@ output:
 
 execution:
   deterministic: true    # same input → same output?
-  idempotent: true       # safe to repeat without side effects?
+  idempotent: true       # no effect beyond the first execution if repeated?
   cacheable: true        # may be stored in cache?
-  timeout_hint_seconds: 600
+  timeout_hint_seconds: 600  # expected duration; a hint, not the client's timeout
 
 semantics:
   requires:
@@ -124,6 +124,132 @@ providers:
     media_types:
       - application/pdf
 ```
+
+### Provider versions
+
+Since #190 (`acessilia_toolbox/catalogue.py`), the provider versions are
+checked when the catalogue is built. The REST app, the MCP server, the CLI
+(`execute` and `dataset`), the snapshot recorder and the contract export all
+check them. The listing commands do not, so they can still inspect a broken
+configuration. An inconsistent configuration does not start: the
+`configuration_error` names every disagreement.
+
+Gateway mode also checks registered fixed adapter identities at startup. It
+uses no capability manifests, so this check does not validate manifest version
+constraints or query a remote VLM. It does not construct adapters or create an
+executor, artifact store or cache.
+
+- **Constraint grammar** of a manifest binding (`providers[].version`):
+  - `1.32+` is a dotted numeric minimum;
+  - `1.0.0` is a dotted numeric exact version, compared numerically (`1.0` equals `1.0.0`);
+  - `1.2b` is a literal exact version, compared as text.
+
+  Anything else (`>=1.0`, `1.0++`, `1..0`, `1.0b+`, an empty string) is a malformed constraint. It is reported whether or not the provider is registered.
+- **Descriptors must state their version.** A registered provider must satisfy its binding. A descriptor without `version` (`unknown`) cannot. This is a behaviour change: a custom provider file that omitted the version of a pinned provider no longer starts.
+- **Fixed implementations.** An adapter that reports a fixed version in the
+  provenance (`implemented_version`) only accepts that exact descriptor text:
+  `1.0` and `1.0.0` satisfy the same numeric constraint but are different
+  published identities. The text-batch providers, `pure-text`, `pure-code`,
+  `pure-accessibility`, `pure-chem`, `pure-media-inspect` and `homr` declare it.
+  Custom files use `1.0.0` for the four pure text/code/accessibility/chemistry
+  adapters, `1.1.0` for media inspection and `0.1.0` for homr.
+  These identify adapter implementations; `HOMR_ADAPTER_VERSION` (`0.1.0`)
+  stays distinct from the optional `homr` engine/model identity (#224),
+  which `HomrProvider.versions()` reports separately under `homr.engine`
+  (installed distribution metadata) and `homr.model` (memoized SHA-256
+  digest of local checkpoints inside the installed `homr` package root, or
+  `unknown`/`unavailable` without starting inference or downloading
+  weights). Directory scanning is a conservative local approximation
+  (`homr` exposes no static checkpoint manifest API): any inaccessible
+  package root, enumeration error, symlinked subdirectory or weight file,
+  or mid-read file mutation aborts to `unknown` so a partial digest is
+  never published, and an unverified engine or model identity bypasses
+  cache reuse and writes.
+  All registered adapters declare an explicit `version_policy` (`fixed`,
+  `verified`, or `declared`) so the executor never guesses reliability from
+  arbitrary strings.
+  All providers remain available; lifecycle/deprecation decisions remain #108.
+  Follow the [deployment migration checklist](production-deployment.md#fixed-adapter-identity-migration)
+  before promoting an image with this policy, including externally mounted files.
+- **Runtime version verification and reliability policies (#210).**
+  The executor distinguishes three identities: the **declared** version in
+  `providers-config.yaml`, the **queried** version read from the adapter's
+  existing version probe before cache lookup, and the **reported** version
+  returned by the execution result. Startup never requires remote sidecars
+  to be reachable and adds no new probes.
+  - **Reliability classes:**
+    - `fixed`: in-process adapters with `implemented_version` (`pure-*`,
+      `docstruct-*`, `homr`).
+    - `verified`: adapters that probe a live remote service or installed
+      runtime via `reported_versions()` (`docling*`, `mineru*`, `audiveris`,
+      `nougat`, `math-speech`, `pandoc-pdf-ua`, `pandoc-docx`, `verapdf`,
+      `rapid-latex-ocr`, `pp-formulanet`, `teleocr`, `rapidocr-orient`,
+      `edge-tts`, `piper-tts`). For `math.convert` with
+      `direction=mathml-to-latex`, `MathSpeechProvider` runs in-process
+      and reports `MATHML_TO_LATEX_VERSION` independently of the remote
+      sidecar. For `piper-tts`, synthesis response headers
+      (`X-Piper-Version`, `X-Piper-Engine`) are authoritative post-execution
+      evidence compared canonically against `/version`'s `piper` and
+      `engine` fields while `effective_options` binds the resolved voice and
+      language into the cache key. For `rapidocr-orient`, direct
+      `image.page.orient` executions probe `/version` live (uncached) before
+      and after inference, while optional `auto_rotate` preprocessing retains
+      TTL-memoized `versions()` so transient `/version` outages do not churn
+      primary extractor caches.
+    - `declared`: explicit operational policy for adapters whose backend
+      interface exposes no verifiable runtime digest (`qwen3-vl-8b` /
+      OpenAI-compatible VLM weights pinned by operator config, `pymupdf-pdf`,
+      and `dataset-*`). Declared versions are explicitly tagged in the cache
+      key (`version_trust="declared"`) and never silently presented as live
+      remote verification; surfacing `version_trust` in the public
+      `ExecutionProvenance` schema remains tracked in `#210` for Core/SDK
+      coordination.
+  - **Pre- and post-execution enforcement:** when a reliable version is
+    obtained, the executor checks it against all manifest constraints for
+    that provider before reading the cache and again after execution before
+    caching or returning, refusing violations with `ProviderExecutionError`
+    (`502`) and malformed programmatic constraints with `ConfigurationError`.
+  - **Mid-flight version or component drift:** if a remote provider's
+    version or any adapter's reported component/model versions (e.g.,
+    Docling packages, TeleOCR `model_revision`, `homr` checkpoints, or
+    Piper headers) change between pre-execution query and execution result,
+    incompatible versions are refused and compatible changes skip writing
+    under the pre-execution cache key while recording the post-execution
+    component versions in `ExecutionProvenance.model_versions`.
+  - **Unavailable or unknown probes:** when a live probe fails, returns
+    stale-after-failure data (e.g., `rapidocr-orient`), or yields a blank,
+    non-string, or sentinel (`unknown`/`unavailable`/`none`) value, cache
+    reads and writes are bypassed and both `ExecutionProvenance.provider_version`
+    and normalized `document.extractor.version` (including the stored JSON
+    artifact) record `unknown` rather than presenting `descriptor.version`
+    as proof. Note that during a sidecar outage this intentionally turns
+    potential cache hits into live provider errors (`503`) rather than
+    serving unverified cached results.
+  - **Cache domain separation and rolling-deployment limits:** cache keys
+    include `version_trust` (and `provider_options` for Docling/MinerU),
+    isolating new verified entries from legacy pre-#210 entries (leaving old
+    entries orphaned on upgrade), and `read_cached()` validates restored
+    provenance versions and component versions before serving a hit. For
+    sidecars queried via a separate `/version` endpoint after inference
+    (such as Docling), consistency under rolling deployments or load
+    balancers remains best effort until endpoints attach version metadata
+    directly to inference responses.
+- **Unregistered and undeclared providers.**
+  - A binding whose provider is not registered, such as an optional sidecar that is off, is not checked.
+  - A registered provider that implements a capability its manifest does not declare stays executable and listed, by design (`providers` versus `declared_providers`). No constraint applies to it.
+- **Binding semantics and remaining limits (#210).**
+  - Bindings in `ProviderRegistry.resolve()` and `contract/toolbox-contract.json`
+    are **per capability id**, not per capability version, while the static
+    catalogue check validates every registered provider against every
+    manifest version that declares it (so incompatible constraints across
+    two versions of one capability cannot share one provider descriptor).
+    Whether bindings should become per capability version or constrain
+    undeclared providers remains tracked in #210.
+  - `contract/toolbox-contract.json` publishes provider ids, not provider
+    versions or constraints (contract publication requires coordinated
+    SDK/Core evolution in #210). The check guarantees only that the
+    contract is never exported from an inconsistent configuration.
+  - Consumers keep validating the versions they pin; the Acessilia SDK checks the provenance.
 
 ---
 
@@ -183,6 +309,120 @@ python scripts/export_contract.py
 It rewrites `contract/toolbox-contract.json` from `capabilities/` and
 `providers-config.yaml`. In each capability entry, `providers` lists the
 providers registered for the capability id, not for a specific version.
+
+#### Published binding data
+
+Each capability entry also carries the version's `input`, `output` and
+`execution` blocks, with the public field names (`schema`) and every default
+filled in. `GET /v1/capabilities`, `GET /v1/capabilities/{id}` and the MCP
+resource `acessilia://capabilities` publish the same blocks, from the same
+projection (`CapabilityManifest.binding_data`), and
+`tests/unit/test_binding_data.py` checks that the three agree for every
+version. In the REST catalogue, the older flat fields keep their meaning:
+`media_types` is the **input** media types, and `input_schema`,
+`output_schema`, `deterministic` and `cacheable` repeat the blocks.
+
+What each field promises:
+
+| Field | Promise |
+|---|---|
+| `execution.idempotent` | Repeating the same operation has no effect beyond the first execution. It is neither determinism nor cacheability: `dataset.sync` is idempotent, not deterministic and not cacheable. Publishing it implements no deduplication and no exactly-once execution. |
+| `execution.deterministic` | The same logical input, parameters, provider implementation and effective configuration give the same logical output. Request ids, timestamps and durations are operational provenance, outside this promise. |
+| `execution.cacheable` | The Toolbox may reuse a previous successful result with the same execution cache key. This permission does not imply determinism. |
+| `execution.timeout_hint_seconds` | The expected duration. A hint for clients, not a timeout they must use. |
+| `output.by_reference` | The result is a binary in the artifact store, returned by id. |
+| `output.media_types` | For a by-reference output, the media types of the referenced binary (`pdf.render@2`: `image/png`). |
+
+Execution flags describe the public capability across its supported providers,
+not the behavior of a preferred deployment. Authors must use the weakest
+guarantee that all supported implementations and accepted inputs can keep.
+Idempotency concerns repeated effects, not identical returned bytes: producing
+another immutable result is distinct from repeating a user-facing workflow or
+another semantic side effect. The flags neither authorize retries nor implement
+deduplication; Core and SDK own recovery decisions.
+
+The execution cache key includes capability id/version, provider id/version,
+the effective input fingerprint, parameters, component/model versions, filename,
+media type, language and preprocessing. It is distinct from
+[operation identity](operation-identity.md), which binds retries and includes
+`no_cache`. On cacheable capabilities, `no_cache` skips execution-cache reads;
+a successful execution still writes its result. It does not disable adapter
+caches or force an uncached upstream response.
+
+`execution.cacheable` governs the executor cache only. DatasetAdapter separately
+keeps five-minute metadata entries for `list`, `describe`, `list_splits` and
+`list_items`; `get_item` has no adapter metadata cache. Optional artifact
+mirroring can reuse a stored reference for seven days. These TTL policies do
+not establish determinism or a consistent snapshot across queries to a moving
+revision. They remain unchanged here, including when `no_cache` is true.
+
+Decisions for artifact, dataset and audio capabilities (#197):
+
+- `artifact.store@1` keeps `(deterministic=true, idempotent=true, cacheable=false)`.
+  Since #145, the identifier is the content digest; repeated bytes do not mint
+  unrelated ids. Storage availability, first-writer metadata and operational
+  provenance remain outside content identity. A cache hit cannot substitute for
+  ensuring that the content is stored now.
+- `artifact.retrieve@1` keeps `(true, true, false)`. The content digest identifies
+  immutable bytes, but each read must check the store's present availability.
+  The dedicated artifact routes execute storage operations directly; the
+  manifest does not add a byte cache to those routes.
+- `dataset.list@1` and `dataset.describe@1` keep `(true, true, false)`. Both
+  GitHub and Hugging Face build them from local dataset definitions, including
+  a requested revision override, without querying mutable remote content.
+  Their guarantee assumes unchanged effective local configuration.
+- `dataset.get_item@1`, `dataset.list_splits@1`, `dataset.list_items@1` and
+  `dataset.get_artifact@1` use `(false, true, false)`. Their accepted revision
+  may be a moving branch or the dataset default, so the same query can return
+  different counts, listings, item references or artifact bytes. An executor
+  cache entry must not freeze those lookups. Even an explicit immutable revision
+  uses this capability-wide policy;
+  #141/PR #155 separately implements immutable Dataset reference resolution.
+- `audio.synthesize@1` changes to `(false, true, true)`. The capability accepts
+  neural synthesis implementations without a byte-reproducibility guarantee.
+  Reusing one successful synthesis is permitted, and `no_cache` bypasses reads
+  when a caller needs a fresh attempt. Outputs still travel as artifact
+  references, and cache reuse still checks referenced artifact availability.
+- `timeout_hint_seconds` remains an unpinned tuning hint in the execution-flag
+  table. The binding-data tests still check that its actual value is published
+  consistently in the static contract, REST and MCP. Changing it does not change
+  determinism, idempotency, cache permission or a client's deadline.
+
+These compatible v1 corrections make advertised guarantees match existing
+implementations; they add no input requirement or result-shape change. The
+manifest, generated contract and pinned flag table change together; consumers
+must refresh their contract snapshot. The Core/SDK currently use idempotency
+for retry/failover and do not use these determinism/cacheability flags to make
+planning or cache decisions; idempotency remains unchanged. Clients requiring
+the previous stronger guarantees must migrate to an explicitly enforced
+contract before relying on them; retaining an old flag does not make a moving
+revision or neural implementation reproducible. Performance can change when
+executor reuse is removed. In particular, previously cached
+`dataset.get_item` successes are bypassed by the executor's `cacheable=false`
+check, including entries written before this correction.
+
+The cross-component decision, v1 compatibility rationale and coordinated
+consumer snapshot migration are recorded in
+[ADR-0039](https://github.com/A11yDevs/acessilia/blob/48f5150948b5b6c852c064ccc4bf26ee172564e4/docs/adr/0039-capability-execution-guarantees.md).
+Its companion Core PR and this Toolbox PR must be reviewed together before
+integration/release; the consumer snapshot is captured from the final immutable
+Toolbox commit rather than inferred from a green idempotency-only checker.
+
+The contract's `schema_refs` lists every schema reference the manifests and
+dedicated dataset route bindings use, input and output, with what it points at:
+
+| `status` | Meaning |
+|---|---|
+| `published` | `file` names the JSON Schema in `schemas/`. |
+| `descriptor` | How the data travels, not a JSON document: raw bytes, an uploaded file, request parameters. |
+| `external` | A JSON format defined outside the Toolbox (Pandoc's AST). |
+| `unpublished` | A JSON document the Toolbox produces or reads whose schema is not written yet. |
+
+The non-published references are classified in
+`src/acessilia_toolbox/core/schema_refs.py`, each with its reason.
+`tests/unit/test_capability_registry.py` fails when a reference has neither a
+file nor a classification, and when a classified one gains a file or is no
+longer used, so the `unpublished` list only shrinks.
 `tests/unit/test_published_contract.py` fails while
 the file is stale. The file is attached to every release, and the Acessilia
 core's CI checks its SDK registry against it
@@ -209,7 +449,10 @@ core's CI checks its SDK registry against it
 
 ### 5.2 Write the adapter
 
-The adapter implements the `ProviderAdapter` protocol:
+Every registered adapter must satisfy the `ProviderAdapter` byte-input contract.
+The following example is a byte-only adapter for a version-1 capability. It
+leaves `supports_streaming_input` unset, so the executor materializes stream
+inputs within its configured memory limit before calling `execute`:
 
 ```python
 # src/acessilia_toolbox/providers/tts.py
@@ -291,6 +534,43 @@ class TTSAdapter:
                 checked_at=checked_at,
             )
 ```
+
+#### Optional streaming and capability-version support
+
+The protocols in `core.provider` describe the supported execution signatures:
+
+| Protocol | `payload` accepted by `execute` | Extra keyword |
+|---|---|---|
+| `ProviderAdapter` | `bytes` | None |
+| `StreamingProviderAdapter` | `bytes \| BinaryIO` | None |
+| `VersionedProviderAdapter` | `bytes` | `capability_version: int = 1` |
+| `VersionedStreamingProviderAdapter` | `bytes \| BinaryIO` | `capability_version: int = 1` |
+
+Streaming support is additive: every adapter must still accept `bytes`.
+Declare `supports_streaming_input = True` only when `execute` actually handles
+both representations. Retained streams remain caller-owned and must not be
+closed by the adapter. If the implementation needs complete bytes, leave the
+flag unset or `False` and use the executor's bounded materialization rather
+than reading the stream without a limit inside the adapter. The limit is
+configured by `TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES` (64 MiB by default).
+
+Adapters registered for capability versions above 1 must accept the optional
+`capability_version` keyword and implement those versions. The dispatcher passes
+the selected manifest version explicitly only when it exceeds 1; version-1
+calls omit the keyword. An adapter supporting both extensions must implement
+the combined signature in `VersionedStreamingProviderAdapter`.
+
+These protocols are structural: adapters do not need to inherit from them.
+Only the legacy `ProviderAdapter` supports runtime `isinstance` checks, which
+verify member presence rather than signatures. Optional extension protocols
+are for static checking; runtime dispatch uses the streaming flag and selected
+manifest rather than protocol checks.
+
+When registering an adapter, add its factory to the appropriate typed tuples in
+`tests/typing/provider_adapters.py`. The default `mypy` command checks their
+signatures, while `tests/unit/test_provider_adapter_contracts.py` checks that
+the classification covers `ADAPTERS`, including inherited streaming flags and
+factory wrappers. See the [developer workflow](dev-workflow.md).
 
 ### 5.3 Register the adapter in the `ADAPTERS` dict
 

@@ -15,13 +15,18 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from botocore.exceptions import ClientError
 from tests.fixtures.documents import FakeDocument
+from tests.fixtures.storage import s3_store
 
 from acessilia_toolbox.core.capability import CapabilityManifest, CapabilityRegistry
 from acessilia_toolbox.core.errors import (
+    ConfigurationError,
     InvalidInputError,
+    ProviderExecutionError,
     ProviderNotBoundError,
     ProviderUnavailableError,
+    ToolboxError,
     UnsupportedMediaTypeError,
 )
 from acessilia_toolbox.core.executor import CapabilityExecutor
@@ -295,7 +300,7 @@ class DictCache:
 
 
 def outage_store(tmp_path):
-    from tests.unit.test_artifact_storage import FakeS3Client
+    from tests.fixtures.storage import FakeS3Client
 
     primary = object.__new__(S3ArtifactStore)
     primary.bucket = "test"
@@ -390,3 +395,41 @@ def test_hot_cache_during_s3_outage(executor, provider, tmp_path, by_reference):
     assert recovered.artifacts[0].storage_backend == "s3"
     assert executor.retrieve_artifact(ref.artifact_id)[0]
     assert len(provider.calls) == 1
+
+
+@pytest.mark.parametrize("by_reference", [False, True])
+@pytest.mark.parametrize("failure,expected,code", [
+    ("programming", ToolboxError, "internal_error"),
+    ("configuration", ConfigurationError, "configuration_error"),
+    ("request", ProviderExecutionError, "provider_execution_failed"),
+])
+def test_s3_cache_verification_failure_does_not_reexecute_the_provider(
+    executor: CapabilityExecutor, provider: StubProvider, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+    by_reference: bool, failure: str, expected: type[ToolboxError], code: str,
+) -> None:
+    primary = s3_store()
+    backup = Mock(wraps=FilesystemArtifactStore(tmp_path / "backup"))
+    executor._store = FailoverArtifactStore(primary, backup, fallback_mode="local")
+    executor._cache = cache = DictCache()
+    executor._capabilities.get("document.structure.extract").output.by_reference = by_reference
+    first = run(executor)
+    before = json.dumps(cache.data, sort_keys=True)
+    private = "PRIVATE_STORAGE_MARKER https://access:secret@private.test/bucket"
+    if failure == "programming":
+        error = TypeError(private)
+    else:
+        error = ClientError({"Error": {
+            "Code": "AccessDenied" if failure == "configuration" else "InvalidRequest",
+            "Message": private,
+        }}, "HeadObject")
+    monkeypatch.setattr(primary._client, "head_object", Mock(side_effect=error))
+    with pytest.raises(expected) as caught:
+        run(executor)
+    assert type(caught.value) is expected and caught.value.code == code
+    assert caught.value.__cause__ is error
+    assert len(provider.calls) == 1
+    assert json.dumps(cache.data, sort_keys=True) == before
+    assert backup.mock_calls == []
+    assert private not in caplog.text and private not in str(caught.value.to_payload())
+    assert first.provenance.cache_hit is False

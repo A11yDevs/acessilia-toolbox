@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import logging
-from io import BytesIO
 from pathlib import Path
 
 import pytest
+from tests.fixtures.storage import FakeS3Client
 
 from acessilia_toolbox.api.app import _store_from, create_app
 from acessilia_toolbox.core.artifact import ArtifactRef, NullCache, shards
@@ -118,57 +118,6 @@ def test_factory_requires_a_root_for_filesystem_storage() -> None:
 
     with pytest.raises(ConfigurationError):
         create_artifact_store(descriptor)
-
-
-class FakeS3Client:
-    def __init__(self) -> None:
-        self.available = True
-        self.objects: dict[str, tuple[bytes, str, dict[str, str]]] = {}
-
-    def put_object(self, **kwargs: object) -> None:
-        if not self.available:
-            raise ConnectionError("MinIO offline")
-        body = kwargs["Body"]
-        content = body.read() if hasattr(body, "read") else bytes(body)
-        self.objects[str(kwargs["Key"])] = (
-            content,
-            str(kwargs["ContentType"]),
-            dict(kwargs["Metadata"]),
-        )
-
-    def get_object(self, **kwargs: object) -> dict[str, object]:
-        if not self.available:
-            raise ConnectionError("MinIO offline")
-        key = str(kwargs["Key"])
-        if key not in self.objects:
-            raise MissingObjectError()
-        return {"Body": ByteBody(self.objects[key][0])}
-
-    def head_object(self, **kwargs: object) -> dict[str, object]:
-        if not self.available:
-            raise ConnectionError("MinIO offline")
-        key = str(kwargs["Key"])
-        if key not in self.objects:
-            raise MissingObjectError()
-        payload, media_type, metadata = self.objects[key]
-        return {
-            "ContentLength": len(payload),
-            "ContentType": media_type,
-            "Metadata": metadata,
-        }
-
-
-class MissingObjectError(Exception):
-    def __init__(self) -> None:
-        self.response = {"Error": {"Code": "NoSuchKey"}}
-
-
-class ByteBody:
-    def __init__(self, payload: bytes) -> None:
-        self.payload = BytesIO(payload)
-
-    def read(self, size: int = -1) -> bytes:
-        return self.payload.read(size)
 
 
 def test_runtime_failover_preserves_artifacts_after_recovery(tmp_path: Path) -> None:

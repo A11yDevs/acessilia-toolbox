@@ -106,7 +106,7 @@ production, configure a password via `VALKEY_URL=redis://:password@host:6379`.
 | Variable | Default | Purpose |
 |---|---|---|
 | `DOCLING_SERVE_URL` | `http://localhost:5001` | docling-serve endpoint |
-| `DOCLING_SERVE_IMAGE` | `ghcr.io/docling-project/docling-serve-cpu:v1.32.0` | Docker image for the extraction provider |
+| `DOCLING_SERVE_IMAGE` | `ghcr.io/docling-project/docling-serve-cpu:v1.37.0` | Docker image for the extraction provider |
 | `DOCLING_SERVE_PORT` | `5001` | Host-mapped port |
 | `DOCLING_SERVE_ENABLE_UI` | `false` | Enable the docling web UI |
 | `TOOLBOX_PROVIDERS_CONFIG` | `providers-config.yaml` | Path to the provider manifest |
@@ -117,7 +117,7 @@ production, configure a password via `VALKEY_URL=redis://:password@host:6379`.
 | `MINIO_ACCESS_KEY` | `change-me` | **Replace** with a real key |
 | `MINIO_SECRET_KEY` | `change-me-too` | **Replace** with a real secret |
 | `ARTIFACT_FALLBACK_SOURCE` | `artifact-fallback` | Named volume or host path for filesystem failover; use a shared mount for replicas on different hosts |
-| `TOOLBOX_ARTIFACT_FALLBACK_MODE` | `disabled` | `disabled` propagates S3 write failures (inline-only results are still returned, without a persisted location); `local` permits single-instance fallback; `shared` declares a filesystem accessible by all replicas |
+| `TOOLBOX_ARTIFACT_FALLBACK_MODE` | `disabled` | `disabled` propagates classified S3 availability failures (inline-only results remain usable); `local` permits single-instance fallback; `shared` declares a filesystem accessible by all replicas. Configuration, request and internal failures stop in all modes. |
 | `VALKEY_URL` | `redis://localhost:6379` | Valkey cache endpoint |
 | `VALKEY_PORT` | `6379` | Valkey port |
 | `TOOLBOX_HOST` | `0.0.0.0` | uvicorn listen address |
@@ -127,11 +127,16 @@ production, configure a password via `VALKEY_URL=redis://:password@host:6379`.
 
 #### Artifact fallback and multiple replicas
 
-With the default `TOOLBOX_ARTIFACT_FALLBACK_MODE=disabled`, a failed S3 write
+With the default `TOOLBOX_ARTIFACT_FALLBACK_MODE=disabled`, an S3 availability failure
 returns HTTP 503 for uploads, by-reference results and binary outputs.
-Inline-only results are returned without a persisted location (see below). It
-never acknowledges an upload stored only on one replica's private disk. Existing backup objects remain readable when an S3
-store is configured. The mode controls S3 failover writes only. Without a
+Inline-only results are returned without a persisted location (see below).
+Credentials/permissions/configuration, rejected service requests and internal
+failures do not trigger backup writes, backup reads or inline success in any mode;
+see [S3 failure classification](s3-failure-policy.md). The write-readiness probe
+uses the same eligibility rule. The policy
+never acknowledges an upload stored only on one replica's private disk. Existing
+backup objects remain readable after missing-object or eligible availability
+failures. The mode controls S3 failover writes only. Without a
 configured S3 store, the filesystem remains the primary store in every mode,
 including `disabled`. Filesystem-only deployments on multiple hosts still need
 shared storage if requests can reach different replicas.
@@ -287,6 +292,92 @@ docling-serve        ghcr.io/docling-project/docling-serve-cpu:...   Up (healthy
 > volume, which is mounted at the image's own cache path
 > (`/opt/app-root/src/.cache/docling`).
 
+### Optional sidecars: Audiveris and Nougat
+
+`audiveris-serve` (optical music recognition) and `nougat-serve` (transcription
+of academic papers) have no client in the Acessilia core
+([#108](https://github.com/A11yDevs/acessilia-toolbox/issues/108)), so the
+local and staging Compose files start them only under a Compose profile.
+Production does not declare them at all.
+
+| Sidecar | Provider | Profile |
+|---|---|---|
+| `audiveris-serve` | `audiveris` (`music.omr`) | `music` |
+| `nougat-serve` | `nougat` (`document.structure.extract`) | `nougat` |
+
+**By default** the toolbox container loads `deploy/providers-config.default.yaml`, which
+`scripts/derive_providers_config.py` generates from `providers-config.yaml`
+without these two providers (a test fails while it is stale). So what clients
+see matches what runs:
+
+- `GET /v1/capabilities` and `GET /v1/providers` do not list `audiveris` or
+  `nougat`. `music.omr` stays available through `homr`, which runs in-process;
+- `/v1/ready` and the provider health routes do not report them;
+- a call that asks for `provider=nougat` or `provider=audiveris` fails with
+  `404 provider_not_found`.
+
+**To opt in**, enable the profile of each sidecar and select the provider
+file for exactly that set, so the catalogue announces the sidecars that run
+and no others:
+
+| Profiles enabled | `TOOLBOX_COMPOSE_PROVIDERS_CONFIG` |
+|---|---|
+| none (default) | unset (`/app/deploy/providers-config.default.yaml`) |
+| `music` | `/app/deploy/providers-config.music.yaml` |
+| `nougat` | `/app/deploy/providers-config.nougat.yaml` |
+| `music` and `nougat` | `/app/providers-config.yaml` |
+
+The files under `deploy/` are generated by `scripts/derive_providers_config.py`
+from `providers-config.yaml`. A profile without its file starts a sidecar no
+provider uses; a file without its profile announces a provider whose sidecar is
+down, whose health reports it, and whose calls fail as unavailable.
+
+`TOOLBOX_COMPOSE_PROVIDERS_CONFIG` is read by the Compose files only. The
+`TOOLBOX_PROVIDERS_CONFIG` in `.env` is for running the Toolbox outside Docker,
+and the containers ignore it.
+
+On **staging**, for Nougat only, in the staging `.env`:
+
+``` bash
+COMPOSE_PROFILES=nougat
+TOOLBOX_COMPOSE_PROVIDERS_CONFIG=/app/deploy/providers-config.nougat.yaml
+```
+
+The updater applies it on its next run: a changed Compose configuration is a
+deployment change even at the same commit. By hand:
+`docker compose -f docker-compose.staging.yml up -d`.
+
+**Locally**, the toolbox itself is behind the `toolbox` profile, and a profile
+is active only when it is listed. Either list every profile in `.env`:
+
+``` bash
+COMPOSE_PROFILES=toolbox,nougat
+TOOLBOX_COMPOSE_PROVIDERS_CONFIG=/app/deploy/providers-config.nougat.yaml
+```
+
+and run `docker compose up --build -d`, or pass every profile on the command
+line, which replaces `COMPOSE_PROFILES` (keep the provider file in `.env`):
+
+``` bash
+docker compose --profile toolbox --profile nougat up --build -d
+```
+
+**Existing installations** keep a container created before the profiles
+existed. On staging, the updater applies the new configuration on its next run,
+since a changed Compose configuration counts as a deployment change. Once the
+toolbox has been recreated with the matching provider file, it removes the
+container of each optional sidecar whose profile is off, and keeps its volumes
+(see [auto-update](auto-update.md)). By hand:
+
+``` bash
+docker compose -f docker-compose.staging.yml --profile music --profile nougat \
+  rm -sf audiveris-serve nougat-serve
+```
+
+`deploy/providers-config.default.yaml` is also the file production copies to
+`/opt/acessilia/toolbox/providers-config.yaml` (see
+[production deployment](production-deployment.md)).
+
 ### Enabling the VLM pipeline (`chem.recognize`)
 
 `chem.recognize` runs docling-serve's VLM pipeline, which needs the Granite
@@ -326,7 +417,7 @@ If you prefer to run providers individually instead of using Compose:
 docker run -d --name docling-serve -p 5001:5001 \
   -e DOCLING_SERVE_ARTIFACTS_PATH=/opt/app-root/src/.cache/docling/models \
   -v docling-models:/opt/app-root/src/.cache/docling \
-  ghcr.io/docling-project/docling-serve-cpu:v1.32.0
+  ghcr.io/docling-project/docling-serve-cpu:v1.37.0
 
 # MinIO
 docker run -d --name acessilia-minio -p 9000:9000 -p 9001:9001 \
@@ -370,12 +461,28 @@ while its sidecar is not running:
 | `verapdf-validate` | `verapdf-validate` | `docker/verapdf-validate.Dockerfile` | `pdf.validate.pdf_ua` |
 | `math-speech` | `math-speech` | `docker/math-speech.Dockerfile` | `math.convert`, `math.verbalize` (provider pending, see #64) |
 
-The MinerU Compose service persists ModelScope and Hugging Face caches in separate
-volumes. Its first extraction can download model weights, including layoutreader;
-keep both volumes across restarts and provision network access and disk space for
-the initial download. The `/openapi.json` health check verifies that the API is
-running, not that models are loaded. Verify readiness with an extraction after
+The MinerU 4 Compose service runs `mineru-kit api-server --tier basic` and
+persists the MinerU model directory (`.mineru`) and the Hugging Face cache in
+separate volumes. The CPU image uses `MINERU_MODEL_SMALL_BACKEND=onnx`; the GPU
+Basic image uses `torch`. Its first extraction downloads model weights; keep
+both volumes across restarts and provision network access and disk space for
+the initial download. The `/v1/health` check verifies that the API is running,
+not that models are loaded. Verify readiness with an extraction after
 provisioning the cache; cold starts may exceed request timeouts.
+
+MinerU 4.0.12's seal-detection warp can receive OpenCV interpolation values
+(`area`, `lanczos4`) that the DocVortex `warp_image` API does not accept on
+large pages. `docker/patch-mineru-warp.py` rewrites that mapping at image build
+time and refuses to apply when the upstream source no longer matches.
+
+MinerU 4.0.12 also declares `docvortex<1`, a range wider than it supports:
+docvortex 0.6.8 renamed an argument MinerU 4.0.12 still passes in its old
+form, so every parse that reaches the native span text step fails with
+`parse_failed` (`argument 'private_ranges'`). Every MinerU image installs with
+`docker/mineru-constraints.txt`, which keeps docvortex below 0.6.8. The repair
+layer (`MINERU_REPAIR=1`) applies it too, so an image built before the
+constraints existed is fixed without a full rebuild. Raising `MINERU_VERSION`
+to 4.1 or later makes the install fail until that file is reviewed (#165).
 
 ### Recovering an extraction provider
 
@@ -395,7 +502,7 @@ docker compose -f docker-compose.staging.yml logs --tail 100 mineru-serve
 
 Use `docker-compose.yml` for the local stack. Docker restart policies act on
 process exit, **not** an `unhealthy` status: a live but hung API still needs
-operator diagnosis. MinerU's `/openapi.json` check only proves that its API
+operator diagnosis. MinerU's `/v1/health` check only proves that its API
 answers; it does not run an extraction or load every model.
 
 If the process exits repeatedly, inspect its restart count, OOM status and
@@ -473,9 +580,11 @@ docker stats --no-stream "$container"
 ```
 
 The Toolbox's `TOOLBOX_MAX_CONCURRENT_EXECUTIONS` is an admission limit per
-API process (default `4`), not a global MinerU concurrency limit across API
-replicas or direct sidecar callers. Size it along with every client's
-concurrency; start measurements with one extraction at a time. Request
+API process (default `4`) for the generic capability execution and artifact
+upload routes, not a global MinerU concurrency limit across API replicas or
+direct sidecar callers. Dedicated `/v1/datasets/*` routes are outside this
+admission limit. Size it along with every client's concurrency; start
+measurements with one extraction at a time. Request
 cancellation can leave remote extraction running, so a client timeout is not
 proof that MinerU capacity has been released. Core page preflight, dual-mode
 policy and user-visible degradation are tracked in Acessilia #349.
@@ -582,6 +691,21 @@ echo "PDF_UA_RENDER_IMAGE=pdf-ua-render:local" >> .env
 `build-math-ocr-image.sh` and `build-pp-formulanet-image.sh` still build those
 images locally.
 
+For MinerU, the script builds the CPU Basic image (`mineru:4.0.12`) by default
+and supports two GPU variants. On a Linux host with an NVIDIA GPU and the
+container toolkit:
+
+```bash
+MINERU_VARIANT=gpu-basic ./scripts/build-mineru-image.sh   # Torch small models
+MINERU_VARIANT=gpu ./scripts/build-mineru-image.sh         # official VLM/vLLM stack
+```
+
+Set `MINERU_SERVE_IMAGE=mineru:4.0.12-gpu-basic` (or the default tag built by
+the `gpu` variant) and grant the container GPU access. The GPU Basic image
+contains the MinerU small models on CUDA only, without the VLM/vLLM stack.
+`MINERU_REPAIR=1 ./scripts/build-mineru-image.sh` reapplies the interpolation
+patch to an existing CPU image without rebuilding its layers.
+
 The Toolbox starts regardless: a provider whose endpoint does not resolve is
 reported as unhealthy and its capability answers `503`, while every other
 capability keeps working.
@@ -594,7 +718,7 @@ provider. It uses the same `${VARIABLE}` placeholders from `.env`:
 ``` yaml
 providers:
   - id: docling
-    version: "1.32"
+    version: "1.37.0"
     transport: http
     endpoint: ${DOCLING_SERVE_URL}
     health_path: /health
@@ -770,4 +894,4 @@ External providers/storage/cache
 
 ### Execution concurrency
 
-`TOOLBOX_MAX_CONCURRENT_EXECUTIONS` limits concurrent capability executions per API process (default: `4`, minimum: `1`). Excess executions receive HTTP 503; clients can retry after capacity becomes available. Size this limit for the memory and capacity of the connected providers.
+`TOOLBOX_MAX_CONCURRENT_EXECUTIONS` admits owner requests on `POST /v1/capabilities/{id}:execute` and `POST /v1/artifacts` per API process (default: `4`, minimum: `1`). Excess requests receive HTTP 503; clients can retry after capacity becomes available. Dedicated `/v1/datasets/*` routes, VLM chat, CLI and MCP are outside this admission limit; dedicated dataset routes also bypass the named-operation registry. Size this limit for the memory and capacity of the connected providers.

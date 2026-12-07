@@ -1,0 +1,354 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "contract": {
+      "const": "canonical-export@1"
+    },
+    "representation": {
+      "const": "docstruct-canonical-mapping"
+    },
+    "source": {
+      "additionalProperties": false,
+      "properties": {
+        "document_id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Document Id",
+          "type": "string"
+        },
+        "revision": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Revision",
+          "type": "string"
+        },
+        "digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Digest",
+          "type": "string"
+        }
+      },
+      "required": [
+        "document_id",
+        "revision",
+        "digest"
+      ],
+      "title": "SourceBinding",
+      "type": "object"
+    },
+    "normalized_document": {
+      "type": "object"
+    },
+    "normalized_digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "id",
+        "digest"
+      ]
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "owner": {
+          "type": "string",
+          "minLength": 1
+        },
+        "toolbox_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "composition_revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "docstruct_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "normalization": {
+          "type": "string",
+          "minLength": 1
+        },
+        "audit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "validation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "owner",
+        "toolbox_version",
+        "composition_revision",
+        "docstruct_version",
+        "normalization",
+        "audit",
+        "validation"
+      ]
+    },
+    "format": {
+      "enum": [
+        "txt",
+        "html",
+        "docx",
+        "pdf_ua"
+      ]
+    },
+    "authorization": {
+      "$ref": "#/$defs/Authorization"
+    },
+    "effective_profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "verbosity": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "basic",
+              "detailed",
+              "technical"
+            ]
+          }
+        },
+        "interactive": {
+          "type": "boolean"
+        },
+        "collapsible": {
+          "type": "boolean"
+        },
+        "include_audit": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "verbosity",
+        "interactive",
+        "collapsible",
+        "include_audit"
+      ]
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "parameters": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "message_id",
+          "parameters"
+        ]
+      }
+    },
+    "transformations": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "algorithm": {
+            "type": "string",
+            "minLength": 1
+          },
+          "input_digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "output_digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "algorithm",
+          "input_digest",
+          "output_digest"
+        ]
+      }
+    },
+    "renderer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "type": "string",
+          "minLength": 1
+        },
+        "toolchain": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "input_digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "output_digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "provider",
+        "toolchain",
+        "input_digest",
+        "output_digest"
+      ]
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "artifact_id": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "media_type": {
+          "enum": [
+            "text/plain",
+            "text/html",
+            "application/pdf",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          ]
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "artifact_id",
+        "media_type",
+        "size_bytes"
+      ]
+    }
+  },
+  "required": [
+    "contract",
+    "representation",
+    "source",
+    "normalized_document",
+    "normalized_digest",
+    "schema",
+    "provenance",
+    "format",
+    "authorization",
+    "effective_profile",
+    "warnings",
+    "transformations",
+    "renderer",
+    "artifact"
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:a11y-devs:schema:canonical-export-receipt:1.0.0",
+  "$defs": {
+    "Authorization": {
+      "additionalProperties": false,
+      "properties": {
+        "profile": {
+          "enum": [
+            "txt",
+            "html",
+            "docx",
+            "pdf_ua"
+          ],
+          "title": "Profile",
+          "type": "string"
+        },
+        "options": {
+          "$ref": "#/$defs/AuthorizedOptions"
+        },
+        "recovery": {
+          "const": "none",
+          "title": "Recovery",
+          "type": "string"
+        }
+      },
+      "required": [
+        "profile",
+        "options",
+        "recovery"
+      ],
+      "title": "Authorization",
+      "type": "object"
+    },
+    "AuthorizedOptions": {
+      "additionalProperties": false,
+      "description": "Only this explicit option set is supported in the first increment.",
+      "properties": {
+        "lang": {
+          "maxLength": 64,
+          "minLength": 2,
+          "title": "Lang",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lang"
+      ],
+      "title": "AuthorizedOptions",
+      "type": "object"
+    },
+    "SourceBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "document_id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Document Id",
+          "type": "string"
+        },
+        "revision": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Revision",
+          "type": "string"
+        },
+        "digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Digest",
+          "type": "string"
+        }
+      },
+      "required": [
+        "document_id",
+        "revision",
+        "digest"
+      ],
+      "title": "SourceBinding",
+      "type": "object"
+    }
+  }
+}

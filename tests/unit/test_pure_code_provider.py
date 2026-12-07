@@ -13,7 +13,7 @@ from acessilia_toolbox.providers.pure_code import (
 def descriptor(**overrides: object) -> ProviderDescriptor:
     base = {
         "id": "pure-code",
-        "version": "1.0",
+        "version": "1.0.0",
         "transport": "in_process",
         "capabilities": ["code.normalize"],
     }
@@ -77,6 +77,7 @@ class TestPureCodeProvider:
         code = "line1\nline2\nline3"
         result = extract(adapter, code)
 
+        assert result.version == "1.0.0"
         assert result.document["line_count"] == 3
 
     def test_normalize_strips_leading_trailing_blank_lines(self) -> None:

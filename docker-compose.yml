@@ -19,7 +19,12 @@ services:
       - "${TOOLBOX_PORT:-8002}:8002"
     environment:
       TOOLBOX_PORT: 8002
-      TOOLBOX_PROVIDERS_CONFIG: /app/providers-config.yaml
+      # Every provider except the optional sidecars (scripts/derive_providers_config.py).
+      # Set TOOLBOX_COMPOSE_PROVIDERS_CONFIG to the file matching the enabled
+      # profiles (docs/installation.md). A Compose-only name on purpose: .env sets
+      # TOOLBOX_PROVIDERS_CONFIG for runs outside Docker, and interpolating it
+      # here would load the full file whatever the profiles say.
+      TOOLBOX_PROVIDERS_CONFIG: ${TOOLBOX_COMPOSE_PROVIDERS_CONFIG:-/app/deploy/providers-config.default.yaml}
       DOCLING_SERVE_URL: ${DOCLING_SERVE_URL:-http://docling-serve:5001}
       NOUGAT_SERVE_URL: ${NOUGAT_SERVE_URL:-http://nougat-serve:5004}
       AUDIVERIS_SERVE_URL: ${AUDIVERIS_SERVE_URL:-http://audiveris-serve:5003}
@@ -29,6 +34,7 @@ services:
       PDF_UA_RENDER_URL: ${PDF_UA_RENDER_URL:-http://pdf-ua-render:5007}
       VERAPDF_VALIDATE_URL: ${VERAPDF_VALIDATE_URL:-http://verapdf-validate:5008}
       MATH_SPEECH_URL: ${MATH_SPEECH_URL:-http://math-speech:5009}
+      PIPER_TTS_URL: ${PIPER_TTS_URL:-http://piper-tts:5012}
       VLM_SERVE_URL: ${VLM_SERVE_URL:-}
       VLM_API_KEY: ${VLM_API_KEY:-}
       MINIO_URL: ${MINIO_URL:-http://minio:9000}
@@ -64,7 +70,7 @@ services:
   # ── Providers ──────────────────────────────────────────────────
   docling-serve:
     restart: unless-stopped
-    image: ${DOCLING_SERVE_IMAGE:-ghcr.io/docling-project/docling-serve-cpu:v1.32.0}
+    image: ${DOCLING_SERVE_IMAGE:-ghcr.io/docling-project/docling-serve-cpu:v1.37.0}
     container_name: docling-serve
     ports:
       - "${DOCLING_SERVE_PORT:-5001}:5001"
@@ -140,6 +146,9 @@ services:
 
   # Optical music recognition sidecar (optional; Audiveris + Tesseract).
   audiveris-serve:
+    # Optional (#108): started only with the "music" profile, together with
+    # the matching TOOLBOX_COMPOSE_PROVIDERS_CONFIG (docs/installation.md).
+    profiles: ["music"]
     image: ${AUDIVERIS_SERVE_IMAGE:-audiveris-serve:latest}
     container_name: audiveris-serve
     ports:
@@ -155,6 +164,9 @@ services:
   # Nougat visual document transcription service (optional; LaTeX math/tables).
   # Build the image locally via scripts/build-nougat-image.sh if not pulling.
   nougat-serve:
+    # Optional (#108): started only with the "nougat" profile, together with
+    # the matching TOOLBOX_COMPOSE_PROVIDERS_CONFIG (docs/installation.md).
+    profiles: ["nougat"]
     image: ${NOUGAT_SERVE_IMAGE:-nougat:latest}
     container_name: nougat-serve
     ports:
@@ -173,27 +185,27 @@ services:
       start_period: 30s
     restart: unless-stopped
 
-  # MinerU document parsing (CPU pipeline backend). The image is built from the
-  # official repo via scripts/build-mineru-image.sh (MinerU publishes no
+  # MinerU document parsing (CPU basic tier). The image is built from the
+  # local docker/mineru-cpu.Dockerfile via scripts/build-mineru-image.sh (MinerU publishes no
   # pre-built images). On a GPU host, build with the vllm base and add
   # `deploy.resources.reservations.devices` for GPU access.
   mineru-serve:
     restart: unless-stopped
     # Size from measured peak use; 0 keeps the existing uncapped behavior.
     mem_limit: ${MINERU_MEMORY_LIMIT:-0}
-    image: ${MINERU_SERVE_IMAGE:-mineru:latest}
+    image: ${MINERU_SERVE_IMAGE:-mineru:4.0.12}
     container_name: mineru-serve
-    entrypoint: ["mineru-api", "--host", "0.0.0.0", "--port", "8000"]
+    entrypoint: ["mineru-kit", "api-server", "--host", "0.0.0.0", "--port", "8000", "--tier", "basic"]
     ports:
       - "${MINERU_SERVE_PORT:-5002}:8000"
     environment:
-      MINERU_DEVICE_MODE: ${MINERU_DEVICE_MODE:-cpu}
+      MINERU_MODEL_SMALL_BACKEND: ${MINERU_MODEL_SMALL_BACKEND:-onnx}
       HF_HOME: /home/mineru/.cache/huggingface
     volumes:
-      - mineru-models:/home/mineru/.cache/modelscope
+      - mineru-models:/home/mineru/.mineru
       - mineru-huggingface:/home/mineru/.cache/huggingface
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/openapi.json')"]
+      test: ["CMD", "python3", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/v1/health')"]
       interval: 15s
       timeout: 5s
       retries: 20
@@ -301,6 +313,23 @@ services:
       retries: 10
       start_period: 10s
     restart: unless-stopped
+  piper-tts:
+    build:
+      context: .
+      dockerfile: docker/piper-tts.Dockerfile
+    image: ${PIPER_TTS_IMAGE:-piper-tts:latest}
+    container_name: piper-tts
+    ports:
+      - "${PIPER_TTS_PORT:-5012}:5012"
+    volumes:
+      - piper-models:/models
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:5012/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    restart: unless-stopped
 
 volumes:
   artifact-fallback:
@@ -310,4 +339,5 @@ volumes:
   minio-data:
   nougat-models:
   nougat-torch-models:
+  piper-models:
   valkey-data:

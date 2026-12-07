@@ -1,0 +1,37 @@
+id: document.text.guard_repetition
+version: 1
+description: >-
+  Deprecated (#194): no known consumer in the Acessilia Core since it retired rep-guard
+  (A11yDevs/acessilia#986); kept for rollback until a release removes it.
+  Apply one pass of the Docstruct repetition guard (guard_page, reps 5,
+  max_n 12, no reference sources, no blank-page detection) to a bounded
+  ordered batch of text targets, preserving ids, empty/null values and blocks
+  whose stripped text starts with `<table`, `$$` or any other `<` markup.
+  Return input-bound observations with the tokens cut; the caller owns
+  workflow decisions. Not idempotent: a caller applies one result once.
+
+input:
+  schema: artifact/repetition-guard-request@1
+  media_types:
+    - application/json
+
+output:
+  schema: artifact/repetition-guard-result@1
+  media_types:
+    - application/json
+
+execution:
+  deterministic: true
+  idempotent: false
+  cacheable: true
+  timeout_hint_seconds: 5
+
+semantics:
+  requires:
+    - text_available
+  produces:
+    - text_repetition_guarded
+
+providers:
+  - id: docstruct-repetition
+    version: "1.0.0+"

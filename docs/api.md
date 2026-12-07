@@ -14,6 +14,7 @@ Suggested resource groups:
 
 ``` text
 GET  /v1/health
+GET  /v1/ready
 GET  /v1/capabilities
 GET  /v1/capabilities/{capability_id}
 POST /v1/capabilities/{capability_id}:execute
@@ -22,8 +23,10 @@ GET  /v1/providers
 GET  /v1/providers/{provider_id}
 GET  /v1/providers/{provider_id}/health
 
-POST /v1/artifacts
+POST /v1/operations/{operation_id}:cancel  # best-effort, returns the state
+POST /v1/artifacts                       # returns artifact/reference@1
 GET  /v1/artifacts/{artifact_id}
+GET  /v1/artifacts/{artifact_id}/metadata  # the stored record
 
 GET  /v1/planning/domain
 GET  /v1/planning/capabilities/{capability_id}
@@ -35,10 +38,60 @@ The public readiness route checks the capability catalogue, the structural
 provider selected by `TOOLBOX_READY_PROVIDER`, and artifact storage. A `provider`
 query may repeat that configured provider; requesting a different provider
 returns HTTP 400 so anonymous callers cannot trigger arbitrary provider health
-checks. Storage readiness succeeds when either configured failover backend is
-usable. If only the fallback is available, the response remains ready and the
-server logs the degraded primary. Storage probe results are cached for five
-seconds to limit public S3 writes and request cost.
+checks. For an accepted provider, the response is HTTP 200 when all three
+boolean checks pass, or HTTP 503 otherwise. Both responses use the same schema.
+
+Storage readiness follows the write policy of the store actually in use:
+
+- A writable primary makes storage ready in every fallback mode.
+- After primary failure, a writable fallback makes storage ready only in
+  `local` or `shared` mode **and** only when the primary failed with an eligible
+  availability error (timeout, communication or recognized service outage).
+  Permission/credential/configuration, service-rejection and internal failures
+  cannot be masked by a healthy secondary; storage remains unavailable.
+- If both backends are unavailable for writes, storage is unavailable.
+- Without a usable S3 configuration, the filesystem can be the sole primary;
+  `TOOLBOX_ARTIFACT_FALLBACK_MODE=disabled` does not disable its writes.
+
+The `checks.catalog`, `checks.structure` and `checks.storage` fields remain
+booleans. The separate, optional `storage` object describes the same cached
+write evaluation:
+
+``` json
+{
+  "status": "unavailable",
+  "checks": {"catalog": true, "structure": true, "storage": false},
+  "storage": {
+    "write_backend": null,
+    "fallback_mode": "disabled",
+    "unavailability_code": "write_unavailable"
+  }
+}
+```
+
+`write_backend` names the backend able to serve writes (`s3` or `filesystem`),
+or is `null` when unavailable. `fallback_mode` is the effective failover policy,
+or `null` for a single store. `unavailability_code` is `null` when writable;
+otherwise it is `not_configured` (no store), `write_unavailable` (no permitted
+backend accepts writes), or `probe_unsupported` (unsupported store probe).
+Exception details remain in server logs. If the optional diagnosis cannot be
+validated, `storage` is `null`; the observed boolean checks keep their values.
+When a permitted fallback serves writes, its backend is reported and the server
+logs the degraded primary.
+
+Storage results, including failures and their diagnosis, are cached together
+for five seconds to limit public probes and S3 writes. A cache hit does not run
+a second probe to explain its status. S3 checks write permission using a fixed,
+immutable object; bucket access alone does not prove upload permission.
+
+This write probe does not verify artifact readability. Existing backup artifacts
+remain readable after a missing object or an eligible availability failure, in
+every mode including `disabled`; permanent configuration, service-rejection and
+internal failures stop the read instead of searching the backup. Readiness is a
+cached observation, not a guarantee about every future request or every provider.
+A `/v1/ready` 503 is a readiness verdict; it does not replace the artifact
+operation's own 500/502/503 error classification. The current Compose
+healthchecks use `/v1/health`; they do not switch routing based on this change.
 
 ### Capability catalogue: `providers` and `declared_providers`
 
@@ -86,6 +139,9 @@ A capability can be published in more than one version (for example
   optional `version` form field. **Without it, the latest version runs**, so
   publishing a new version changes what unversioned clients receive: pin
   `version` when a client depends on a contract.
+- **Cache:** `no_cache=true` skips the execution-cache read; a cacheable
+  capability still writes its result, so the next normal request can hit it.
+  A non-cacheable capability neither reads nor writes the execution cache.
 - **Planning:** `GET /v1/planning/domain` and
   `GET /v1/planning/capabilities/{capability_id}` (which also accepts
   `?version=`) describe the latest version unless asked otherwise.
@@ -98,6 +154,34 @@ Long-running operations may require an external job/queue abstraction.
 If asynchronous job state is exposed through the Toolbox, its
 authoritative state must live in an external state service rather than
 process memory.
+
+## Layout response contract
+
+`document.layout.analyze@1` returns the document described by
+`artifact/layout-analysis@1`: compact pages/regions or the existing canonical
+processing manifest with layout metadata. Both use page arrays. See
+[Layout-analysis result contract](layout-contract.md) for the variant fields,
+coordinate conventions, examples and compatibility rules.
+
+## Dataset response contracts
+
+The published contract's `dataset_routes` and each OpenAPI operation's
+`x-toolbox-dataset-binding` identify the exact capability version and normative
+response schema for dedicated dataset routes. Listings contain summaries;
+sampling contains full items; sync returns an array of events. See
+[Dataset REST response contracts](dataset-contracts.md) for every route,
+schema, pagination rule and the refresh workflow.
+
+Dataset callers must pass raw, unencoded literal artifact paths and revisions
+(do not pre-encode characters such as `#`, `?`, `%`, spaces or non-ASCII text);
+each dataset provider percent-encodes them once for its upstream URL. Omitting
+`revision` (`None`) selects the dataset's default revision, while an explicit
+empty `revision` (`""`) is rejected with `400 invalid_input`. Both the GitHub
+and Hugging Face providers share one relative-path validator
+(`providers/dataset_paths.py`) that rejects empty values, raw backslashes, empty
+or dot segments, and recursively percent-decoded root escapes, NUL bytes or
+`.`/`..` traversal segments before issuing any upstream request, while
+preserving non-traversal literal names containing `%` sequences.
 
 ## Authentication
 
@@ -241,6 +325,147 @@ environment's Toolbox points its VLM provider at it; see
 }
 ```
 
+<a id="rest-parameter-json-policy"></a>
+
+### Shared parameter JSON policy
+
+The REST `parameters` field (for named and unnamed requests), CLI
+`execute --parameters` and constructed dataset parameters, MCP execution
+parameters and merged flat/nested dataset parameters share one JSON-object
+policy. REST and CLI omission or an empty field means `{}`. MCP preserves its
+existing omitted/empty `None` convention and accepts objects or legacy JSON
+strings. All paths use these rules:
+
+- Object keys must be unique within each object, including nested objects and
+  keys that become equal after JSON escape decoding.
+- Numbers must be finite: `NaN`, `Infinity`, `-Infinity` and float overflow such
+  as `1e999` are refused.
+- Decoded keys and strings must be representable in UTF-8. Valid escaped
+  surrogate pairs and escaped controls (such as `\u0000`) are accepted; unpaired
+  surrogates, a leading BOM and literal invalid JSON/control characters are
+  refused. Unicode is preserved without normalization.
+- Nesting is limited to 64 decoded object/array containers on any path, counting
+  the root object. Decoder recursion failures also produce a controlled refusal.
+  This is a post-decoding bound, not a pre-decoding work or general memory limit.
+
+Text decoding rejects duplicate keys while the original pairs are available.
+Already-decoded MCP objects are checked for finite values, UTF-8-encodable
+strings, string keys, JSON value types and depth. A dictionary validator cannot
+recover duplicate keys discarded by an upstream decoder. Nested MCP dataset
+JSON strings use the same decoder; overlapping flat and nested dataset keys
+are still refused rather than silently overriding one another.
+
+The stdio JSON-RPC envelope and interactive argument JSON also use strict
+decoding. Stdio permits 67 container levels to account for the request,
+`params` and `arguments` wrappers around a 64-level parameter object;
+interactive argument objects allow 65. Tool parameters are still limited to
+64 levels after extraction/merging. This is a post-decoding bound; Python
+decoder recursion/number limits are converted to controlled errors as well.
+Malformed/ambiguous envelope JSON returns a sanitized `-32700` parse error
+with null id; a non-object or invalid request envelope returns `-32600`.
+Shape refusals preserve a valid decoded request id when available; an invalid
+id becomes null. Unsupported RPC parameter shapes return `-32602`.
+Stdio continues with subsequent lines after these parsing/shape refusals.
+Parameter failures inside tools keep the existing `Error:` text result; CLI
+uses `invalid_input` and exit code 1. REST keeps its `400 invalid_input` response
+and operation cleanup.
+
+This aligns parameter validation and stdio dispatch error handling only. Full
+HTTP transport, versioned tool naming, artifact-reference and complete
+structured-error parity (including JSON error content and retryability) remain
+proposed in
+[ADR-0027](https://github.com/A11yDevs/acessilia/blob/develop/docs/adr/0027-mcp-core-toolbox-contract.md).
+Over stdio, `ToolboxError` failures during `tools/call` (including unknown
+tools, #228) return a tool result preserving the request id with `isError: true`,
+the existing `Error:` text content, and `_meta["io.github.a11ydevs/error"]`
+(`code` and public `message`, omitting `details` and chained causes).
+`ToolboxError` failures during `resources/read` return a JSON-RPC error with
+`data.code`: `-32002` only for an unknown capability planning URI
+(`acessilia://planning/capabilities/<id>`, #242, under MCP `2024-11-05`), and
+`-32000` for operational or downstream failures while generating an existing
+resource (including 404 provider errors on `acessilia://datasets`). For
+upstream/internal error codes (`provider_unavailable`, `provider_timeout`,
+`provider_execution_failed`, `dataset_provider_error`, `configuration_error`,
+`internal_error`), the MCP boundary replaces `exc.message` with a fixed public
+message and logs the original error internally so raw transport diagnostics do
+not leak over MCP. Unexpected non-`ToolboxError` exceptions at the stdio
+transport boundary are logged with their traceback and return a sanitized
+`-32603 Internal error` preserving the valid request id so subsequent lines
+continue to be served. Direct Python callers of `ToolboxMCPServer.call_tool` and
+`read_resource` still receive `CapabilityNotFoundError` for unknown tools or
+capability resources, receive unexpected programming exceptions unswallowed, and
+must pass declared JSON argument types (`str` for `file`/`media_type`/`provider`,
+`bool` for `no_cache`). Policy-invalid envelope taxonomy,
+[#241](https://github.com/A11yDevs/acessilia-toolbox/issues/241), and
+request-size/work limits for future HTTP MCP ingress,
+[#243](https://github.com/A11yDevs/acessilia-toolbox/issues/243), remain
+tracked separately.
+
+The `parameters` field must contain strictly valid UTF-8 bytes in both accepted
+form encodings: `multipart/form-data` and `application/x-www-form-urlencoded`.
+URL-encoded values are checked after percent decoding and `+` conversion to a
+space; raw UTF-8 and percent-encoded UTF-8 preserve the same text. Every repeated
+occurrence must be valid; the last valid value retains the existing binding
+behavior. The parser recognizes the field name used by the framework's binding,
+including encoded names, so changing a name's encoding cannot bypass validation.
+
+An omitted charset means UTF-8. If a charset is declared on the form envelope
+or on a multipart parameter part's `Content-Type`, it must identify UTF-8 (aliases such as
+`utf8` are accepted). Other or unknown charsets are refused even for ASCII-only
+parameters, including `charset=us-ascii`; requiring one encoding is intentional.
+A per-part declaration does not override an incompatible envelope.
+There is no latin-1 recovery, replacement decoding or Unicode normalization.
+This policy applies only to the parameter field; uploaded document bytes and
+other form fields keep their existing contracts. Clients relying on Latin-1 or
+replacement decoding must send UTF-8 instead, in either form encoding. The
+URL-encoded bypass found during review is tracked in
+[#236](https://github.com/A11yDevs/acessilia-toolbox/issues/236).
+
+The API extra requires FastAPI 0.141.1+, Starlette 1.6.0+ and python-multipart
+0.0.13+. These minimums support the tested bounded form callbacks and partial
+spool cleanup on parsing errors, disconnects and cancellation. Framing, limits
+and file spooling stay with the framework parser. A malformed body or unexpected
+parsing exception retains the framework's sanitized 400 response; HTTP errors
+such as the body-limit 413 and control exceptions are preserved. Endpoint errors
+are outside that parsing boundary. FastAPI owns successful form cleanup on its
+request exit stack, after request-scoped dependency teardown, including auth,
+binding and parameter refusals; the wrapper never closes uploads prematurely
+([#237](https://github.com/A11yDevs/acessilia-toolbox/issues/237)).
+
+After authentication, operation scope and admission checks, parameters are
+validated once before input hashing or artifact retrieval. Refused parameters
+return `400 invalid_input` before provider execution. The existing `details`
+object gives a safe `reason`: `object`, `duplicate_keys`, `non_finite`, `unicode`,
+`charset` (unsupported wire charset), `depth`, `syntax` or a decoder `number`
+limit. Syntax errors also give numeric
+`line`/`column`; no raw values or field names are reflected. A preparation
+refusal releases the owner's operation entry and execution slot,
+allowing a corrected retry with the same identifiers. An invalid joining attempt
+does not remove another request's active or retained entry. Object key order and
+irrelevant whitespace still do not change request identity; array order and JSON
+value types retain their meaning.
+
+MCP and CLI now also refuse duplicate-key text, non-finite numbers/overflow,
+invalid decoded Unicode and excessive nesting before execution. Direct MCP
+objects additionally refuse non-string keys and Python-only values such as
+tuples/bytes. Clients must send finite JSON objects; values and types of valid
+objects are preserved, including escaped controls and surrogate pairs. No
+MCP tool names, capability manifests, routing controls or success envelopes
+change as part of this parameter-policy correction.
+
+Compatibility: earlier unnamed requests could tolerate duplicate keys,
+non-finite numbers or invalid Unicode, and nesting behavior depended on the
+interpreter. Those inputs now receive 400 consistently. Valid existing objects
+keep their meaning; capability schemas, cache keys and uploaded document
+contracts are unchanged.
+
+The strict wire policy also changes multipart requests previously accepted via
+latin-1 recovery or a non-UTF-8 envelope charset. Clients must encode JSON as
+UTF-8 and omit the charset or declare UTF-8. Valid UTF-8 text and escaped
+surrogate pairs retain their meaning. Every occurrence of a multipart
+`parameters` field must satisfy the wire policy; when repeated valid fields
+are supplied, the existing last-value form behavior is retained.
+
 ## Execution response
 
 ``` json
@@ -256,6 +481,56 @@ environment's Toolbox points its VLM provider at it; see
   ]
 }
 ```
+
+## Operation identifiers and cancellation
+
+Capability and artifact calls may carry three optional headers:
+
+``` text
+X-Acessilia-Task-Id: <task_id>
+X-Acessilia-Operation-Id: <operation_id>
+X-Acessilia-Attempt-Id: <attempt_id>
+```
+
+The caller owns `task_id` and `operation_id`; the SDK creates a new
+`attempt_id` per HTTP attempt. Within the same `task_id`, a duplicate
+`operation_id` joins the running or retained terminal outcome only when the
+complete request matches: route, resolved capability/provider bindings, input,
+parameters, language and cache policy. Upload identity includes bytes, effective
+filename and media type; artifact references use the canonical content id.
+While a sealed identity is retained, a conflicting validated request returns
+`400 invalid_input`, without running again or changing the owner's state; an
+identical retry needs no additional execution slot. Preparation refusals, such as
+exhausted capacity or invalid parameters, release the id. Attached retries can
+receive the preparation refusal; after release, a later request can become a new
+owner and needs an execution slot. Cancellation still wins.
+Preparation and joins have separate process-local admission budgets; exceeding
+one returns `503 provider_unavailable` without changing an existing owner.
+Terminal replay is limited by entry count, serialized bytes and TTL. An oversized
+response succeeds for the owner and already-attached retries but is not retained
+by id. After eviction, expiry or restart, a retry can execute again.
+Identifiers are 1–200 log-safe characters and require each other
+(`operation_id` requires `task_id`). See [operation request identity](operation-identity.md)
+for canonicalization, lifecycle and resource limits.
+
+`POST /v1/operations/{operation_id}:cancel` requires the same task header and
+answers `404 operation_not_found` for an unknown id or another task. States are
+`running`, `cancel_requested`, `cancelled`, `finished` and `failed`;
+`cancel_requested` is an acknowledgement, not proof that the provider stopped.
+The endpoint is idempotent. Cancellation that wins the terminal transition
+returns `409 operation_cancelled` to the owner and matching retries, retaining no
+successful operation result. Once observed, cancellation stops subsequent
+artifact/cache publication. A write already in progress may complete, leaving
+shared content or cache data; publication is not rolled back. See the
+[artifact publication boundary](operation-identity.md#artifact-publication-and-cancellation).
+For `POST /v1/artifacts`, a cancel observed
+before the store starts writes nothing; one that arrives while the store is
+writing cannot undo it, because artifacts are content-addressed and shared by
+every upload of the same bytes. The object is kept and the reference is not
+returned. An uninterruptible provider may keep its
+execution slot until it ends; the registry is process-local, so cancellation
+works on the replica that owns the operation (ADR-0019 in the core
+repository).
 
 ## MCP
 
@@ -313,6 +588,59 @@ Errors should be machine-readable and distinguish:
 
 Errors must not leak credentials or sensitive provider internals.
 
+Controlled S3 operation errors use the existing error envelope: configuration and
+internal failures return 500, service rejections return `502 provider_execution_failed`,
+and recognized availability failures retain 503. They do not all permit storage
+fallback, inline success or consumer retry. See the [S3 failure policy](s3-failure-policy.md)
+for the classification, readiness behavior and Core/SDK compatibility assessment.
+
+### Provider output contracts
+
+The executor checks normalized fresh and restored cached documents against the
+manifest's output schema. `TOOLBOX_OUTPUT_VALIDATION=observe` is the initial
+deployment default; `enforce` refuses invalid output with
+`502 provider_output_invalid` before artifact/cache writes or return. This is a
+provider-output contract violation, distinct from invalid request input and
+availability. Deploy the coordinated SDK mapping before enabling enforce; it
+does not retry, fail over or resend input for this code.
+
+Authenticated `GET /v1/diagnostics/output-validation` exposes safe process-local
+validation counters and the active mode. Missing/broken schemas use
+`500 configuration_error`; outputs that cannot be serialized retain an internal
+500 in observe. See [output validation and rollout](output-validation.md) for
+cache behavior, OCR compatibility, exemptions and diagnostic privacy.
+
+### Artifact writes: `POST /v1/artifacts`
+
+Expected filesystem write failures (permissions, read-only storage, exhausted
+space/quota or file descriptors, backend per-file limits, unavailable devices/paths,
+I/O timeouts, or unsupported/exhausted publication and locking primitives) return
+`503 provider_unavailable`. S3 availability failures use the same error code.
+Both adapters use stable public messages. The filesystem keeps exception details
+and paths in server logs. S3 operation-failure events identify the operation,
+exception type, bounded classification kind, allowlisted
+service code and valid numeric HTTP status without copying driver text or
+tracebacks, which can contain credentials or signed URLs. S3 readiness also uses
+sanitized events for bucket checks and publication failures. Embedded callers
+and tests can inspect the original chained cause; routine operator logs remain
+limited to safe fields. S3 configuration failures stop with `500 configuration_error`;
+unexpected SDK/body failures stop with `500 internal_error`, preserving the cause
+without allowing successful fallback or inline publication. The complete mapping
+and compatibility assessment are in the [S3 failure policy](s3-failure-policy.md).
+Local input validation retains its existing handling. Uploads
+attempt their actual write; cached readiness is not a prerequisite or a
+guarantee of success.
+
+Objects and metadata publish independently. A failure after the content is
+written may leave that content available; no shared content-addressed object is
+deleted to roll back a failed request. With operation headers, retries still
+join the retained outcome under the [request identity rules](operation-identity.md).
+
+A backend per-file limit (`EFBIG`) is storage unavailability, not proof that the
+caller exceeded the REST input limit; the latter remains `413 upload_too_large`.
+Initial input seeking/hashing remains separate from backend publication and
+keeps its existing error classification.
+
 ## Manual Testing
 
 ### Starting the server
@@ -325,6 +653,17 @@ export DOCLING_SERVE_URL=http://localhost:5001
 ```
 
 The `--reload` flag watches for source changes and restarts automatically.
+
+### Embedded application factories
+
+Callers embedding `create_app()` or `create_gateway_app()` in Python can inject
+registries directly. Passing `None` (or omitting an argument) loads the default
+directory/file configured via `TOOLBOX_CAPABILITIES_DIR` and
+`TOOLBOX_PROVIDERS_CONFIG`. Passing an explicitly empty registry—such as
+`ProviderRegistry([])` or `CapabilityRegistry([])`—is preserved without reading
+the configuration file from disk. In gateway mode, an empty provider registry
+still enforces authentication, keeps the minimal route surface, and reports
+`503 unhealthy` on `GET /v1/vlm/health`.
 
 ### Swagger UI
 
@@ -576,4 +915,10 @@ the limit to a positive number of bytes. This is an input-size compatibility
 limit for those byte-based paths. Size it together with execution concurrency
 and available memory. The limit bounds the input allocation, not decoded
 images, models, outputs, or total process memory.
+
+Edge and Piper text-to-speech adapters require complete UTF-8 text as bytes.
+For `audio.synthesize`, the executor materializes uploaded streams within this
+same limit before synthesis; oversized byte or stream inputs return 413.
+Caller-owned input streams remain open. This fixes the earlier declaration
+that incorrectly forwarded a stream directly to these byte-only decoders.
 - HTTP **503**: execution capacity is exhausted or a required provider/dependency is unavailable. Retry capacity failures after load decreases; check provider health and installation for unavailable dependencies.

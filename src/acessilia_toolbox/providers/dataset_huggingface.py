@@ -12,6 +12,7 @@ import os
 import re
 from collections.abc import Sequence
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -29,6 +30,7 @@ from acessilia_toolbox.core.errors import (
     SplitNotFoundError,
 )
 from acessilia_toolbox.core.provider import ProviderDescriptor
+from acessilia_toolbox.providers.dataset_paths import validate_repo_path
 
 # ---------------------------------------------------------------------------
 # Known dataset definitions
@@ -89,7 +91,7 @@ class HuggingFaceDatasetProvider:
         ddef = self._resolve_def(dataset_id)
         info = self._build_info(dataset_id, ddef)
         if revision is not None:
-            info.default_revision = revision
+            info.default_revision = validate_repo_path(revision, "revision")
         return info
 
     def list_splits(
@@ -203,10 +205,17 @@ class HuggingFaceDatasetProvider:
         revision: str | None = None,
     ) -> tuple[bytes, str]:
         ddef = self._resolve_def(dataset_id)
-        ref = revision or ddef["default_revision"]
+        artifact_path = validate_repo_path(artifact_path, "artifact_path")
+        raw_ref = revision if revision is not None else ddef["default_revision"]
+        ref = validate_repo_path(raw_ref, "revision")
         hf_repo = ddef["hf_repo"]
 
-        url = f"{self.HF_RESOLVE}/{hf_repo}/resolve/{ref}/{artifact_path}"
+        # Hugging Face routes ``/resolve/{revision}/{path}`` with ``revision`` as
+        # a single path segment (slashes in branch names must be percent-encoded)
+        # while ``artifact_path`` preserves directory separators.
+        encoded_ref = quote(ref, safe="")
+        encoded_path = quote(artifact_path, safe="/")
+        url = f"{self.HF_RESOLVE}/{hf_repo}/resolve/{encoded_ref}/{encoded_path}"
         headers: dict[str, str] = {}
         if self._hf_token:
             headers["Authorization"] = f"Bearer {self._hf_token}"
@@ -296,7 +305,10 @@ class HuggingFaceDatasetProvider:
         """
         ddef = self._resolve_def(dataset_id)
         sdef = self._resolve_split(ddef, split)
-        ref = revision or ddef["default_revision"]
+        ref = validate_repo_path(
+            revision if revision is not None else ddef["default_revision"],
+            "revision",
+        )
         subdir = sdef["subdir"]
         hf_repo = ddef["hf_repo"]
 
@@ -336,10 +348,23 @@ class HuggingFaceDatasetProvider:
     def _list_dir(
         self, hf_repo: str, revision: str, path: str
     ) -> list[str]:
-        """List directory entries via the HF Hub API."""
-        # Normalize: collapse duplicate slashes so callers can join freely.
+        """List directory entries via the HF Hub API.
+
+        Internal callers join repository segments freely (for example
+        ``f"{subdir}/{subject}"``), so duplicate and leading/trailing slashes
+        are intentionally normalized before applying ``validate_repo_path``.
+        User-facing ``get_artifact`` enforces the stricter unnormalized
+        relative-path contract directly.
+        """
+        ref = validate_repo_path(revision, "revision")
         path = re.sub(r"/{2,}", "/", path).strip("/")
-        url = f"{self.HF_API}/{hf_repo}/tree/{revision}/{path}"
+        encoded_ref = quote(ref, safe="")
+        if path:
+            path = validate_repo_path(path, "path")
+            encoded_path = quote(path, safe="/")
+            url = f"{self.HF_API}/{hf_repo}/tree/{encoded_ref}/{encoded_path}"
+        else:
+            url = f"{self.HF_API}/{hf_repo}/tree/{encoded_ref}"
         headers: dict[str, str] = {}
         if self._hf_token:
             headers["Authorization"] = f"Bearer {self._hf_token}"

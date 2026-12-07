@@ -1,6 +1,7 @@
 """scripts/ops.sh against a local git origin and stubbed system commands."""
 
 import datetime
+import json
 import os
 import shutil
 import subprocess
@@ -617,6 +618,13 @@ def test_bhs_start_cuts_the_release_with_the_version_bump(server, tmp_path):
         '[project]\nname = "acessilia-toolbox"\nversion = "0.1.0"\n'
     )
     (seed / "uv.lock").write_text('[[package]]\nname = "acessilia-toolbox"\nversion = "0.1.0"\n')
+    (seed / "src" / "acessilia_toolbox").mkdir(parents=True)
+    (seed / "src" / "acessilia_toolbox" / "__init__.py").write_text('__version__ = "0.1.0"\n')
+    (seed / "docs").mkdir()
+    (seed / "docs" / "openapi.json").write_text(
+        '{\n    "info": {\n        "title": "T",\n        "version": "0.1.0"\n    },\n'
+        '    "paths": {"/x": {"parameters": [{"name": "version"}]}}\n}\n'
+    )
     subprocess.run(["git", "add", "-A"], cwd=seed, check=True, env=env)
     subprocess.run(["git", "commit", "-q", "-m", "project"], cwd=seed, check=True, env=env)
     subprocess.run(["git", "push", "-q", "origin", "develop"], cwd=seed, check=True, env=env)
@@ -630,6 +638,11 @@ def test_bhs_start_cuts_the_release_with_the_version_bump(server, tmp_path):
     )
     assert 'version = "0.3.0"' in _git("show", "release/0.3.0:pyproject.toml", cwd=origin)
     assert 'version = "0.3.0"' in _git("show", "release/0.3.0:uv.lock", cwd=origin)
+    init = _git("show", "release/0.3.0:src/acessilia_toolbox/__init__.py", cwd=origin)
+    assert '__version__ = "0.3.0"' in init
+    openapi = json.loads(_git("show", "release/0.3.0:docs/openapi.json", cwd=origin))
+    assert openapi["info"]["version"] == "0.3.0"
+    assert openapi["paths"]["/x"]["parameters"] == [{"name": "version"}]
     assert "ops.sh track release/0.3.0" in result.stdout
 
     again = server["run"]("bhs", "start", "0.3.0", check=False)
@@ -637,23 +650,63 @@ def test_bhs_start_cuts_the_release_with_the_version_bump(server, tmp_path):
     assert "already exists" in again.stderr
 
 
-def test_bhs_start_removes_its_temp_dir_when_the_worktree_fails(server, tmp_path):
+@pytest.mark.parametrize("launcher_cache", [False, True], ids=["native-git", "launcher-cache"])
+def test_bhs_start_removes_its_temp_dir_when_the_worktree_fails(server, tmp_path, launcher_cache):
     bin_dir = tmp_path / "bin"
     real_git = shutil.which("git")
+    assert real_git is not None
+    git_temp = tmp_path / "git-temp"
+    git_temp.mkdir()
+    launcher = real_git
+    if launcher_cache:
+        # Exercise the macOS developer-tool cache behavior on Linux too.
+        cached_launcher = tmp_path / "cached-git"
+        cached_launcher.write_text(
+            '#!/usr/bin/env bash\nprintf cache > "$TMPDIR/simulated-launcher-cache"\n'
+            'exec "$OPS_TEST_REAL_GIT" "$@"\n'
+        )
+        cached_launcher.chmod(0o755)
+        launcher = str(cached_launcher)
+    attempted_worktree = tmp_path / "attempted-worktree"
+    attempted_partial = tmp_path / "attempted-partial"
     (bin_dir / "git").write_text(
-        f"""#!/usr/bin/env bash
-[ "$1 $2" = "worktree add" ] && exit 1
-exec {real_git} "$@"
+        """#!/usr/bin/env bash
+if [ "$1 $2" = "worktree add" ]; then
+  # ops.sh calls: git worktree add --quiet --detach <path> origin/develop.
+  worktree="${@: -2:1}"
+  printf '%s\\n' "$worktree" > "$OPS_TEST_WORKTREE"
+  if mkdir -p "$worktree/partial-checkout"; then
+    printf '%s\\n' "$worktree/partial-checkout" > "$OPS_TEST_PARTIAL"
+  fi
+  exit 1
+fi
+# Keep Git/xcrun's own cache separate from the BHS scratch space under test.
+TMPDIR="${OPS_TEST_GIT_TMPDIR:?}" exec "$OPS_TEST_GIT_LAUNCHER" "$@"
 """
     )
     (bin_dir / "git").chmod(0o755)
     temp = tmp_path / "temp"
     temp.mkdir()
 
-    result = server["run"]("bhs", "start", "0.3.0", check=False, TMPDIR=str(temp))
+    result = server["run"](
+        "bhs", "start", "0.3.0", check=False, TMPDIR=str(temp),
+        OPS_TEST_REAL_GIT=real_git, OPS_TEST_GIT_LAUNCHER=launcher,
+        OPS_TEST_GIT_TMPDIR=str(git_temp), OPS_TEST_WORKTREE=str(attempted_worktree),
+        OPS_TEST_PARTIAL=str(attempted_partial),
+    )
 
     assert result.returncode != 0
+    worktree = Path(attempted_worktree.read_text().strip())
+    assert worktree.parent == temp
+    assert worktree.name.startswith("bhs-worktree.")
+    assert attempted_partial.is_file()
+    partial = Path(attempted_partial.read_text().strip())
+    assert partial == worktree / "partial-checkout"
+    assert not partial.exists()
+    assert not worktree.exists()
     assert list(temp.iterdir()) == []
+    if launcher_cache:
+        assert (git_temp / "simulated-launcher-cache").read_text() == "cache"
 
 
 def test_bhs_rejects_an_invalid_version(server):

@@ -15,10 +15,17 @@ from acessilia_toolbox.api import auth
 from acessilia_toolbox.api.rest import MAX_UPLOAD_BYTES, dataset_router, public_router, router
 from acessilia_toolbox.api.upload_limit import UploadLimitMiddleware
 from acessilia_toolbox.api.vlm_gateway import vlm_router
+from acessilia_toolbox.catalogue import check_catalogue
 from acessilia_toolbox.core.artifact import ArtifactStore, ExecutionCache
 from acessilia_toolbox.core.capability import CapabilityRegistry
+from acessilia_toolbox.core.durable_operations import (
+    DurableOperationStore,
+    DurableStoreConfig,
+    require_supported_sqlite_version,
+)
 from acessilia_toolbox.core.errors import ConfigurationError, ToolboxError
 from acessilia_toolbox.core.executor import CapabilityExecutor
+from acessilia_toolbox.core.operations import OperationRegistry
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
 from acessilia_toolbox.providers import configure_dataset_mirroring, create_adapter
 from acessilia_toolbox.providers.cache import create_cache
@@ -45,7 +52,14 @@ def create_app(
     *,
     cache: ExecutionCache | None = None,
     store: ArtifactStore | None = None,
+    durable_store: DurableOperationStore | None = None,
 ) -> FastAPI:
+    """Build the full Toolbox FastAPI application.
+
+    Omitted registries (``None``) are loaded from the configured directory/file;
+    explicitly injected registries—including empty ones—are preserved as given
+    without consulting disk configuration.
+    """
     auth.ensure_key_configured()
 
     app = FastAPI(
@@ -58,21 +72,32 @@ def create_app(
 
     app.add_middleware(UploadLimitMiddleware, max_bytes=MAX_UPLOAD_BYTES + 1024 * 1024)
 
-    app.state.capabilities = capabilities or CapabilityRegistry.from_directory(
-        Path(os.getenv("TOOLBOX_CAPABILITIES_DIR", DEFAULT_CAPABILITIES_DIR))
+    app.state.capabilities = (
+        capabilities
+        if capabilities is not None
+        else CapabilityRegistry.from_directory(
+            Path(os.getenv("TOOLBOX_CAPABILITIES_DIR", DEFAULT_CAPABILITIES_DIR))
+        )
     )
-    app.state.providers = providers or ProviderRegistry.from_file(
-        Path(os.getenv("TOOLBOX_PROVIDERS_CONFIG", DEFAULT_PROVIDERS_CONFIG))
+    app.state.providers = (
+        providers
+        if providers is not None
+        else ProviderRegistry.from_file(
+            Path(os.getenv("TOOLBOX_PROVIDERS_CONFIG", DEFAULT_PROVIDERS_CONFIG))
+        )
     )
+    # An inconsistent provider configuration never starts (#190).
+    check_catalogue(app.state.capabilities, app.state.providers)
     app.state.store = store if store is not None else _store_from(app.state.providers)
     app.state.cache = cache if cache is not None else _cache_from(app.state.providers)
 
     # Inject store/cache into dataset adapters for mirroring support.
     configure_dataset_mirroring(store=app.state.store, cache=app.state.cache)
 
-    app.state.execution_slots = BoundedSemaphore(
-        max(1, int(os.getenv("TOOLBOX_MAX_CONCURRENT_EXECUTIONS", "4")))
+    app.state.max_concurrent_executions = max(
+        1, int(os.getenv("TOOLBOX_MAX_CONCURRENT_EXECUTIONS", "4"))
     )
+    app.state.execution_slots = BoundedSemaphore(app.state.max_concurrent_executions)
     app.state.executor = CapabilityExecutor(
         app.state.capabilities,
         app.state.providers,
@@ -80,10 +105,19 @@ def create_app(
         cache=app.state.cache,
         store=app.state.store,
     )
+    app.state.operations = OperationRegistry.from_env()
+    app.state.durable_operations = _durable_store_from(durable_store)
 
     @app.exception_handler(ToolboxError)
-    async def _toolbox_error(_: Request, error: ToolboxError) -> JSONResponse:
-        return JSONResponse(status_code=error.http_status, content=error.to_payload())
+    async def _toolbox_error(request: Request, error: ToolboxError) -> JSONResponse:
+        response = JSONResponse(status_code=error.http_status, content=error.to_payload())
+        # Only the authenticated operational dependency may establish identity.
+        # Unknown storage and pre-auth errors never get a positive binding from
+        # arbitrary exception details.
+        authority_id = getattr(request.state, "authority_id", None)
+        if authority_id is not None:
+            response.headers["X-Acessilia-Authority-Id"] = str(authority_id)
+        return response
 
     app.include_router(public_router)
     app.include_router(router)
@@ -103,9 +137,7 @@ def create_app(
 def _store_from(providers: ProviderRegistry) -> ArtifactStore | None:
     fallback_mode = os.getenv("TOOLBOX_ARTIFACT_FALLBACK_MODE", "disabled")
     if fallback_mode not in FALLBACK_MODES:
-        raise ConfigurationError(
-            "TOOLBOX_ARTIFACT_FALLBACK_MODE must be disabled, local or shared"
-        )
+        raise ConfigurationError("TOOLBOX_ARTIFACT_FALLBACK_MODE must be disabled, local or shared")
     candidates = providers.for_capability("artifact.store")
     if not candidates:
         return None
@@ -157,6 +189,20 @@ def _cache_from(providers: ProviderRegistry) -> ExecutionCache | None:
     except ConfigurationError as exc:
         LOG.warning("execution cache disabled: %s", exc)
         return None
+
+
+def _durable_store_from(
+    injected: DurableOperationStore | None,
+) -> DurableOperationStore | None:
+    if injected is not None:
+        require_supported_sqlite_version()
+        return injected
+    config = DurableStoreConfig.from_env()
+    if config is None:
+        return None
+    durable = DurableOperationStore(config)
+    durable.initialize()
+    return durable
 
 
 def _is_unresolved(values: dict[str, object]) -> bool:

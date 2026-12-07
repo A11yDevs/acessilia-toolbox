@@ -22,7 +22,7 @@ pip install -e ".[dev]"
 docker run -d --name docling-serve -p 5001:5001 \
   -e DOCLING_SERVE_ARTIFACTS_PATH=/opt/app-root/src/.cache/docling/models \
   -v docling-models:/opt/app-root/src/.cache/docling \
-  ghcr.io/docling-project/docling-serve-cpu:v1.32.0
+  ghcr.io/docling-project/docling-serve-cpu:v1.37.0
 
 # 3. Configure
 export DOCLING_SERVE_URL=http://localhost:5001
@@ -199,6 +199,7 @@ flowchart TB
 | `pdf.split`, `pdf.render` (v1, v2), `document.text.spans` | pymupdf-pdf (in-process) | ✅ |
 | `math.recognize` | docling-math, rapid-latex-ocr, pp-formulanet | ✅ |
 | `math.convert`, `math.verbalize` | math-speech (MathJax + MathCAT sidecar) | ✅ |
+| `audio.synthesize` | edge-tts (in-process), piper-tts (sidecar) | ✅ |
 | `media.inspect` | pure-media-inspect (in-process, optional `media` extra) | ✅ |
 | `music.omr` | homr (in-process, local installs only), audiveris (sidecar) | ✅ |
 | `image.page.orient` | rapidocr-orient (sidecar, optional) | ✅ |
@@ -210,6 +211,8 @@ flowchart TB
 | `chem.convert` | pure-chem (in-process, mhchem) | ✅ |
 | `code.normalize` | pure-code (in-process) | ✅ |
 | `text.postprocess` | pure-text (in-process) | ✅ |
+| [`document.text.normalize@1`](docs/text-normalization.md) | docstruct-text (bounded batch, in-process Docstruct) | ✅ |
+| [`document.text.guard_repetition@1`](docs/text-repetition-guard.md) | docstruct-repetition (bounded batch, in-process Docstruct); deprecated, no known consumer in the Core (#194) | ⚠️ |
 | `accessibility.mark` | pure-accessibility (in-process) | ✅ |
 | `dataset.*` | dataset-github, dataset-huggingface (in-process, optional) | ✅ |
 | `artifact.store` / `artifact.retrieve` | minio (primary), filesystem (failover), optional | ✅ |

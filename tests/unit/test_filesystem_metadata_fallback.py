@@ -74,19 +74,21 @@ def test_failed_metadata_publish_releases_lock_and_can_be_retried(tmp_path, monk
     target = store._path(fingerprint_bytes(payload))
     metadata = target.with_suffix(target.suffix + storage.METADATA_SUFFIX)
     original_replace = Path.replace
+    error = OSError(errno.EIO, "rename failed")
 
     def no_hardlinks(*args):
-        raise PermissionError("hard links unsupported")
+        raise OSError(errno.ENOTSUP, "hard links unsupported")
 
     def failed_replace(source, destination):
         if destination == metadata:
-            raise OSError("rename failed")
+            raise error
         return original_replace(source, destination)
 
     monkeypatch.setattr(storage.os, "link", no_hardlinks)
     monkeypatch.setattr(Path, "replace", failed_replace)
-    with pytest.raises(ProviderUnavailableError):
+    with pytest.raises(ProviderUnavailableError) as caught:
         store.put(payload, filename="failed.pdf")
+    assert caught.value.__cause__ is error
     assert not metadata.exists()
     assert not list(target.parent.glob(f".{metadata.name}.*"))
     monkeypatch.setattr(Path, "replace", original_replace)

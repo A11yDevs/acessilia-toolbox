@@ -17,6 +17,7 @@ from typing import Any
 
 import jsonschema
 import pytest
+from tests.fixtures.math_recognition import math_sidecar_payloads
 
 from acessilia_toolbox.core.capability import CapabilityRegistry
 from acessilia_toolbox.core.errors import ProviderNotFoundError
@@ -200,43 +201,7 @@ def test_math_recognize_providers_conform_to_declared_schema(
     schema = json.loads(schema_file.read_text(encoding="utf-8"))
 
     # Simulated responses representing successful extractions from each sidecar backend:
-    simulated_responses: dict[str, dict[str, Any]] = {
-        "rapid-latex-ocr": {
-            "latex": r"x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}",
-            "confidence": 0.98,
-            "bbox": [10, 20, 210, 50],
-        },
-        "pp-formulanet": {
-            "latex": r"A=\begin{pmatrix}a&b\\c&d\end{pmatrix}",
-            "bbox": [10, 20, 210, 50],
-        },
-        "docling-math": {
-            "document": {
-                "json_content": {
-                    "groups": [
-                        {
-                            "label": {"value": "formula"},
-                            "text": r"E = mc^2",
-                            "confidence": 0.95,
-                            "prov": [
-                                {
-                                    "page_no": 2,
-                                    "bbox": {
-                                        "l": 50,
-                                        "t": 100,
-                                        "r": 500,
-                                        "b": 50,
-                                        "coord_origin": "BOTTOMLEFT",
-                                    },
-                                }
-                            ],
-                        }
-                    ],
-                    "pages": {"2": {"size": {"width": 595, "height": 842}}},
-                }
-            }
-        },
-    }
+    simulated_responses = math_sidecar_payloads()
 
     for binding in manifest.providers:
         descriptor = providers.get(binding.id)

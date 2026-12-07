@@ -78,6 +78,20 @@ class AuthorizationError(ToolboxError):
     http_status = 401
 
 
+class OperationNotFoundError(ToolboxError):
+    """The operation id is unknown to this replica, or belongs to another task."""
+
+    code = "operation_not_found"
+    http_status = 404
+
+
+class OperationCancelledError(ToolboxError):
+    """Cancellation was observed before the operation committed a successful response."""
+
+    code = "operation_cancelled"
+    http_status = 409
+
+
 class ProviderUnavailableError(ToolboxError):
     code = "provider_unavailable"
     http_status = 503
@@ -92,6 +106,13 @@ class ProviderExecutionError(ToolboxError):
     """The provider was reached and refused or failed the work."""
 
     code = "provider_execution_failed"
+    http_status = 502
+
+
+class ProviderOutputInvalidError(ToolboxError):
+    """The normalized provider output violates its declared contract."""
+
+    code = "provider_output_invalid"
     http_status = 502
 
 

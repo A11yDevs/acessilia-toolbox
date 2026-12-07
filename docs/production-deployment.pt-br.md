@@ -22,6 +22,11 @@ configuração na VM1. A versão inglesa deste documento é a referência normat
   aceitação e as evidências dos testes. A referência `34802e4` e a futura imagem
   do merge/tag `v0.2.0` são artefatos distintos; não declare equivalência sem
   evidências registradas. Deixe o digest da tag vazio até consultá-lo.
+- Todo provider registrado declara sua `version`, que precisa satisfazer os
+  manifestos de capacidade (`docs/capability-model.md`, Provider versions,
+  #190). Um arquivo de providers personalizado que a omite, ou que fixa uma
+  versão abaixo do mínimo de um manifesto, agora falha na inicialização com
+  `configuration_error`.
 - O registro de produção omite Nougat e Audiveris, que não eram usados. Os
   serviços mantidos têm nomes `*-production`. Nenhuma porta é publicada no host,
   incluindo Toolbox, sidecars, MinIO e Valkey.
@@ -35,6 +40,41 @@ configuração na VM1. A versão inglesa deste documento é a referência normat
   `VLM_MAX_CONCURRENCY=2`, correspondente aos dois slots do modelo. O limite local
   de quatro da Toolbox não substitui esse limite global compartilhado.
 
+## Migração das identidades fixas dos adapters
+
+Antes de promover uma imagem com as verificações de #211/#218, migre todos os
+registros de providers externos ou montados, mesmo quando o provider afetado
+não é chamado. A API completa e o gateway rejeitam identidades fixas
+inconsistentes na inicialização; a igualdade exata é intencional.
+
+| Provider | Grafia anterior | Identidade obrigatória do adapter |
+|---|---|---|
+| `pure-text`, `pure-code`, `pure-accessibility`, `pure-chem` | `1.0` | `1.0.0` |
+| `pure-media-inspect` | `1.1` | `1.1.0` |
+| `homr` | `0.1` | `0.1.0` |
+
+1. Identifique o `TOOLBOX_PROVIDERS_CONFIG` efetivo e os arquivos montados em
+   cada deployment. Preserve juntos o digest da imagem anterior e sua
+   configuração. Mantenha credenciais, endpoints e escolhas de providers opcionais.
+2. Defina as identidades exatas da tabela, incluindo versões omitidas. Um
+   descriptor que declara outra versão de implementação exige investigação,
+   não reescrita silenciosa. Regenere os perfis do repositório com
+   `scripts/derive_providers_config.py`; migre os arquivos externos deliberadamente.
+3. Na imagem candidata e no ambiente pretendido, valide os arquivos reais de
+   capacidades/providers da API completa com `catalogue.load_catalogue`. Para
+   um gateway, valide as identidades fixas registradas com
+   `check_catalogue(CapabilityRegistry([]), providers)`. Essas verificações não
+   consultam sidecars nem comprovam a identidade de engines/modelos remotos.
+   Depois confirme que o serviço REST/MCP ou gateway pretendido inicia e execute
+   suas verificações de aceitação.
+4. Registre revisão/hash da configuração, digest da imagem candidata e
+   evidências de inicialização e aceitação no inventário antes de reabrir o
+   tráfego. Preserve o par imagem/configuração anterior para rollback e repita
+   as verificações de inicialização e aceitação após restaurá-lo.
+
+O CI valida as configurações versionadas. Arquivos de produção mantidos fora
+do repositório precisam de migração e verificação próprias antes do rollout.
+
 ## Preparar sem iniciar serviços
 
 Como usuário de implantação com acesso ao Docker, em um checkout revisado:
@@ -44,7 +84,7 @@ umask 077
 mkdir -p /opt/acessilia/toolbox
 # Somente instalação nova: não sobrescreva arquivos ou credenciais existentes.
 cp -n docker-compose.production.yml /opt/acessilia/toolbox/
-cp -n deploy/production/providers-config.yaml /opt/acessilia/toolbox/
+cp -n deploy/providers-config.default.yaml /opt/acessilia/toolbox/providers-config.yaml
 cp -n deploy/production/runtime.env.example /opt/acessilia/toolbox/.env
 cp -n deploy/production/deploy.env.example /opt/acessilia/toolbox/.deploy.env
 chmod 600 /opt/acessilia/toolbox/.env /opt/acessilia/toolbox/.deploy.env
@@ -114,6 +154,32 @@ cache de sucesso, limpeza de imagens ou exclusão de volumes. Para rollback,
 restaure configuração e imagens aprovadas anteriormente e, se necessário, dados
 persistentes compatíveis do backup offline. Verifique as dependências antes de
 liberar tráfego. Nunca reabra acesso direto ao modelo como atalho de rollback.
+
+## Migração do sidecar para MinerU 4
+
+O adaptador da Toolbox agora chama `/v1/file_parse` e `/v1/health` do MinerU 4
+e espera `mineru-kit api-server --tier basic`. Um sidecar MinerU 2.1 não atende
+essas rotas. O registro usa `/v1/health` em vez de `/openapi.json`: o MinerU 4
+ainda pode expor o documento OpenAPI quando `MINERU_API_ENABLE_FASTAPI_DOCS`
+está habilitado, mas documentação opcional não é sinal de protocolo ou de
+prontidão. Promova juntos a imagem da Toolbox,
+`deploy/providers-config.default.yaml` e `docker-compose.production.yml`.
+
+- Re-pin `PRODUCTION_MINERU_IMAGE` para o digest da imagem CPU MinerU 4.0.12
+  aprovada para produção. Não reutilize o digest baseline da 0.2.0: ele é
+  MinerU 2.1.
+- O novo cache usa `mineru-models:/home/mineru/.mineru` e o cache do Hugging
+  Face. O conteúdo antigo do ModelScope não é usado; mantenha-o até o fim da
+  janela de rollback e provisione disco e rede, pois a primeira inicialização
+  baixa novamente os modelos do MinerU 4.
+- O serviço Compose executa `mineru-kit api-server --tier basic`, usa
+  `MINERU_MODEL_SMALL_BACKEND=onnx` em CPU e verifica `/v1/health`.
+- Faça a aceitação normal com tráfego suspenso para extração de estrutura,
+  layout e OCR, incluindo uma faixa parcial de páginas. Saúde sozinha não prova
+  que os modelos carregaram.
+- O rollback exige a imagem anterior da Toolbox, o sidecar MinerU anterior e o
+  registro de provedores anterior juntos. Restaurar apenas um lado deixa o
+  protocolo incompatível.
 
 ## Homologação e encerramento do BHS
 

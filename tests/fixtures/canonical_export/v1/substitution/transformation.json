@@ -1,0 +1,181 @@
+{
+  "request": {
+    "contract": "canonical-export@1",
+    "representation": "docstruct-canonical-mapping",
+    "source": {
+      "document_id": "doc-contract-1",
+      "revision": "fixture-source-r1",
+      "digest": "sha256:74aea2226a2f491399643d103ea7e3c764469fa4663956e3fc7d02c1349905c7"
+    },
+    "document": {
+      "schema_version": "1.0.0",
+      "id": "doc-contract-1",
+      "title": "Contract sample",
+      "language": "en",
+      "verbosity": "detailed",
+      "audience": [
+        "reader"
+      ],
+      "metadata": {
+        "fixture": "issue-256-v1"
+      },
+      "sections": [
+        {
+          "id": "s1",
+          "title": "Contract sample",
+          "level": 1,
+          "blocks": [
+            {
+              "id": "p1",
+              "type": "paragraph",
+              "text": "Hello world."
+            },
+            {
+              "id": "n1",
+              "type": "note",
+              "text": "PRIVATE_CANARY",
+              "verbosity": "technical"
+            }
+          ],
+          "children": [
+            {
+              "id": "s2",
+              "title": "Child",
+              "level": 2,
+              "blocks": [
+                {
+                  "id": "p2",
+                  "type": "paragraph",
+                  "text": "Nested content."
+                }
+              ],
+              "children": []
+            }
+          ]
+        }
+      ]
+    },
+    "format": "txt",
+    "authorization": {
+      "profile": "txt",
+      "options": {
+        "lang": "en"
+      },
+      "recovery": "none"
+    }
+  },
+  "receipt": {
+    "artifact": {
+      "artifact_id": "sha256:28505558449a7c783e6b4835b8b74ed4c577190ee51acabe13a56dd44d864436",
+      "media_type": "text/plain",
+      "size_bytes": 50
+    },
+    "authorization": {
+      "options": {
+        "lang": "en"
+      },
+      "profile": "txt",
+      "recovery": "none"
+    },
+    "contract": "canonical-export@1",
+    "effective_profile": {
+      "collapsible": false,
+      "include_audit": false,
+      "interactive": false,
+      "verbosity": [
+        "basic"
+      ]
+    },
+    "format": "txt",
+    "normalized_digest": "sha256:74aea2226a2f491399643d103ea7e3c764469fa4663956e3fc7d02c1349905c7",
+    "normalized_document": {
+      "audience": [
+        "reader"
+      ],
+      "id": "doc-contract-1",
+      "language": "en",
+      "metadata": {
+        "fixture": "issue-256-v1"
+      },
+      "schema_version": "1.0.0",
+      "sections": [
+        {
+          "blocks": [
+            {
+              "id": "p1",
+              "text": "Hello world.",
+              "type": "paragraph"
+            },
+            {
+              "id": "n1",
+              "text": "PRIVATE_CANARY",
+              "type": "note",
+              "verbosity": "technical"
+            }
+          ],
+          "children": [
+            {
+              "blocks": [
+                {
+                  "id": "p2",
+                  "text": "Nested content.",
+                  "type": "paragraph"
+                }
+              ],
+              "children": [],
+              "id": "s2",
+              "level": 2,
+              "title": "Child"
+            }
+          ],
+          "id": "s1",
+          "level": 1,
+          "title": "Contract sample"
+        }
+      ],
+      "title": "Contract sample",
+      "verbosity": "detailed"
+    },
+    "provenance": {
+      "audit": "docstruct.validation.audit_canonical_document@0.6.0",
+      "composition_revision": "canonical-export/1.0.0",
+      "docstruct_version": "0.6.0",
+      "normalization": "docstruct.canonical.sanitize_canonical_document@0.6.0",
+      "owner": "A11yDevs/acessilia-toolbox",
+      "toolbox_version": "0.2.0",
+      "validation": "jsonschema@4.26.0"
+    },
+    "renderer": {
+      "input_digest": "sha256:c61ff6f4644e39f1252352bdd6365b2c89bb253776727b0dddfc05b10885251c",
+      "output_digest": "sha256:28505558449a7c783e6b4835b8b74ed4c577190ee51acabe13a56dd44d864436",
+      "provider": "docstruct",
+      "toolchain": {
+        "docstruct": "0.6.0"
+      }
+    },
+    "representation": "docstruct-canonical-mapping",
+    "schema": {
+      "digest": "sha256:06c0c679d2c3641deb91b1af857f6b4c5518f01a48ec5e548e8ee30c93aa1b3f",
+      "id": "urn:a11y-devs:schema:accessible-document:1.0.0"
+    },
+    "source": {
+      "digest": "sha256:74aea2226a2f491399643d103ea7e3c764469fa4663956e3fc7d02c1349905c7",
+      "document_id": "doc-contract-1",
+      "revision": "fixture-source-r1"
+    },
+    "transformations": [
+      {
+        "algorithm": "docstruct.export.filters.strip_internal_audit_blocks@0.6.0",
+        "input_digest": "sha256:74aea2226a2f491399643d103ea7e3c764469fa4663956e3fc7d02c1349905c7",
+        "output_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    ],
+    "warnings": []
+  },
+  "artifact_utf8": "Contract sample\nHello world.\nChild\nNested content.",
+  "expected_evidence_digest": "sha256:24b3003c634ad1836f5df49f2ddba0023210fe61734b3efa3ca9c871e97df25e",
+  "error": {
+    "code": "canonical_binding_mismatch"
+  },
+  "encoding": "receipt object uses contract sorted compact UTF-8 JSON without trailing newline"
+}

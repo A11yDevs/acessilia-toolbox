@@ -3,7 +3,7 @@
     "info": {
         "title": "Acessilia Toolbox",
         "description": "Deterministic, stateless capability layer for agentic systems.\n\nCapabilities describe what can be done; providers implement it. The toolbox\nexecutes and normalizes, while goals, planning and provider choice stay with\nthe agentic core.",
-        "version": "0.1.0"
+        "version": "0.2.0"
     },
     "paths": {
         "/v1/health": {
@@ -94,6 +94,589 @@
                         }
                     }
                 }
+            }
+        },
+        "/v1/operations/authority": {
+            "get": {
+                "tags": [
+                    "operations"
+                ],
+                "summary": "Get Operational Authority",
+                "operationId": "get_operational_authority_v1_operations_authority_get",
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "X-Acessilia-Expected-Authority-Id",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Expected-Authority-Id"
+                        }
+                    },
+                    {
+                        "name": "X-Acessilia-Authority-Id-Expected",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Authority-Id-Expected"
+                        }
+                    },
+                    {
+                        "name": "X-Acessilia-Operations-Profile",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Operations-Profile"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "title": "Response Get Operational Authority V1 Operations Authority Get"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Not Found"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Conflict"
+                    },
+                    "415": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Unsupported Media Type"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    },
+                    "502": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Bad Gateway"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Service Unavailable"
+                    },
+                    "504": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Gateway Timeout"
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/operations/{operation_id}": {
+            "get": {
+                "tags": [
+                    "operations"
+                ],
+                "summary": "Get Operation Status",
+                "operationId": "get_operation_status_v1_operations__operation_id__get",
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "operation_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Operation Id"
+                        }
+                    },
+                    {
+                        "name": "X-Acessilia-Task-Id",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Task-Id"
+                        }
+                    },
+                    {
+                        "name": "X-Acessilia-Expected-Authority-Id",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Expected-Authority-Id"
+                        }
+                    },
+                    {
+                        "name": "X-Acessilia-Authority-Id-Expected",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Authority-Id-Expected"
+                        }
+                    },
+                    {
+                        "name": "X-Acessilia-Operations-Profile",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Operations-Profile"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": true,
+                                    "title": "Response Get Operation Status V1 Operations  Operation Id  Get"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Not Found"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Conflict"
+                    },
+                    "415": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Unsupported Media Type"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    },
+                    "502": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Bad Gateway"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Service Unavailable"
+                    },
+                    "504": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Gateway Timeout"
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/operations/{operation_id}/result": {
+            "get": {
+                "tags": [
+                    "operations"
+                ],
+                "summary": "Get Operation Result",
+                "operationId": "get_operation_result_v1_operations__operation_id__result_get",
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "operation_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Operation Id"
+                        }
+                    },
+                    {
+                        "name": "X-Acessilia-Task-Id",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Task-Id"
+                        }
+                    },
+                    {
+                        "name": "X-Acessilia-Expected-Authority-Id",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Expected-Authority-Id"
+                        }
+                    },
+                    {
+                        "name": "X-Acessilia-Authority-Id-Expected",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Authority-Id-Expected"
+                        }
+                    },
+                    {
+                        "name": "X-Acessilia-Operations-Profile",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Operations-Profile"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": true,
+                                    "title": "Response Get Operation Result V1 Operations  Operation Id  Result Get"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Not Found"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Conflict"
+                    },
+                    "415": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Unsupported Media Type"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    },
+                    "502": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Bad Gateway"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Service Unavailable"
+                    },
+                    "504": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Gateway Timeout"
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/diagnostics/output-validation": {
+            "get": {
+                "tags": [
+                    "diagnostics"
+                ],
+                "summary": "Output Validation Diagnostics",
+                "description": "Process-local, payload-free counters for observe/enforce rollout.",
+                "operationId": "output_validation_diagnostics_v1_diagnostics_output_validation_get",
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OutputValidationSnapshot"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ]
             }
         },
         "/v1/capabilities": {
@@ -216,6 +799,16 @@
                         },
                         "description": "Unsupported Media Type"
                     },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    },
                     "502": {
                         "content": {
                             "application/json": {
@@ -280,6 +873,102 @@
                             "type": "string",
                             "title": "Capability Id"
                         }
+                    },
+                    {
+                        "name": "X-Acessilia-Operation-Id",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Operation-Id"
+                        }
+                    },
+                    {
+                        "name": "X-Acessilia-Task-Id",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Task-Id"
+                        }
+                    },
+                    {
+                        "name": "X-Acessilia-Attempt-Id",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Attempt-Id"
+                        }
+                    },
+                    {
+                        "name": "X-Acessilia-Expected-Authority-Id",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Expected-Authority-Id"
+                        }
+                    },
+                    {
+                        "name": "X-Acessilia-Authority-Id-Expected",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Authority-Id-Expected"
+                        }
+                    },
+                    {
+                        "name": "X-Acessilia-Operations-Profile",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Operations-Profile"
+                        }
                     }
                 ],
                 "requestBody": {
@@ -342,6 +1031,16 @@
                         },
                         "description": "Unsupported Media Type"
                     },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    },
                     "502": {
                         "content": {
                             "application/json": {
@@ -373,6 +1072,7 @@
                         "description": "Gateway Timeout"
                     },
                     "413": {
+                        "description": "Content Too Large",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -387,8 +1087,199 @@
                                     "title": "Response 413 Execute Capability V1 Capabilities  Capability Id  Execute Post"
                                 }
                             }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/v1/operations/{operation_id}:cancel": {
+            "post": {
+                "tags": [
+                    "operations"
+                ],
+                "summary": "Cancel Operation",
+                "description": "Request cancellation; never claim the provider stopped computing.\n\n``cancel_requested`` is an acknowledgment, not confirmation.  The original\nexecution reports ``cancelled`` when cancellation wins the terminal\ntransition. Already-started artifact/cache writes may remain; an existing\nsuccessful or failed terminal outcome is left intact.",
+                "operationId": "cancel_operation_v1_operations__operation_id__cancel_post",
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "operation_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Operation Id"
+                        }
+                    },
+                    {
+                        "name": "X-Acessilia-Task-Id",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Task-Id"
+                        }
+                    },
+                    {
+                        "name": "X-Acessilia-Expected-Authority-Id",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Expected-Authority-Id"
+                        }
+                    },
+                    {
+                        "name": "X-Acessilia-Authority-Id-Expected",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Authority-Id-Expected"
+                        }
+                    },
+                    {
+                        "name": "X-Acessilia-Operations-Profile",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Operations-Profile"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OperationCancelResponse"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
                         },
-                        "description": "Request Entity Too Large"
+                        "description": "Bad Request"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Not Found"
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Conflict"
+                    },
+                    "415": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Unsupported Media Type"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    },
+                    "502": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Bad Gateway"
+                    },
+                    "503": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Service Unavailable"
+                    },
+                    "504": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Gateway Timeout"
                     },
                     "422": {
                         "description": "Validation Error",
@@ -409,16 +1300,72 @@
                     "artifacts"
                 ],
                 "summary": "Store Artifact",
+                "description": "Store the upload; return ``artifact/reference@1``, as ``artifact.store`` declares.\n\nThe stored record (with ``uri`` and ``filename``) stays readable on\n``GET /v1/artifacts/{id}/metadata``.",
                 "operationId": "store_artifact_v1_artifacts_post",
+                "security": [
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "X-Acessilia-Operation-Id",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Operation-Id"
+                        }
+                    },
+                    {
+                        "name": "X-Acessilia-Task-Id",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Task-Id"
+                        }
+                    },
+                    {
+                        "name": "X-Acessilia-Attempt-Id",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Acessilia-Attempt-Id"
+                        }
+                    }
+                ],
                 "requestBody": {
+                    "required": true,
                     "content": {
                         "multipart/form-data": {
                             "schema": {
                                 "$ref": "#/components/schemas/Body_store_artifact_v1_artifacts_post"
                             }
                         }
-                    },
-                    "required": true
+                    }
                 },
                 "responses": {
                     "200": {
@@ -426,83 +1373,93 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/ArtifactRef"
+                                    "$ref": "#/components/schemas/ArtifactReference"
                                 }
                             }
                         }
                     },
                     "400": {
-                        "description": "Bad Request",
                         "content": {
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/ErrorResponse"
                                 }
                             }
-                        }
+                        },
+                        "description": "Bad Request"
                     },
                     "404": {
-                        "description": "Not Found",
                         "content": {
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/ErrorResponse"
                                 }
                             }
-                        }
+                        },
+                        "description": "Not Found"
                     },
                     "409": {
-                        "description": "Conflict",
                         "content": {
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/ErrorResponse"
                                 }
                             }
-                        }
+                        },
+                        "description": "Conflict"
                     },
                     "415": {
-                        "description": "Unsupported Media Type",
                         "content": {
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/ErrorResponse"
                                 }
                             }
-                        }
+                        },
+                        "description": "Unsupported Media Type"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
                     },
                     "502": {
-                        "description": "Bad Gateway",
                         "content": {
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/ErrorResponse"
                                 }
                             }
-                        }
+                        },
+                        "description": "Bad Gateway"
                     },
                     "503": {
-                        "description": "Service Unavailable",
                         "content": {
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/ErrorResponse"
                                 }
                             }
-                        }
+                        },
+                        "description": "Service Unavailable"
                     },
                     "504": {
-                        "description": "Gateway Timeout",
                         "content": {
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/ErrorResponse"
                                 }
                             }
-                        }
+                        },
+                        "description": "Gateway Timeout"
                     },
                     "413": {
-                        "description": "Request Entity Too Large",
+                        "description": "Content Too Large",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -529,12 +1486,7 @@
                             }
                         }
                     }
-                },
-                "security": [
-                    {
-                        "ApiKeyAuth": []
-                    }
-                ]
+                }
             }
         },
         "/v1/artifacts/{artifact_id}": {
@@ -608,6 +1560,16 @@
                             }
                         },
                         "description": "Unsupported Media Type"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
                     },
                     "502": {
                         "content": {
@@ -725,6 +1687,16 @@
                             }
                         },
                         "description": "Unsupported Media Type"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
                     },
                     "502": {
                         "content": {
@@ -876,6 +1848,16 @@
                         },
                         "description": "Unsupported Media Type"
                     },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    },
                     "502": {
                         "content": {
                             "application/json": {
@@ -992,6 +1974,16 @@
                             }
                         },
                         "description": "Unsupported Media Type"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
                     },
                     "502": {
                         "content": {
@@ -1180,7 +2172,14 @@
                     {
                         "ApiKeyAuth": []
                     }
-                ]
+                ],
+                "x-toolbox-dataset-binding": {
+                    "method": "GET",
+                    "path": "/v1/datasets",
+                    "capability": "dataset.list",
+                    "output_schema": "artifact/dataset-list@1",
+                    "capability_version": 1
+                }
             }
         },
         "/v1/datasets/{dataset_id}": {
@@ -1248,6 +2247,13 @@
                             }
                         }
                     }
+                },
+                "x-toolbox-dataset-binding": {
+                    "method": "GET",
+                    "path": "/v1/datasets/{dataset_id}",
+                    "capability": "dataset.describe",
+                    "output_schema": "artifact/dataset-info@1",
+                    "capability_version": 1
                 }
             }
         },
@@ -1319,6 +2325,13 @@
                             }
                         }
                     }
+                },
+                "x-toolbox-dataset-binding": {
+                    "method": "GET",
+                    "path": "/v1/datasets/{dataset_id}/splits",
+                    "capability": "dataset.list_splits",
+                    "output_schema": "artifact/dataset-splits@1",
+                    "capability_version": 1
                 }
             }
         },
@@ -1422,6 +2435,13 @@
                             }
                         }
                     }
+                },
+                "x-toolbox-dataset-binding": {
+                    "method": "GET",
+                    "path": "/v1/datasets/{dataset_id}/splits/{split}/items",
+                    "capability": "dataset.list_items",
+                    "output_schema": "artifact/dataset-item-summary-list@1",
+                    "capability_version": 1
                 }
             }
         },
@@ -1508,6 +2528,13 @@
                             }
                         }
                     }
+                },
+                "x-toolbox-dataset-binding": {
+                    "method": "GET",
+                    "path": "/v1/datasets/{dataset_id}/splits/{split}/items/{item_id}",
+                    "capability": "dataset.get_item",
+                    "output_schema": "artifact/dataset-item@1",
+                    "capability_version": 1
                 }
             }
         },
@@ -1599,6 +2626,13 @@
                             }
                         }
                     }
+                },
+                "x-toolbox-dataset-binding": {
+                    "method": "GET",
+                    "path": "/v1/datasets/{dataset_id}/splits/{split}/items/{item_id}/artifacts/{path}",
+                    "capability": "dataset.get_artifact",
+                    "output_schema": "artifact/binary@1",
+                    "capability_version": 1
                 }
             }
         },
@@ -1691,6 +2725,13 @@
                             }
                         }
                     }
+                },
+                "x-toolbox-dataset-binding": {
+                    "method": "GET",
+                    "path": "/v1/datasets/{dataset_id}/splits/{split}/sample",
+                    "capability": "dataset.sample",
+                    "output_schema": "artifact/dataset-sample@1",
+                    "capability_version": 1
                 }
             }
         },
@@ -1780,6 +2821,13 @@
                             }
                         }
                     }
+                },
+                "x-toolbox-dataset-binding": {
+                    "method": "POST",
+                    "path": "/v1/datasets/{dataset_id}/sync",
+                    "capability": "dataset.sync",
+                    "output_schema": "artifact/dataset-sync-report@1",
+                    "capability_version": 1
                 }
             }
         },
@@ -2152,6 +3200,53 @@
                 "title": "ArtifactRef",
                 "description": "Reference to stored content; `uri` must never embed credentials."
             },
+            "ArtifactReference": {
+                "properties": {
+                    "artifact_id": {
+                        "type": "string",
+                        "pattern": "^sha256:[0-9a-f]{64}$",
+                        "title": "Artifact Id"
+                    },
+                    "digest": {
+                        "type": "string",
+                        "pattern": "^sha256:[0-9a-f]{64}$",
+                        "title": "Digest"
+                    },
+                    "media_type": {
+                        "type": "string",
+                        "minLength": 1,
+                        "title": "Media Type"
+                    },
+                    "size": {
+                        "type": "integer",
+                        "minimum": 0.0,
+                        "title": "Size"
+                    },
+                    "store": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "minLength": 1
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Store"
+                    }
+                },
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                    "artifact_id",
+                    "digest",
+                    "media_type",
+                    "size",
+                    "store"
+                ],
+                "title": "ArtifactReference",
+                "description": "``artifact/reference@1`` (``schemas/reference@1.json``), the published contract.\n\nA projection of :class:`ArtifactRef`, the record the stores and the cache\nkeep. Build it with :func:`reference_of`, the only producer, which\nguarantees what the schema cannot express: ``digest`` equals\n``artifact_id``, both in canonical form, and ``store`` is never\n``failover``. ``uri`` and ``filename`` stay in the record (A11yDevs/acessilia-toolbox#145)."
+            },
             "Body_execute_capability_v1_capabilities__capability_id__execute_post": {
                 "properties": {
                     "file": {
@@ -2200,7 +3295,7 @@
                             }
                         ],
                         "title": "Parameters",
-                        "description": "JSON object"
+                        "description": "Strict UTF-8 field in multipart or URL-encoded forms (only UTF-8 charsets); JSON object with unique keys, finite numbers, UTF-8 encodable decoded strings and at most 64 container levels"
                     },
                     "language": {
                         "type": "string",
@@ -2280,6 +3375,18 @@
                         "type": "boolean",
                         "title": "Cacheable"
                     },
+                    "input": {
+                        "$ref": "#/components/schemas/CapabilityIO",
+                        "description": "Input binding: schema reference, accepted media types, by_reference."
+                    },
+                    "output": {
+                        "$ref": "#/components/schemas/CapabilityIO",
+                        "description": "Output binding: schema reference, media types and by_reference. For a by-reference output, media_types describe the referenced binary."
+                    },
+                    "execution": {
+                        "$ref": "#/components/schemas/CapabilityExecution",
+                        "description": "deterministic, idempotent (repeating the same operation has no effect beyond the first execution), cacheable, and timeout_hint_seconds (a hint about the expected duration, not a timeout the client must use)."
+                    },
                     "providers": {
                         "items": {
                             "type": "string"
@@ -2328,6 +3435,9 @@
                     "media_types",
                     "deterministic",
                     "cacheable",
+                    "input",
+                    "output",
+                    "execution",
                     "providers",
                     "declared_providers",
                     "requires",
@@ -2335,6 +3445,61 @@
                     "timeout_hint_seconds"
                 ],
                 "title": "CapabilityDetail"
+            },
+            "CapabilityExecution": {
+                "properties": {
+                    "deterministic": {
+                        "type": "boolean",
+                        "title": "Deterministic",
+                        "default": true
+                    },
+                    "idempotent": {
+                        "type": "boolean",
+                        "title": "Idempotent",
+                        "default": true
+                    },
+                    "cacheable": {
+                        "type": "boolean",
+                        "title": "Cacheable",
+                        "default": true
+                    },
+                    "timeout_hint_seconds": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0.0,
+                        "title": "Timeout Hint Seconds",
+                        "default": 120
+                    }
+                },
+                "additionalProperties": false,
+                "type": "object",
+                "title": "CapabilityExecution"
+            },
+            "CapabilityIO": {
+                "properties": {
+                    "schema": {
+                        "type": "string",
+                        "minLength": 1,
+                        "title": "Schema"
+                    },
+                    "media_types": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "title": "Media Types"
+                    },
+                    "by_reference": {
+                        "type": "boolean",
+                        "title": "By Reference",
+                        "default": false
+                    }
+                },
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                    "schema"
+                ],
+                "title": "CapabilityIO"
             },
             "CapabilitySummary": {
                 "properties": {
@@ -2373,6 +3538,18 @@
                         "type": "boolean",
                         "title": "Cacheable"
                     },
+                    "input": {
+                        "$ref": "#/components/schemas/CapabilityIO",
+                        "description": "Input binding: schema reference, accepted media types, by_reference."
+                    },
+                    "output": {
+                        "$ref": "#/components/schemas/CapabilityIO",
+                        "description": "Output binding: schema reference, media types and by_reference. For a by-reference output, media_types describe the referenced binary."
+                    },
+                    "execution": {
+                        "$ref": "#/components/schemas/CapabilityExecution",
+                        "description": "deterministic, idempotent (repeating the same operation has no effect beyond the first execution), cacheable, and timeout_hint_seconds (a hint about the expected duration, not a timeout the client must use)."
+                    },
                     "providers": {
                         "items": {
                             "type": "string"
@@ -2403,6 +3580,9 @@
                     "media_types",
                     "deterministic",
                     "cacheable",
+                    "input",
+                    "output",
+                    "execution",
                     "providers",
                     "declared_providers"
                 ],
@@ -2658,6 +3838,119 @@
                 "title": "OpenAiErrorResponse",
                 "description": "Error of the VLM chat gateway, in the shape OpenAI-compatible clients read."
             },
+            "OperationCancelResponse": {
+                "properties": {
+                    "operation_id": {
+                        "type": "string",
+                        "title": "Operation Id"
+                    },
+                    "state": {
+                        "type": "string",
+                        "enum": [
+                            "running",
+                            "cancel_requested",
+                            "cancelled",
+                            "finished",
+                            "failed"
+                        ],
+                        "title": "State"
+                    },
+                    "cancel_requested": {
+                        "type": "boolean",
+                        "title": "Cancel Requested"
+                    }
+                },
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                    "operation_id",
+                    "state",
+                    "cancel_requested"
+                ],
+                "title": "OperationCancelResponse"
+            },
+            "OutputValidationPoint": {
+                "properties": {
+                    "capability": {
+                        "type": "string",
+                        "title": "Capability"
+                    },
+                    "provider": {
+                        "type": "string",
+                        "title": "Provider"
+                    },
+                    "schema": {
+                        "type": "string",
+                        "title": "Schema"
+                    },
+                    "source": {
+                        "type": "string",
+                        "enum": [
+                            "fresh",
+                            "cache"
+                        ],
+                        "title": "Source"
+                    },
+                    "outcome": {
+                        "type": "string",
+                        "enum": [
+                            "valid",
+                            "invalid",
+                            "exempt",
+                            "schema_error"
+                        ],
+                        "title": "Outcome"
+                    },
+                    "count": {
+                        "type": "integer",
+                        "minimum": 0.0,
+                        "title": "Count"
+                    }
+                },
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                    "capability",
+                    "provider",
+                    "schema",
+                    "source",
+                    "outcome",
+                    "count"
+                ],
+                "title": "OutputValidationPoint"
+            },
+            "OutputValidationSnapshot": {
+                "properties": {
+                    "mode": {
+                        "type": "string",
+                        "enum": [
+                            "observe",
+                            "enforce"
+                        ],
+                        "title": "Mode"
+                    },
+                    "metric": {
+                        "type": "string",
+                        "const": "toolbox_output_validation_total",
+                        "title": "Metric"
+                    },
+                    "points": {
+                        "items": {
+                            "$ref": "#/components/schemas/OutputValidationPoint"
+                        },
+                        "type": "array",
+                        "title": "Points"
+                    }
+                },
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                    "mode",
+                    "metric",
+                    "points"
+                ],
+                "title": "OutputValidationSnapshot"
+            },
             "ProviderHealth": {
                 "properties": {
                     "provider": {
@@ -2740,6 +4033,17 @@
                     },
                     "checks": {
                         "$ref": "#/components/schemas/ReadinessChecks"
+                    },
+                    "storage": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/StorageReadinessDetails"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "description": "Optional cached write-policy diagnosis; does not assert read availability."
                     }
                 },
                 "type": "object",
@@ -2747,7 +4051,86 @@
                     "status",
                     "checks"
                 ],
-                "title": "ReadinessResponse"
+                "title": "ReadinessResponse",
+                "examples": [
+                    {
+                        "checks": {
+                            "catalog": true,
+                            "storage": true,
+                            "structure": true
+                        },
+                        "status": "ready",
+                        "storage": {
+                            "fallback_mode": "disabled",
+                            "write_backend": "s3"
+                        }
+                    },
+                    {
+                        "checks": {
+                            "catalog": true,
+                            "storage": false,
+                            "structure": true
+                        },
+                        "status": "unavailable",
+                        "storage": {
+                            "fallback_mode": "disabled",
+                            "unavailability_code": "write_unavailable"
+                        }
+                    }
+                ]
+            },
+            "StorageReadinessDetails": {
+                "properties": {
+                    "write_backend": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Write Backend",
+                        "description": "Backend able to serve writes, or null when unavailable."
+                    },
+                    "fallback_mode": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "enum": [
+                                    "disabled",
+                                    "local",
+                                    "shared"
+                                ]
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Fallback Mode",
+                        "description": "Policy of the effective failover store; null for a single store."
+                    },
+                    "unavailability_code": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "enum": [
+                                    "not_configured",
+                                    "write_unavailable",
+                                    "probe_unsupported"
+                                ]
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Unavailability Code",
+                        "description": "Stable write-unavailability code; null when writable."
+                    }
+                },
+                "type": "object",
+                "title": "StorageReadinessDetails",
+                "description": "Write-policy diagnosis from the same cached evaluation as checks.storage."
             },
             "UploadLimitResponse": {
                 "properties": {

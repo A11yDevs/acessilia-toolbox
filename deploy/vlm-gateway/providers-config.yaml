@@ -28,6 +28,8 @@ providers:
       # Equal to llama-server's --parallel. This is the limit that protects the
       # server: the environments' Toolboxes only relay to it.
       max_concurrency: ${VLM_MAX_CONCURRENCY:-2}
-      # Any request frees its slot within timeout_seconds, so 1800 s covers
-      # about three turns of both slots.
+      # A chat request releases its slot when the upstream stream ends, the
+      # client disconnects or the request is cancelled. timeout_seconds bounds
+      # only the wait for the next response chunk, not the whole generation;
+      # 1800 s is queue headroom, not a guarantee of three generation turns.
       slot_wait_seconds: ${VLM_SLOT_WAIT_SECONDS:-1800}

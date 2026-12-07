@@ -1,11 +1,8 @@
 name: CI
 
 on:
+  # Stacked Draft PRs need the same checks before they target develop.
   pull_request:
-    branches:
-      - main
-      - develop
-      - 'release/**'
   push:
     branches:
       - main
@@ -81,6 +78,78 @@ jobs:
       - name: Reject unexpected skipped tests
         run: python scripts/check_no_skipped_tests.py core-storage-outage-results.xml
 
+  sdk-output-contract:
+    name: Invalid output stops SDK recovery
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: A11yDevs/acessilia
+          # Final Core #1086, including canonical durable cancellation evidence.
+          ref: 00a4da21ba64c1d7abf6889633dc4a9b9d77ace8
+          path: .sdk-source
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Install isolated Toolbox and SDK environments
+        run: |
+          python -m venv .toolbox-output-venv
+          # storage: test_output_contract.py imports DictCache from
+          # test_executor.py, which also imports botocore for unrelated S3 cases.
+          .toolbox-output-venv/bin/python -m pip install ".[api,storage]" pytest
+          python -m venv .sdk-output-venv
+          .sdk-output-venv/bin/python -m pip install ./.sdk-source/libs/docstruct ./.sdk-source/libs/sdk
+      - name: Test real HTTP output failures and attempt counts
+        env:
+          ACESSILIA_SDK_PYTHON: ${{ github.workspace }}/.sdk-output-venv/bin/python
+        run: >-
+          .toolbox-output-venv/bin/python -m pytest tests/cross_project/test_output_contract.py
+          -v --junitxml=sdk-output-results.xml
+      - name: Reject unexpected skipped tests
+        run: python scripts/check_no_skipped_tests.py sdk-output-results.xml
+
+  core-durable-boundary:
+    name: Core durable boundary over real HTTP
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: A11yDevs/acessilia
+          ref: 00a4da21ba64c1d7abf6889633dc4a9b9d77ace8
+          path: .core-boundary-source
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Record exact source revisions
+        run: |
+          git rev-parse HEAD
+          git -C .core-boundary-source rev-parse HEAD
+      - name: Build the qualified production image
+        run: docker build --target production --tag toolbox-boundary:ci .
+      - name: Install the HTTP test driver
+        run: python -m pip install ".[api]" pytest
+      - name: Verify actual Core journal and SDK against durable Toolbox
+        env:
+          ACESSILIA_CORE_ROOT: ${{ github.workspace }}/.core-boundary-source
+          TOOLBOX_DURABLE_TEST_IMAGE: toolbox-boundary:ci
+        run: >-
+          python -m pytest tests/cross_project/test_core_durable_boundary.py
+          tests/cross_project/test_core_cancellation_boundary.py
+          -v -s --junitxml=core-boundary-results.xml
+      - name: Reject unexpected skipped tests
+        run: python scripts/check_no_skipped_tests.py core-boundary-results.xml
+
   # During BHS a release branch only takes bug fixes (CONTRIBUTING.md, 5.1);
   # features, improvements and refactorings keep going to develop.
   release-scope:
@@ -129,7 +198,7 @@ jobs:
           path: |
             ~/.cache/pip
             .venv
-          key: pip-${{ runner.os }}-py3.12-${{ hashFiles('pyproject.toml') }}
+          key: pip-${{ runner.os }}-py3.12-${{ hashFiles('pyproject.toml', 'uv.lock') }}
           restore-keys: |
             pip-${{ runner.os }}-py3.12-
 
@@ -142,16 +211,34 @@ jobs:
       - name: Install project
         run: |
           python -m pip install --upgrade pip
-          python -m pip install ".[dev]"
+          # Use the production lock, including hashes. Fresh unconstrained
+          # resolution changed generated upload schemas without a source change.
+          python -m pip install uv==0.11.17
+          uv export --locked --extra dev --no-emit-project --format requirements-txt \
+            --output-file /tmp/ci-requirements.txt >/dev/null
+          python -m pip install --require-hashes -r /tmp/ci-requirements.txt
+          python -m pip install --no-deps .
 
       - name: Lint with ruff
         run: python -m ruff check src/ tests/ scripts/
 
       - name: Type check with mypy
-        run: python -m mypy src/
+        run: python -m mypy
 
       - name: Run tests
         run: python -m pytest tests/unit/ -v --junitxml=test-results.xml
+
+      - name: Validate persistence, readiness and REST response contracts
+        run: >-
+          python -m pytest tests/integration/test_n12_readiness.py
+          tests/integration/test_artifact_persistence.py
+          tests/integration/test_public_error_boundaries.py
+          tests/integration/test_output_validation_boundaries.py
+          tests/integration/test_multipart_parameters.py
+          tests/integration/test_parameter_form_review.py
+          tests/integration/test_storage_readiness.py tests/integration/test_n06_readiness.py
+          tests/integration/test_trilha_a.py tests/integration/test_rest_api.py
+          -v --junitxml=readiness-rest-results.xml
 
       - name: Validate production and staging Compose deployment gates
         run: >-
@@ -166,4 +253,4 @@ jobs:
       - name: Reject unexpected skipped tests
         run: >-
           python scripts/check_no_skipped_tests.py test-results.xml artifact-test-results.xml
-          production-deployment-results.xml
+          production-deployment-results.xml readiness-rest-results.xml

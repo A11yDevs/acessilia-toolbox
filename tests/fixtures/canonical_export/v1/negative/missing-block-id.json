@@ -1,0 +1,75 @@
+{
+  "request": {
+    "contract": "canonical-export@1",
+    "representation": "docstruct-canonical-mapping",
+    "source": {
+      "document_id": "doc-contract-1",
+      "revision": "fixture-source-r1",
+      "digest": "sha256:3a0ca10aacd61146ca33c9c266c0dc5d115acbeb2c79e6f5f8fadf4f0fbd5e49"
+    },
+    "document": {
+      "schema_version": "1.0.0",
+      "id": "doc-contract-1",
+      "title": "Contract sample",
+      "language": "en",
+      "verbosity": "detailed",
+      "audience": [
+        "reader"
+      ],
+      "metadata": {
+        "fixture": "issue-256-v1"
+      },
+      "sections": [
+        {
+          "id": "s1",
+          "title": "Contract sample",
+          "level": 1,
+          "blocks": [
+            {
+              "type": "paragraph",
+              "text": "Hello world."
+            },
+            {
+              "id": "n1",
+              "type": "note",
+              "text": "PRIVATE_CANARY",
+              "verbosity": "technical"
+            }
+          ],
+          "children": [
+            {
+              "id": "s2",
+              "title": "Child",
+              "level": 2,
+              "blocks": [
+                {
+                  "id": "p2",
+                  "type": "paragraph",
+                  "text": "Nested content."
+                }
+              ],
+              "children": []
+            }
+          ]
+        }
+      ]
+    },
+    "format": "txt",
+    "authorization": {
+      "profile": "txt",
+      "options": {
+        "lang": "en"
+      },
+      "recovery": "none"
+    }
+  },
+  "error": {
+    "code": "canonical_schema_invalid"
+  },
+  "side_effects": {
+    "ast_calls": 0,
+    "renderer_calls": 0,
+    "artifact_writes": 0,
+    "delivery_calls": 0
+  }
+}

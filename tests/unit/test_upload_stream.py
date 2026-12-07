@@ -2,6 +2,7 @@ from io import BytesIO
 
 import pytest
 from fastapi.testclient import TestClient
+from tests.fixtures.documents import published_document
 from tests.integration.test_artifacts_api import client as client_fixture
 from tests.integration.test_artifacts_api import store as store_fixture
 
@@ -74,7 +75,7 @@ def test_executor_streams_to_docling_and_preserves_fingerprint(tmp_path):
             assert payload.read(8) == b"%PDF-tes"
             timestamp = datetime.now(UTC)
             return ExtractionResult(
-                document={"result": "ok"},
+                document=published_document(),
                 backend="docling",
                 started_at=timestamp,
                 completed_at=timestamp,

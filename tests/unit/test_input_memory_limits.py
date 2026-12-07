@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 from io import BytesIO
 
 import pytest
+from tests.fixtures.documents import published_document
 from tests.unit.test_executor import MANIFEST
 
 from acessilia_toolbox.core.capability import CapabilityManifest, CapabilityRegistry
@@ -26,7 +27,7 @@ class Adapter:
         self.seen = payload
         now = datetime.now(UTC)
         return ExtractionResult(
-            document={"ok": True},
+            document=published_document(),
             backend="fake",
             started_at=now,
             completed_at=now,
@@ -202,7 +203,7 @@ def test_http_returns_413_when_provider_requires_larger_in_memory_input(monkeypa
 
 
 @pytest.mark.parametrize("filename", ["docker-compose.yml", "docker-compose.staging.yml"])
-def test_mineru_persists_modelscope_and_huggingface_caches(filename):
+def test_mineru_persists_v4_models_and_huggingface_caches(filename):
     from pathlib import Path
 
     import yaml
@@ -210,6 +211,6 @@ def test_mineru_persists_modelscope_and_huggingface_caches(filename):
     config = yaml.safe_load(Path(filename).read_text())
     mineru = config["services"]["mineru-serve"]
     assert mineru["environment"]["HF_HOME"] == "/home/mineru/.cache/huggingface"
-    assert "mineru-models:/home/mineru/.cache/modelscope" in mineru["volumes"]
+    assert "mineru-models:/home/mineru/.mineru" in mineru["volumes"]
     assert "mineru-huggingface:/home/mineru/.cache/huggingface" in mineru["volumes"]
     assert "mineru-huggingface" in config["volumes"]
