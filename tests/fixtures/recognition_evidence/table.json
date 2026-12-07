@@ -1,0 +1,54 @@
+{
+  "cases": [
+    {
+      "name": "recognized",
+      "region": "valid_png",
+      "media_type": "image/png",
+      "scale": 1.0,
+      "page": 7,
+      "bbox": [5.0, 5.0, 300.0, 200.0],
+      "found": true,
+      "document": {
+        "greedy": {"text": "<table><tr><th>A</th></tr></table>", "finish": "stop"},
+        "samples": [
+          {"text": "<table><tr><th>A</th></tr></table>", "finish": "stop", "seed": 1}
+        ],
+        "temperature": 0.7,
+        "top_p": 0.9,
+        "use_hints": true,
+        "header_cells": "th",
+        "model": "qwen3-vl-8b"
+      },
+      "outcome": "recognized"
+    },
+    {
+      "name": "legitimate_absence",
+      "region": "valid_png",
+      "media_type": "image/png",
+      "scale": 1.0,
+      "page": 8,
+      "bbox": [0.0, 0.0, 40.0, 40.0],
+      "found": false,
+      "document": null,
+      "outcome": "legitimate_absence"
+    },
+    {
+      "name": "invalid_output_missing_model",
+      "region": "valid_jpeg",
+      "media_type": "image/jpeg",
+      "scale": 1.0,
+      "page": 9,
+      "bbox": [0.0, 0.0, 10.0, 10.0],
+      "found": true,
+      "document": {
+        "greedy": {"text": "<table></table>", "finish": "stop"},
+        "samples": [],
+        "temperature": 0.7,
+        "top_p": 0.9,
+        "use_hints": false,
+        "header_cells": "td"
+      },
+      "outcome": "error:provider_output_invalid"
+    }
+  ]
+}

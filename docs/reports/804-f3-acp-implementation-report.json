@@ -1,0 +1,94 @@
+{
+  "protocol": "ACP",
+  "message_type": "implementation-report",
+  "report_version": 1,
+  "status": "ready_for_external_review",
+  "issue": "https://github.com/A11yDevs/acessilia/issues/804",
+  "scope": "F3 preparation: independent contract fixtures and a private evidence-binding composition for math/table region recognition; no public activation, provider selection or durable async wiring",
+  "base_commit": "ffd523ab7c96a270ae346674516b8a36b34c443f",
+  "base_branch": "develop",
+  "branch": "marceloakira/f3-math-image-prep",
+  "contract_commit": "d1067d2713259c118f1e605bba847a2f7655292c",
+  "implementation_commit": "d1067d2713259c118f1e605bba847a2f7655292c",
+  "external_review": "Pending; no independent reviewer was launched and no review or approval is claimed",
+  "changes": [
+    "Added acessilia_toolbox.operations.recognition_evidence: a private composition binding a page region/crop target, document revision and ExecutionProvenance to math.recognize@1/table.recognize@1 outcomes",
+    "Modeled recognized and legitimate_absence as explicit evidence values; reused the existing ProviderOutputInvalidError, ProviderUnavailableError and OperationCancelledError for invalid output, unavailability and cancellation instead of inventing new error types",
+    "Separated scale validation (validate_scale) from PNG/JPEG/TIFF byte-format validation (validate_region_image_bytes), per MG-03 of Core #804, and bound the region to its declared input_digest via the existing fingerprint helper",
+    "Validated recognized output against the existing published latex@1 and table-candidates@1 schemas with jsonschema, matching the canonical_export.py validation style",
+    "Added independent offline fixtures (tests/fixtures/recognition_evidence/{regions,math,table}.json) covering recognized, legitimate absence and invalid output for both capabilities, plus one tiny valid PNG and JPEG byte sample",
+    "Filled ExecutionProvenance.provider/provider_version with explicit non-commitment placeholders (candidate-pending-approval/pending-approval); selected no real provider, version, or durable async path",
+    "Documented the boundary and known limitations in docs/f3-recognition-evidence.md"
+  ],
+  "architecture": [
+    "math.recognize@1 and table.recognize@1 are unmodified, already-published, synchronous Toolbox capabilities; this composition calls neither provider and registers no new capability, route, or executor wiring",
+    "payload.py, formula_conversions.py and canonical_builder.py are untouched; F4's shared-adapter boundary (Toolbox #256) is not agreed or crossed here",
+    "Toolbox PR #261 (paused durable async lifecycle) and PR #264 (merged F1a producer) are untouched by this change",
+    "Reuses existing primitives without modification: core.provenance.ExecutionProvenance, core.operations.ensure_not_cancelled/CancellableOperation, core.errors typed exceptions, core.fingerprint.fingerprint_bytes",
+    "Evidence is explicitly not a durable-operation result: no operation_id is retained, no cache or artifact write occurs"
+  ],
+  "validation": [
+    {
+      "revision": "d1067d2713259c118f1e605bba847a2f7655292c",
+      "command": ".venv/bin/pytest tests/unit/test_recognition_evidence.py -q",
+      "result": "16 passed in 0.29s; one local worker",
+      "coverage": "Recognized/legitimate-absence/invalid-output for math and table fixtures, cancellation preempting schema validation, cache-hit provenance distinction, capability/provenance mismatch rejection, independent scale and byte-format validation, unsupported media type, and region-digest binding"
+    },
+    {
+      "revision": "d1067d2713259c118f1e605bba847a2f7655292c",
+      "command": ".venv/bin/ruff check src/acessilia_toolbox/operations/recognition_evidence.py tests/unit/test_recognition_evidence.py",
+      "result": "All checks passed"
+    },
+    {
+      "revision": "d1067d2713259c118f1e605bba847a2f7655292c",
+      "command": ".venv/bin/mypy src/acessilia_toolbox/operations/recognition_evidence.py --follow-imports=silent",
+      "result": "Success: no issues found in 1 source file"
+    },
+    {
+      "revision": "d1067d2713259c118f1e605bba847a2f7655292c",
+      "command": ".venv/bin/pytest --collect-only -q",
+      "result": "1803 tests collected including all 16 new tests; 71 pre-existing collection errors from unrelated test modules requiring optional extras (fastapi, boto3, pymupdf, Pillow) not installed in this narrow venv; none involve recognition_evidence",
+      "coverage": "Confirms the new module introduces no import-time regression across the existing collectible suite"
+    }
+  ],
+  "environment": {
+    "platform": "macOS 15 x86_64 (Darwin 24.6.0)",
+    "python": "3.13.13",
+    "toolbox": "0.2.0",
+    "docstruct": "0.6.0 (unused by this module; installed as the project's base dependency)",
+    "jsonschema": "4.26.0",
+    "pydantic": "2.13.5",
+    "pytest": "9.2.0",
+    "ruff": "0.17.6",
+    "mypy": "2.4.1",
+    "configuration": "Isolated worktree venv (uv sync --frozen plus pytest/ruff/mypy/type-stubs only; the 'dev' extra was not installed because it pulls the music extra's onnxruntime, which has no wheel for this platform)",
+    "corpus": "Synthetic hand-authored fixture corpus (tiny PNG/JPEG byte samples and LaTeX/table-candidate documents); no private dataset, Core runtime, live sidecar or SDK",
+    "providers": "None called; math.recognize@1 and table.recognize@1 providers are not exercised",
+    "resource_policy": "No subagents, unrestricted test parallelism, heavy local suites, Docker builds or service initialization; one local pytest worker"
+  },
+  "known_limitations": [
+    "Does not distinguish genuine remote recognition from a crop-only or vision-fallback path (#735); it binds whatever found/document a caller already obtained",
+    "unavailable is documented and type-checked, not exercised end to end, because no provider is called",
+    "No durable operation submission, worker, recovery, cache write, or public route; Toolbox #255/paused PR #261 remain the owners of that scope",
+    "image.page.orient@1's own outcome taxonomy is not covered; only the region/crop scale-and-byte-format validation shared by math/table recognition is addressed",
+    "Fixtures are a small hand-authored corpus, not a historical or adversarial corpus"
+  ],
+  "open_decisions": [
+    "Whether a future public contract exposes legitimate_absence as a distinct response shape or leaves it to the caller to infer from an empty result (#632/#908)",
+    "The Core's eventual DN-06 durable-qualification capability choice and any complementary scenario (#735/#1068); math.recognize@1 via formula-recognizer remains a candidate only",
+    "table.recognize@2's provider-neutral contract (Toolbox #170) is unaffected and unscheduled by this increment",
+    "Agreeing the payload.py/formula_conversions.py/canonical_builder.py shared-adapter boundary with F4 (Toolbox #256) before any of those files change"
+  ],
+  "outstanding_validations": [
+    "Existing PR CI; no CI result is claimed in this report",
+    "External review of this implementation revision and contract by the responsible owners",
+    "Integration with a real math.recognize@1/table.recognize@1 provider call and the durable async lifecycle",
+    "Core-side PL-02 commitment, logical observation acceptance, and release-wide acceptance"
+  ],
+  "delivery": {
+    "target": "Pull request from marceloakira/f3-math-image-prep to develop",
+    "pr_payload": "Scope, boundary and validation evidence are in the PR body; coordinator receives the PR link or publication failure payload",
+    "issue_804_closure": "Not requested; this is an F3 preparation increment",
+    "excluded": ["Toolbox PR #261 (paused)", "Toolbox PR #264 (already merged)", "canonical-export gate", "merges", "approvals", "issue creation/closure", "Project field changes"]
+  }
+}
