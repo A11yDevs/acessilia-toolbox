@@ -8,9 +8,9 @@ the reconciliation in [Core #1068](https://github.com/A11yDevs/acessilia/issues/
 ``document.adjudicate.region@1``/``table.recognize@1`` already exist as
 published, synchronous Toolbox capabilities; nothing here selects a provider,
 a version, a durable async qualification path (Toolbox PR #261, paused) or a
-public route. ``ExecutionProvenance.provider``/``provider_version`` are filled
-with an explicit placeholder, never a real candidate name, so no durable
-logical commitment is implied.
+public route. ``ExecutionProvenance.provider``/``provider_version`` must carry
+an explicit placeholder, never a real candidate name, so no durable logical
+commitment is implied.
 
 The boundary this module prepares is the one MG-03 of #804 asks for: split
 *operation evidence* (recognized expression/table, legitimate absence, invalid
@@ -20,38 +20,58 @@ under [Core #640](https://github.com/A11yDevs/acessilia/issues/640). It also
 keeps the MG-03 separation between validating ``scale`` and interpreting
 PNG/JPEG bytes. It does not touch ``payload.py``, ``formula_conversions.py``
 or ``canonical_builder.py``; those need F4's agreed shared-adapter boundary.
+
+A region's ``bbox`` must be finite, non-negative, and ordered (``left <
+right``, ``top < bottom``); ``plan_region`` separately binds it to its declared
+``scale``, byte format and ``input_digest``. ``ExecutionProvenance.capability``
+follows the same convention the existing executor uses in
+``core.result_builder``/``core.execution_cache``: the bare capability id
+(``math.recognize``, not the ``@1``-suffixed key) plus ``capability_version``;
+``provenance.provider``/``provider_version`` must carry this module's explicit
+non-commitment placeholder, never a real provider name, enforced by
+``_build_evidence``.
 """
 
 from __future__ import annotations
 
 import json
-import os
-import sysconfig
-from pathlib import Path
+from math import isfinite
 from typing import Any, Literal, cast
 
 import jsonschema
-from pydantic import Field
+from pydantic import Field, field_validator, model_validator
 
 from acessilia_toolbox.core.errors import (
+    ConfigurationError,
     InvalidInputError,
     ProviderOutputInvalidError,
     UnsupportedMediaTypeError,
 )
 from acessilia_toolbox.core.fingerprint import fingerprint_bytes
 from acessilia_toolbox.core.operations import CancellableOperation, ensure_not_cancelled
+from acessilia_toolbox.core.output_validation import _default_schemas_dir
 from acessilia_toolbox.core.provenance import ExecutionProvenance
+from acessilia_toolbox.core.schema_refs import schema_filename
 from acessilia_toolbox.operations.text_batch import OperationalDTO
 
 #: Explicit non-commitment: no real provider or version is selected by this
 #: preparation. See the module docstring and docs/f3-recognition-evidence.md.
+#: Enforced by ``_build_evidence``: a provenance naming a real provider is rejected.
 CANDIDATE_PROVIDER = "candidate-pending-approval"
 CANDIDATE_PROVIDER_VERSION = "pending-approval"
 
+#: The evidence envelope's own ``capability`` field uses the key form
+#: (``id@version``), matching ``CapabilityResult.capability`` in
+#: ``core.result_builder``. ``ExecutionProvenance.capability`` uses the bare
+#: id instead, matching that same producer's ``provenance=ExecutionProvenance(
+#: capability=manifest.id, ...)`` call.
 MATH_CAPABILITY: Literal["math.recognize@1"] = "math.recognize@1"
 TABLE_CAPABILITY: Literal["table.recognize@1"] = "table.recognize@1"
-MATH_SCHEMA_NAME = "latex@1"
-TABLE_SCHEMA_NAME = "table-candidates@1"
+MATH_CAPABILITY_ID: Literal["math.recognize"] = "math.recognize"
+TABLE_CAPABILITY_ID: Literal["table.recognize"] = "table.recognize"
+CAPABILITY_VERSION = 1
+MATH_SCHEMA_REF = "artifact/latex@1"
+TABLE_SCHEMA_REF = "artifact/table-candidates@1"
 
 _MEDIA_MAGIC: dict[str, tuple[bytes, ...]] = {
     "image/png": (b"\x89PNG\r\n\x1a\n",),
@@ -65,19 +85,15 @@ MAX_IMAGE_BYTES = 32 * 1024 * 1024
 RecognitionOutcome = Literal["recognized", "legitimate_absence"]
 
 
-def _schemas_dir() -> Path:
-    configured = os.getenv("TOOLBOX_SCHEMAS_DIR")
-    if configured:
-        return Path(configured)
-    source = Path(__file__).resolve().parents[3] / "schemas"
-    if source.is_dir():
-        return source
-    return Path(sysconfig.get_path("data")) / "share/acessilia-toolbox/schemas"
-
-
-def _load_schema(name: str) -> dict[str, Any]:
-    text = (_schemas_dir() / f"{name}.json").read_text(encoding="utf-8")
-    return cast(dict[str, Any], json.loads(text))
+def _load_schema(ref: str) -> dict[str, Any]:
+    path = _default_schemas_dir() / schema_filename(ref)
+    try:
+        text = path.read_text(encoding="utf-8")
+        return cast(dict[str, Any], json.loads(text))
+    except (OSError, ValueError, UnicodeError) as exc:
+        raise ConfigurationError(
+            "recognition evidence schema could not be loaded", schema=ref
+        ) from exc
 
 
 class RegionTarget(OperationalDTO):
@@ -90,6 +106,20 @@ class RegionTarget(OperationalDTO):
     media_type: Literal["image/png", "image/jpeg", "image/tiff"]
     scale: float
     input_digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+
+    @field_validator("bbox")
+    @classmethod
+    def _valid_bbox(
+        cls, value: tuple[float, float, float, float]
+    ) -> tuple[float, float, float, float]:
+        left, top, right, bottom = value
+        if not all(isfinite(coordinate) for coordinate in value):
+            raise ValueError("bbox must contain finite numbers")
+        if left < 0 or top < 0:
+            raise ValueError("bbox must not have negative coordinates")
+        if left >= right or top >= bottom:
+            raise ValueError("bbox must have left < right and top < bottom")
+        return value
 
 
 class RegionPlan(OperationalDTO):
@@ -162,11 +192,20 @@ class RecognitionEvidence(OperationalDTO):
     result: dict[str, Any] | None
     provenance: ExecutionProvenance
 
+    @model_validator(mode="after")
+    def _check_outcome_result(self) -> RecognitionEvidence:
+        if self.outcome == "recognized" and self.result is None:
+            raise ValueError("recognized evidence requires a non-null result")
+        if self.outcome == "legitimate_absence" and self.result is not None:
+            raise ValueError("legitimate_absence evidence must not carry a result")
+        return self
+
 
 def _build_evidence(
     *,
     capability: Literal["math.recognize@1", "table.recognize@1"],
-    schema_name: str,
+    capability_id: Literal["math.recognize", "table.recognize"],
+    schema_ref: str,
     plan: RegionPlan,
     found: bool,
     document: dict[str, Any] | None,
@@ -174,12 +213,28 @@ def _build_evidence(
     operation: CancellableOperation | None,
 ) -> RecognitionEvidence:
     ensure_not_cancelled(operation)
-    if provenance.capability != capability:
+    if (
+        provenance.capability != capability_id
+        or provenance.capability_version != CAPABILITY_VERSION
+    ):
         raise InvalidInputError(
-            "provenance.capability does not match the evidence capability",
+            "provenance.capability/capability_version does not match the evidence capability",
             field="provenance.capability",
         )
+    if (
+        provenance.provider != CANDIDATE_PROVIDER
+        or provenance.provider_version != CANDIDATE_PROVIDER_VERSION
+    ):
+        raise InvalidInputError(
+            "provenance.provider/provider_version must use the explicit non-commitment placeholder",
+            field="provenance.provider",
+        )
     if not found:
+        if document is not None:
+            raise InvalidInputError(
+                "a legitimate-absence outcome (found=False) must not carry a document",
+                field="document",
+            )
         return RecognitionEvidence(
             capability=capability,
             target=plan.target,
@@ -190,10 +245,10 @@ def _build_evidence(
     if document is None:
         raise InvalidInputError("a found result requires a document", field="document")
     try:
-        jsonschema.validate(document, _load_schema(schema_name))
+        jsonschema.validate(document, _load_schema(schema_ref))
     except jsonschema.ValidationError as error:
         raise ProviderOutputInvalidError(
-            f"{capability} output does not conform to {schema_name}",
+            f"{capability} output does not conform to {schema_ref}",
             keyword=error.validator,
         ) from None
     ensure_not_cancelled(operation)
@@ -226,7 +281,8 @@ def build_math_recognition_evidence(
     """
     return _build_evidence(
         capability=MATH_CAPABILITY,
-        schema_name=MATH_SCHEMA_NAME,
+        capability_id=MATH_CAPABILITY_ID,
+        schema_ref=MATH_SCHEMA_REF,
         plan=plan,
         found=found,
         document=document,
@@ -252,7 +308,8 @@ def build_table_recognition_evidence(
     """
     return _build_evidence(
         capability=TABLE_CAPABILITY,
-        schema_name=TABLE_SCHEMA_NAME,
+        capability_id=TABLE_CAPABILITY_ID,
+        schema_ref=TABLE_SCHEMA_REF,
         plan=plan,
         found=found,
         document=document,
@@ -264,8 +321,11 @@ def build_table_recognition_evidence(
 __all__ = [
     "CANDIDATE_PROVIDER",
     "CANDIDATE_PROVIDER_VERSION",
+    "CAPABILITY_VERSION",
     "MATH_CAPABILITY",
+    "MATH_CAPABILITY_ID",
     "TABLE_CAPABILITY",
+    "TABLE_CAPABILITY_ID",
     "RecognitionEvidence",
     "RecognitionOutcome",
     "RegionPlan",

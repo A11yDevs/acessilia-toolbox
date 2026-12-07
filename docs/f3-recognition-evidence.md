@@ -37,13 +37,21 @@ Core decision. This module builds the evidence boundary:
 
 Recognition evidence is deliberately **not** a durable-operation result: no
 `operation_id` is retained, no cache write happens, and
-`ExecutionProvenance.provider`/`provider_version` are filled with an explicit
-placeholder (`candidate-pending-approval` / `pending-approval`), never a real
-candidate name, so nothing here implies a durable logical commitment or a
-provider/version selection. `math.recognize@1` "via `formula-recognizer`"
-remains, as stated in #735, the Core's preliminary candidate for its own
-asynchronous-qualification decision (DN-06); that decision and the real
-provider wiring are explicitly out of this increment's scope.
+`_build_evidence` *enforces* that `ExecutionProvenance.provider`/
+`provider_version` carry its explicit placeholder (`candidate-pending-approval`
+/ `pending-approval`), rejecting any other value, so nothing here implies a
+durable logical commitment or a provider/version selection. `math.recognize@1`
+"via `formula-recognizer`" remains, as stated in #735, the Core's preliminary
+candidate for its own asynchronous-qualification decision (DN-06); that
+decision and the real provider wiring are explicitly out of this increment's
+scope.
+
+`_build_evidence` also checks `ExecutionProvenance.capability`/
+`capability_version` against the capability, following the same convention the
+existing producer uses in `core.result_builder`/`core.execution_cache`: the
+bare capability id (`math.recognize`, `table.recognize`) plus
+`capability_version` (`1`), not the `@1`-suffixed key `RecognitionEvidence`'s
+own `capability` field uses for display.
 
 `ExecutionProvenance.cache_hit` is reused, unmodified, to let a caller
 distinguish a cache hit from fresh recognition, which #735 lists as part of
@@ -67,9 +75,11 @@ limitations below.
 ```
 
 `RegionTarget` binds a page region/crop to the document revision it was taken
-from. `plan_region(target, image_bytes)` validates the target before any
-recognition evidence is built, per MG-03's requirement to separate validating
-`scale` from interpreting PNG/JPEG bytes:
+from, with `bbox` validated as finite, non-negative and correctly ordered
+(`left < right`, `top < bottom`) at construction. `plan_region(target,
+image_bytes)` then validates the target before any recognition evidence is
+built, per MG-03's requirement to separate validating `scale` from
+interpreting PNG/JPEG bytes:
 
 - `validate_scale` checks the requested transform scale alone (bounded to
   `[0.1, 8.0]`), independent of the image bytes.
@@ -80,16 +90,22 @@ recognition evidence is built, per MG-03's requirement to separate validating
   the exact bytes the caller claims, using the existing
   `core.fingerprint` helper (unchanged).
 
-A mismatch in any of the three raises the existing `InvalidInputError` or
-`UnsupportedMediaTypeError`, never a new error type.
+A mismatch in any of these raises the existing `pydantic.ValidationError`
+(bbox/media type, at `RegionTarget` construction), `InvalidInputError` or
+`UnsupportedMediaTypeError`, never a new error type. `RecognitionEvidence`
+itself enforces that `outcome="recognized"` always carries a non-null
+`result` and `outcome="legitimate_absence"` never does, both at direct
+construction and when `_build_evidence` receives a `found=False` call that
+still carries a document.
 
 ## Fixtures
 
 `tests/fixtures/recognition_evidence/{regions,math,table}.json` are
-independent, offline fixtures: a tiny valid PNG and JPEG byte sample, and
-positive/negative cases for both `math.recognize@1` (`latex@1`) and
-`table.recognize@1` (`table-candidates@1`) covering recognized, legitimate
-absence and invalid output. `table.recognize@2`
+independent, offline fixtures: tiny valid PNG, JPEG and TIFF byte samples, and
+positive/negative cases for both `math.recognize@1` (`artifact/latex@1`) and
+`table.recognize@1` (`artifact/table-candidates@1`) covering recognized,
+legitimate absence and invalid output, including a TIFF-media-type case.
+`table.recognize@2`
 ([Toolbox #170](https://github.com/A11yDevs/acessilia-toolbox/issues/170)) is
 a proposal, not implemented or fixtured here.
 
@@ -99,8 +115,8 @@ a proposal, not implemented or fixtured here.
   path (per #735) is provider-specific and not covered; this module only binds
   whatever `found`/`document` a caller already obtained.
 - `unavailable` is documented, not exercised end to end, because no provider
-  is called here; `tests/unit/test_recognition_evidence.py` only asserts that
-  the existing error type and code are unchanged.
+  is called here: `ProviderUnavailableError` is reused unmodified, but no code
+  path in this module raises it.
 - No durable operation submission, worker, recovery or cache write is
   included; see Toolbox #255/PR #261 (paused, untouched) for that scope.
 - `image.page.orient@1`'s own outcome taxonomy (orientation detected vs.

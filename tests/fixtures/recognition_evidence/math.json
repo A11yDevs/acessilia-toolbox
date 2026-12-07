@@ -28,6 +28,17 @@
       "outcome": "legitimate_absence"
     },
     {
+      "name": "recognized_tiff",
+      "region": "valid_tiff",
+      "media_type": "image/tiff",
+      "scale": 1.0,
+      "page": 6,
+      "bbox": [0.0, 0.0, 60.0, 60.0],
+      "found": true,
+      "document": {"latex": "a^2 + b^2 = c^2"},
+      "outcome": "recognized"
+    },
+    {
       "name": "invalid_output_empty_latex",
       "region": "valid_jpeg",
       "media_type": "image/jpeg",
