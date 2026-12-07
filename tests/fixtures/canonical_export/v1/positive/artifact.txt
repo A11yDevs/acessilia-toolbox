@@ -1,0 +1,4 @@
+Contract sample
+Hello world.
+Child
+Nested content.
