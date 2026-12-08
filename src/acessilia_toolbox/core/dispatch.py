@@ -7,6 +7,7 @@ capability with the version argument the manifest requires.
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, BinaryIO, cast
@@ -90,24 +91,62 @@ def provider_versions(adapter: ProviderAdapter) -> dict[str, str]:
         return {}
 
 
+def _reported_versions_kwargs(
+    reported_fn: Callable[..., Any],
+    capability_id: str | None,
+    parameters: Mapping[str, Any] | None,
+    capability_version: int,
+) -> dict[str, Any]:
+    """Pick the richest keyword set ``reported_fn``'s signature can bind.
+
+    Matches by binding candidate keyword sets to ``reported_fn``'s signature
+    (``inspect.signature(...).bind``, which handles ``**kwargs`` and
+    keyword-only parameters), from most to least specific. This never invokes
+    ``reported_fn``, so a ``TypeError`` here is strictly a binding mismatch,
+    never a failure from the callable's own body. A callable whose signature
+    cannot be inspected (``TypeError``/``ValueError`` from
+    ``inspect.signature``, e.g. some C-implemented callables) falls back to
+    the legacy zero-argument shape.
+    """
+    candidates: tuple[dict[str, Any], ...] = (
+        {
+            "capability_id": capability_id,
+            "parameters": parameters,
+            "capability_version": capability_version,
+        },
+        {"capability_id": capability_id, "parameters": parameters},
+        {},
+    )
+    try:
+        signature = inspect.signature(reported_fn)
+    except (TypeError, ValueError):
+        return {}
+    for kwargs in candidates:
+        try:
+            signature.bind(**kwargs)
+        except TypeError:
+            continue
+        return kwargs
+    return {}
+
+
 def _invoke_reported_versions(
     reported_fn: Callable[..., Any],
     capability_id: str | None,
     parameters: Mapping[str, Any] | None,
     capability_version: int,
 ) -> Any:
-    try:
-        return reported_fn(
-            capability_id=capability_id,
-            parameters=parameters,
-            capability_version=capability_version,
-        )
-    except TypeError:
-        pass
-    try:
-        return reported_fn(capability_id=capability_id, parameters=parameters)
-    except TypeError:
-        return reported_fn()
+    """Call ``reported_fn`` with the richest call shape its signature supports.
+
+    Shape selection is purely signature-based; any ``TypeError`` raised by
+    ``reported_fn`` itself propagates unmodified so a genuine internal failure
+    fails the version probe closed instead of silently retrying with fewer
+    arguments (#282).
+    """
+    kwargs = _reported_versions_kwargs(
+        reported_fn, capability_id, parameters, capability_version
+    )
+    return reported_fn(**kwargs)
 
 
 def query_provider_versions(

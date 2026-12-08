@@ -1378,3 +1378,163 @@ def test_cached_entry_with_mismatched_provider_or_document_extractor_is_rejected
     )
     assert refreshed2.provenance.cache_hit is False
     assert calls["convert"] == 3
+
+
+# ── _invoke_reported_versions call-shape selection (#282, RV-01) ───────────
+
+
+def test_versioned_reported_versions_internal_type_error_fails_closed_without_retry() -> None:
+    """#282: an internal TypeError must not be mistaken for a signature mismatch."""
+    from acessilia_toolbox.core.dispatch import query_provider_versions
+
+    calls: list[dict[str, object]] = []
+
+    class VersionedAdapter:
+        version_policy = "verified"
+
+        def reported_versions(
+            self, *, capability_id=None, parameters=None, capability_version=1
+        ):
+            calls.append(
+                {
+                    "capability_id": capability_id,
+                    "parameters": parameters,
+                    "capability_version": capability_version,
+                }
+            )
+            raise TypeError("boom from inside reported_versions")
+
+    probe = query_provider_versions(
+        VersionedAdapter(), capability_id="math.convert", parameters={}, capability_version=2
+    )  # type: ignore[arg-type]
+
+    assert calls == [
+        {"capability_id": "math.convert", "parameters": {}, "capability_version": 2}
+    ]
+    assert probe.trust == "unavailable"
+    assert probe.queried_version is None
+    assert probe.cache_eligible is False
+
+
+def test_two_keyword_reported_versions_internal_error_does_not_fall_back_to_zero_args() -> None:
+    """#282: a ``(capability_id, parameters)`` adapter must not retry with ``reported_fn()``."""
+    from acessilia_toolbox.core.dispatch import query_provider_versions
+
+    calls: list[dict[str, object]] = []
+
+    class LegacyTwoKwargAdapter:
+        version_policy = "verified"
+
+        def reported_versions(self, *, capability_id=None, parameters=None):
+            calls.append({"capability_id": capability_id, "parameters": parameters})
+            raise TypeError("boom from inside reported_versions")
+
+    probe = query_provider_versions(
+        LegacyTwoKwargAdapter(),
+        capability_id="math.convert",
+        parameters={},
+        capability_version=2,
+    )  # type: ignore[arg-type]
+
+    assert calls == [{"capability_id": "math.convert", "parameters": {}}]
+    assert probe.trust == "unavailable"
+    assert probe.queried_version is None
+    assert probe.cache_eligible is False
+
+
+def test_legacy_two_keyword_zero_argument_and_kwargs_reported_versions_still_work() -> None:
+    """#282 backward compatibility: all three legacy call shapes still resolve correctly."""
+    from acessilia_toolbox.core.dispatch import query_provider_versions
+
+    two_kwarg_calls: list[dict[str, object]] = []
+
+    class TwoKwargAdapter:
+        version_policy = "verified"
+
+        def reported_versions(self, *, capability_id=None, parameters=None):
+            two_kwarg_calls.append({"capability_id": capability_id, "parameters": parameters})
+            return {"provider": "1.0.0"}
+
+    probe = query_provider_versions(
+        TwoKwargAdapter(),
+        capability_id="math.convert",
+        parameters={"x": 1},
+        capability_version=2,
+    )  # type: ignore[arg-type]
+    assert two_kwarg_calls == [{"capability_id": "math.convert", "parameters": {"x": 1}}]
+    assert probe.queried_version == "1.0.0"
+    assert probe.trust == "verified"
+
+    zero_arg_calls = {"count": 0}
+
+    class ZeroArgAdapter:
+        version_policy = "verified"
+
+        def reported_versions(self):
+            zero_arg_calls["count"] += 1
+            return {"provider": "2.0.0"}
+
+    probe_zero = query_provider_versions(
+        ZeroArgAdapter(),
+        capability_id="math.convert",
+        parameters={"x": 1},
+        capability_version=2,
+    )  # type: ignore[arg-type]
+    assert zero_arg_calls["count"] == 1
+    assert probe_zero.queried_version == "2.0.0"
+    assert probe_zero.trust == "verified"
+
+    kwargs_calls: list[dict[str, object]] = []
+
+    class KwargsAdapter:
+        version_policy = "verified"
+
+        def reported_versions(self, **kwargs):
+            kwargs_calls.append(kwargs)
+            return {"provider": "3.0.0"}
+
+    probe_kwargs = query_provider_versions(
+        KwargsAdapter(),
+        capability_id="math.convert",
+        parameters={"x": 1},
+        capability_version=2,
+    )  # type: ignore[arg-type]
+    assert kwargs_calls == [
+        {"capability_id": "math.convert", "parameters": {"x": 1}, "capability_version": 2}
+    ]
+    assert probe_kwargs.queried_version == "3.0.0"
+    assert probe_kwargs.trust == "verified"
+
+
+def test_versioned_reported_versions_receives_requested_capability_version() -> None:
+    """#282: ``capability_version`` is forwarded and cache identity (``queried_version``)
+    is preserved across versions while per-version components still differ."""
+    from acessilia_toolbox.core.dispatch import query_provider_versions
+
+    received: list[int] = []
+
+    class VersionedAdapter:
+        version_policy = "verified"
+
+        def reported_versions(
+            self, *, capability_id=None, parameters=None, capability_version=1
+        ):
+            received.append(capability_version)
+            components = {"provider": "1.0.0"}
+            if capability_version == 2:
+                components["docstruct"] = "2.0.0"
+            return components
+
+    probe_v1 = query_provider_versions(
+        VersionedAdapter(), capability_id="math.convert", parameters={}, capability_version=1
+    )  # type: ignore[arg-type]
+    probe_v2 = query_provider_versions(
+        VersionedAdapter(), capability_id="math.convert", parameters={}, capability_version=2
+    )  # type: ignore[arg-type]
+
+    assert received == [1, 2]
+    assert probe_v1.queried_version == probe_v2.queried_version == "1.0.0"
+    assert probe_v1.components == {}
+    assert probe_v2.components == {"docstruct": "2.0.0"}
+    assert probe_v1.cache_eligible is True
+    assert probe_v2.cache_eligible is True
