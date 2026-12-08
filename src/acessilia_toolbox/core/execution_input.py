@@ -94,7 +94,10 @@ def prepare_execution_input(
         input_fingerprint = fingerprint_stream(payload)
         payload.seek(0)
     probe = query_provider_versions(
-        adapter, capability_id=manifest.id, parameters=parameters
+        adapter,
+        capability_id=manifest.id,
+        parameters=parameters,
+        capability_version=manifest.version,
     )
     provider_components = dict(probe.components)
     versions = dict(provider_components)

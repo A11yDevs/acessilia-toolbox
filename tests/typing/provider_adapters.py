@@ -89,6 +89,7 @@ BYTE_ONLY: tuple[Callable[[ProviderDescriptor], ProviderAdapter], ...] = (
 VERSIONED: tuple[Callable[[ProviderDescriptor], VersionedProviderAdapter], ...] = (
     DocstructRepetitionProvider,
     DocstructTextProvider,
+    MathSpeechProvider,
     PyMuPDFProvider,
 )
 VERSIONED_STREAMING: tuple[
