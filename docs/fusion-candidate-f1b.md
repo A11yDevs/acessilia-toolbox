@@ -11,10 +11,20 @@ The [ACP implementation report](reports/804-f1b-acp-implementation-report.json)
 records this revision's exact validation evidence and limitations.
 
 `acessilia_toolbox.operations.fusion_candidate` exposes two **internal Python
-entry points**, `compose_fusion_candidate` and `verify_fusion_candidate`. No
-REST, MCP, provider, capability, executor, or public output schema is
-registered or changed. There is no Core consumer for this contract yet
-(unlike F1a, which already has merged Core PR #1104 to integrate against).
+entry points**, `compose_fusion_candidate` and `verify_fusion_candidate`,
+unchanged since A11yDevs/acessilia-toolbox#266.
+
+A later, separately authorized increment publishes this composition as the
+minimal capability `document.fusion.candidate@1` (provider `docstruct-fusion`,
+`transport: in_process`, the same registry and execution boundary every other
+in-process provider uses — no new transport). The capability wraps
+`compose_fusion_candidate` byte-for-byte: same request/result shapes, same
+limits, same typed errors, same no-adoption property, now also reachable over
+REST/MCP for callers that do not import Toolbox internals directly. There is
+still no Core consumer for this contract (unlike F1a, which already has
+merged Core PR #1104 to integrate against): `document.fusion.candidate@1`
+exists in the catalogue, exactly as `document.text.guard_repetition@1` did
+when it shipped ahead of its Core consumer (A11yDevs/acessilia-toolbox#194).
 A separate authorized integration across Core's `toolbox_extractor`,
 `pipeline/fusion`, `handlers/fusion` and the method catalog is required, and
 is explicitly out of scope here. This increment does not complete F1b, adopt
@@ -221,3 +231,12 @@ cancellation ordering, and that warm-cache verification never reaches
 Unlike F1a, there is no merged Core consumer to differential-check against
 yet, so no equivalent of `scripts/check_bootstrap_facts_core.py` is included
 in this increment.
+
+`tests/unit/test_fusion_candidate_capability.py` covers the capability layer
+added on top of the unchanged composition: manifest validation, discovery
+and registration against `providers-config.yaml`, successful mono/dual
+composition through the real `CapabilityExecutor` and REST facade (matching
+the direct-call fixtures byte-for-byte), typed-error propagation unwrapped
+through both the provider boundary and REST, and a schema-level check that
+`fusion-candidate-result@1`'s `additionalProperties: false` leaves no room
+for an adoption field to ship unnoticed.

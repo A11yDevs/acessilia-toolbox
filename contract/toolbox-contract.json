@@ -509,6 +509,33 @@
       }
     },
     {
+      "id": "document.fusion.candidate",
+      "version": 1,
+      "providers": [
+        "docstruct-fusion"
+      ],
+      "input": {
+        "schema": "artifact/fusion-candidate-request@1",
+        "media_types": [
+          "application/json"
+        ],
+        "by_reference": false
+      },
+      "output": {
+        "schema": "artifact/fusion-candidate-result@1",
+        "media_types": [
+          "application/json"
+        ],
+        "by_reference": false
+      },
+      "execution": {
+        "deterministic": true,
+        "idempotent": true,
+        "cacheable": true,
+        "timeout_hint_seconds": 60
+      }
+    },
+    {
       "id": "document.layout.analyze",
       "version": 1,
       "providers": [
@@ -1125,6 +1152,12 @@
       ]
     },
     {
+      "id": "docstruct-fusion",
+      "capabilities": [
+        "document.fusion.candidate"
+      ]
+    },
+    {
       "id": "docstruct-repetition",
       "capabilities": [
         "document.text.guard_repetition"
@@ -1431,6 +1464,18 @@
       "ref": "artifact/docx-export@1",
       "status": "published",
       "file": "schemas/docx-export@1.json",
+      "note": null
+    },
+    {
+      "ref": "artifact/fusion-candidate-request@1",
+      "status": "published",
+      "file": "schemas/fusion-candidate-request@1.json",
+      "note": null
+    },
+    {
+      "ref": "artifact/fusion-candidate-result@1",
+      "status": "published",
+      "file": "schemas/fusion-candidate-result@1.json",
       "note": null
     },
     {

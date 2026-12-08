@@ -213,6 +213,7 @@ flowchart TB
 | `text.postprocess` | pure-text (in-process) | ✅ |
 | [`document.text.normalize@1`](docs/text-normalization.md) | docstruct-text (bounded batch, in-process Docstruct) | ✅ |
 | [`document.text.guard_repetition@1`](docs/text-repetition-guard.md) | docstruct-repetition (bounded batch, in-process Docstruct); deprecated, no known consumer in the Core (#194) | ⚠️ |
+| [`document.fusion.candidate@1`](docs/fusion-candidate-f1b.md) | docstruct-fusion (bounded mono/dual composition, in-process Docstruct); candidate only, never adopted; no Core consumer yet (acessilia#804) | ✅ |
 | `accessibility.mark` | pure-accessibility (in-process) | ✅ |
 | `dataset.*` | dataset-github, dataset-huggingface (in-process, optional) | ✅ |
 | `artifact.store` / `artifact.retrieve` | minio (primary), filesystem (failover), optional | ✅ |
