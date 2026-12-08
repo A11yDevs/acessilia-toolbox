@@ -123,5 +123,10 @@
     "name": "química",
     "latex": "\\ce{H2O}",
     "speech": "maiúscula h, sub 2;  maiúscula o"
+  },
+  {
+    "name": "operador nomeado domínio pós-speak_named_operators (#280)",
+    "latex": "\\mathop{\\text{domínio}}(x)",
+    "speech": "domínio de x"
   }
 ]

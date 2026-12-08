@@ -1,0 +1,42 @@
+id: math.verbalize
+version: 2
+description: >-
+  Convert LaTeX mathematical expressions into natural language text (pt-BR)
+  for accessibility purposes. Absorbs docstruct's preparation before the
+  sidecar: bare_latex strips one outer delimiter pair and collapses
+  whitespace, rejecting with invalid_input an expression left empty (for
+  example a bare "$ $"), and normalize_named_operators gives a recognized
+  \operatorname name (e.g. "D o m") its canonical spelling ("Dom"). In
+  pt-BR, speak_named_operators additionally rewrites that recognized
+  operator into its speech form before the text is sent to the sidecar.
+  The response's latex field is always the canonical
+  prepared form (normalize_named_operators(bare_latex(expression))), never
+  that speech-only rewrite. Version 1 stays published, unmodified, as a
+  strict raw-LaTeX passthrough for callers pinned to it.
+
+input:
+  schema: artifact/latex@1
+  media_types:
+    - application/json
+    - text/plain
+
+output:
+  schema: artifact/verbalized@1
+  media_types:
+    - text/plain
+
+execution:
+  deterministic: true
+  idempotent: true
+  cacheable: true
+  timeout_hint_seconds: 15
+
+semantics:
+  requires:
+    - math_recognized
+  produces:
+    - math_verbalized
+
+providers:
+  - id: math-speech
+    version: "1.0+"

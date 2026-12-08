@@ -94,7 +94,16 @@ def _invoke_reported_versions(
     reported_fn: Callable[..., Any],
     capability_id: str | None,
     parameters: Mapping[str, Any] | None,
+    capability_version: int,
 ) -> Any:
+    try:
+        return reported_fn(
+            capability_id=capability_id,
+            parameters=parameters,
+            capability_version=capability_version,
+        )
+    except TypeError:
+        pass
     try:
         return reported_fn(capability_id=capability_id, parameters=parameters)
     except TypeError:
@@ -106,6 +115,7 @@ def query_provider_versions(
     *,
     capability_id: str | None = None,
     parameters: Mapping[str, Any] | None = None,
+    capability_version: int = 1,
 ) -> ProviderVersionProbe:
     """Query pre-execution provider versions with explicit reliability tracking.
 
@@ -113,6 +123,11 @@ def query_provider_versions(
     ``"verified"``, or ``"declared"``) and/or implement ``reported_versions()``
     which returns ``None`` when their live version endpoint fails. Reuses the
     single existing version query without adding startup or extra probes.
+    ``capability_version`` lets an adapter report different components per
+    contract version (for example, a version that absorbs local preparation
+    reports the preparation's version so its cache key and provenance differ
+    from an older, unprepared contract version); adapters that do not accept
+    the keyword fall back transparently.
     """
     reported_fn = getattr(adapter, "reported_versions", None)
     uses_reported_probe = callable(reported_fn)
@@ -140,7 +155,9 @@ def query_provider_versions(
 
     try:
         raw = (
-            _invoke_reported_versions(reported_fn, capability_id, parameters)
+            _invoke_reported_versions(
+                reported_fn, capability_id, parameters, capability_version
+            )
             if callable(reported_fn)
             else adapter.versions()
         )

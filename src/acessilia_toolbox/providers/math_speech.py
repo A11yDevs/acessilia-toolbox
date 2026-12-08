@@ -6,6 +6,21 @@ speaks it in Brazilian Portuguese. ``math.verbalize@1`` is pt-BR only
 (ADR-0007). The reverse direction of ``math.convert`` (``mathml-to-latex``)
 has no MathJax counterpart and stays a local pure-Python mapper.
 
+Two contract versions coexist (Toolbox #280). ``@1`` is a strict legacy
+raw-LaTeX passthrough: it never strips delimiters, never rewrites named
+operators and keeps its own cache identity, exactly like the precedent
+``pdf.render@1``. ``@2`` absorbs in-process docstruct preparation on the
+``latex-to-mathml`` direction of ``math.convert`` and on ``math.verbalize``:
+``docstruct.text.latex.bare_latex`` strips one outer delimiter pair and
+collapses whitespace (rejecting an expression left empty with
+``InvalidInputError``), and
+``docstruct.text.named_operators.normalize_named_operators`` gives a
+recognized ``\\operatorname`` name its canonical spelling. ``math.verbalize@2``
+additionally applies ``speak_named_operators`` to the text sent to the
+sidecar when the language is ``pt-BR``, but ``document["latex"]`` in the
+response is always the canonical prepared form, never that speech-only
+rewrite. The ``mathml-to-latex`` direction is identical in both versions.
+
 Errors follow the sidecar's codes: input it rejects (unparseable LaTeX or
 MathML, a bad parameter, an oversized expression) is the caller's
 (``InvalidInputError``, 400); an unreachable or starting sidecar is
@@ -19,10 +34,13 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from importlib.metadata import version as _pkg_version
 from time import perf_counter
 from typing import Any
 
 import httpx
+from docstruct.text.latex import bare_latex
+from docstruct.text.named_operators import normalize_named_operators, speak_named_operators
 
 from acessilia_toolbox.core.errors import (
     InvalidInputError,
@@ -37,6 +55,12 @@ from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
 from acessilia_toolbox.providers.mathml_latex import mathml_to_latex
 
 LOG = logging.getLogger(__name__)
+
+#: Version of the in-process preparation ``@2`` applies (``bare_latex``,
+#: ``normalize_named_operators`` and, in pt-BR, ``speak_named_operators``);
+#: enters the cache key and provenance of ``@2`` only, so an upgrade of the
+#: docstruct preparation never reuses a cached ``@2`` result from before it.
+DOCSTRUCT_VERSION = _pkg_version("acessilia-docstruct")
 
 CONVERT_PATH = "/convert"
 SPEAK_PATH = "/speak"
@@ -81,9 +105,20 @@ class MathSpeechProvider:
         filename: str,
         media_type: str,
         parameters: Mapping[str, Any] | None = None,
+        capability_version: int = 1,
     ) -> ExtractionResult:
         params = dict(parameters or {})
         expression = latex_from_payload(payload, media_type=media_type, capability=capability_id)
+
+        if capability_id in ("math.convert", "math.verbalize") and capability_version not in (
+            1,
+            2,
+        ):
+            raise ProviderExecutionError(
+                f"{capability_id}@{capability_version} is not implemented by the "
+                "math-speech provider",
+                provider=self.descriptor.id,
+            )
 
         started_at = datetime.now(UTC)
         started_clock = perf_counter()
@@ -106,14 +141,20 @@ class MathSpeechProvider:
                 reported_version = MATHML_TO_LATEX_VERSION
                 reported_components = {"mathml_to_latex": MATHML_TO_LATEX_VERSION}
             else:
+                sidecar_latex = expression
+                response_latex = expression
+                if capability_version == 2:
+                    sidecar_latex = response_latex = self._prepared_latex(expression)
                 with self._client() as client:
-                    answer = self._post(client, CONVERT_PATH, {"latex": expression})
+                    answer = self._post(client, CONVERT_PATH, {"latex": sidecar_latex})
                     toolchain = self._server_versions(client)
                 reported_version = toolchain.get("version", "")
                 version_verified = bool(reported_version)
-                reported_components = dict(toolchain) if version_verified else {}
+                reported_components = (
+                    _with_docstruct(toolchain, capability_version) if version_verified else {}
+                )
                 document = {
-                    "latex": expression,
+                    "latex": response_latex,
                     "mathml": _field(answer, "mathml", self.descriptor.id),
                     "direction": direction,
                 }
@@ -121,9 +162,19 @@ class MathSpeechProvider:
             style = _choice(params, "style", STYLES, "ClearSpeak")
             verbosity = _choice(params, "verbosity", VERBOSITIES, "Medium")
             configuration = {"style": style, "verbosity": verbosity}
+            sidecar_latex = expression
+            response_latex = expression
+            if capability_version == 2:
+                canonical_latex = self._prepared_latex(expression)
+                response_latex = canonical_latex
+                sidecar_latex = (
+                    speak_named_operators(canonical_latex)
+                    if LANGUAGE == "pt-BR"
+                    else canonical_latex
+                )
             with self._client() as client:
                 body = {
-                    "latex": expression,
+                    "latex": sidecar_latex,
                     "language": LANGUAGE,
                     "style": style,
                     "verbosity": verbosity,
@@ -132,9 +183,11 @@ class MathSpeechProvider:
                 toolchain = self._server_versions(client)
             reported_version = toolchain.get("version", "")
             version_verified = bool(reported_version)
-            reported_components = dict(toolchain) if version_verified else {}
+            reported_components = (
+                _with_docstruct(toolchain, capability_version) if version_verified else {}
+            )
             document = {
-                "latex": expression,
+                "latex": response_latex,
                 "verbalized": _field(answer, "speech", self.descriptor.id),
                 "language": LANGUAGE,
             }
@@ -160,6 +213,20 @@ class MathSpeechProvider:
                 **configuration,
             },
         )
+
+    def _prepared_latex(self, expression: str) -> str:
+        """``@2``'s canonical preparation: ``normalize_named_operators(bare_latex(expression))``.
+
+        Rejects an expression left empty after stripping delimiters (for
+        example a bare ``$ $``) without echoing the raw input in the error.
+        """
+        bare = bare_latex(expression)
+        if not bare:
+            raise InvalidInputError(
+                "expression is empty once its outer delimiters are stripped",
+                provider=self.descriptor.id,
+            )
+        return normalize_named_operators(bare)
 
     def _post(self, client: httpx.Client, path: str, body: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -220,12 +287,14 @@ class MathSpeechProvider:
         *,
         capability_id: str | None = None,
         parameters: Mapping[str, Any] | None = None,
+        capability_version: int = 1,
     ) -> dict[str, str] | None:
         if (
             capability_id == "math.convert"
             and (parameters or {}).get("direction") == "mathml-to-latex"
         ):
-            # Local pure-Python mapper: does not depend on the remote sidecar.
+            # Local pure-Python mapper: does not depend on the remote sidecar,
+            # and never absorbs docstruct preparation in either version.
             return {
                 "provider": MATHML_TO_LATEX_VERSION,
                 "mathml_to_latex": MATHML_TO_LATEX_VERSION,
@@ -239,7 +308,7 @@ class MathSpeechProvider:
         version = reported.get("version")
         if not version:
             return None
-        return {"provider": version, **reported}
+        return _with_docstruct({"provider": version, **reported}, capability_version)
 
     def versions(self) -> dict[str, str]:
         reported = self.reported_versions()
@@ -283,6 +352,14 @@ class MathSpeechProvider:
                 detail=f"{type(exc).__name__}: {exc}",
                 checked_at=checked_at,
             )
+
+
+def _with_docstruct(components: Mapping[str, str], capability_version: int) -> dict[str, str]:
+    """``components`` plus ``docstruct`` when ``@2``'s preparation ran, unchanged for ``@1``."""
+    result = dict(components)
+    if capability_version == 2:
+        result["docstruct"] = DOCSTRUCT_VERSION
+    return result
 
 
 def _choice(params: Mapping[str, Any], name: str, allowed: tuple[str, ...], default: str) -> str:
