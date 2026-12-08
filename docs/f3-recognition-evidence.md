@@ -92,11 +92,17 @@ interpreting PNG/JPEG bytes:
 
 A mismatch in any of these raises the existing `pydantic.ValidationError`
 (bbox/media type, at `RegionTarget` construction), `InvalidInputError` or
-`UnsupportedMediaTypeError`, never a new error type. `RecognitionEvidence`
-itself enforces that `outcome="recognized"` always carries a non-null
-`result` and `outcome="legitimate_absence"` never does, both at direct
-construction and when `_build_evidence` receives a `found=False` call that
-still carries a document.
+`UnsupportedMediaTypeError`, never a new error type. Because `RegionTarget`
+and `plan_region` are capability-agnostic and accept the union of recognition
+image formats (`image/png`, `image/jpeg`, `image/tiff`), `_build_evidence`
+validates `plan.target.media_type` against the consuming capability's declared
+`input.media_types` before building evidence: `math.recognize@1` accepts PNG,
+JPEG and TIFF, whereas `table.recognize@1` accepts only PNG and JPEG and
+refuses `image/tiff` with `UnsupportedMediaTypeError`. `RecognitionEvidence`
+itself enforces both invariants — that `outcome="recognized"` always carries a
+non-null `result` while `outcome="legitimate_absence"` never does, and that
+`target.media_type` is accepted by `capability` — at direct construction as
+well.
 
 ## Fixtures
 
@@ -104,7 +110,8 @@ still carries a document.
 independent, offline fixtures: tiny valid PNG, JPEG and TIFF byte samples, and
 positive/negative cases for both `math.recognize@1` (`artifact/latex@1`) and
 `table.recognize@1` (`artifact/table-candidates@1`) covering recognized,
-legitimate absence and invalid output, including a TIFF-media-type case.
+legitimate absence and invalid output. The TIFF sample is accepted for
+`math.recognize@1` and refused for `table.recognize@1` in unit tests.
 `table.recognize@2`
 ([Toolbox #170](https://github.com/A11yDevs/acessilia-toolbox/issues/170)) is
 a proposal, not implemented or fixtured here.
