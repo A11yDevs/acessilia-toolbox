@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from acessilia_toolbox.core.capability import load_manifest
 from acessilia_toolbox.core.errors import (
     ConfigurationError,
     InvalidInputError,
@@ -22,6 +23,7 @@ from acessilia_toolbox.core.fingerprint import fingerprint_bytes
 from acessilia_toolbox.core.provenance import ExecutionProvenance
 from acessilia_toolbox.operations import recognition_evidence as re
 
+CAPABILITIES_DIR = Path(__file__).parents[2] / "capabilities"
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "recognition_evidence"
 REGIONS = json.loads((FIXTURES / "regions.json").read_text())
 MATH_CASES = json.loads((FIXTURES / "math.json").read_text())["cases"]
@@ -346,3 +348,166 @@ def test_schema_load_failure_is_a_configuration_error(monkeypatch, tmp_path):
     monkeypatch.setenv("TOOLBOX_SCHEMAS_DIR", str(tmp_path))
     with pytest.raises(ConfigurationError):
         re._load_schema(re.MATH_SCHEMA_REF)
+
+
+@pytest.mark.parametrize(
+    ("found", "document"),
+    [
+        (True, TABLE_CASES[0]["document"]),
+        (False, None),
+    ],
+    ids=["recognized", "legitimate_absence"],
+)
+def test_table_recognition_evidence_rejects_tiff(found, document):
+    """AR-01: table.recognize@1 declares only PNG and JPEG and must refuse image/tiff."""
+    tiff_case = next(case for case in MATH_CASES if case["media_type"] == "image/tiff")
+    plan = re.plan_region(_target(tiff_case), _region_bytes(tiff_case))
+    assert plan.validated_media_type == "image/tiff"
+    with pytest.raises(UnsupportedMediaTypeError) as exc_info:
+        re.build_table_recognition_evidence(
+            plan,
+            found=found,
+            document=document,
+            provenance=_provenance(re.TABLE_CAPABILITY_ID),
+        )
+    assert exc_info.value.code == "unsupported_media_type"
+    assert exc_info.value.details == {
+        "capability": re.TABLE_CAPABILITY_ID,
+        "media_type": "image/tiff",
+        "accepted": ["image/png", "image/jpeg"],
+    }
+
+
+@pytest.mark.parametrize(
+    ("found", "document", "expected_outcome"),
+    [
+        (True, {"latex": "a^2 + b^2 = c^2"}, "recognized"),
+        (False, None, "legitimate_absence"),
+    ],
+    ids=["recognized", "legitimate_absence"],
+)
+def test_math_recognition_evidence_accepts_tiff(found, document, expected_outcome):
+    """AR-01: math.recognize@1 declares image/tiff and must continue to accept it."""
+    tiff_case = next(case for case in MATH_CASES if case["media_type"] == "image/tiff")
+    plan = re.plan_region(_target(tiff_case), _region_bytes(tiff_case))
+    provenance = _provenance(re.MATH_CAPABILITY_ID)
+    evidence = re.build_math_recognition_evidence(
+        plan,
+        found=found,
+        document=document,
+        provenance=provenance,
+    )
+    assert evidence.capability == re.MATH_CAPABILITY
+    assert evidence.target.media_type == "image/tiff"
+    assert evidence.outcome == expected_outcome
+    assert evidence.result == document
+    assert evidence.provenance is provenance
+
+
+@pytest.mark.parametrize(
+    ("media_type", "region_key"),
+    [
+        ("image/png", "valid_png"),
+        ("image/jpeg", "valid_jpeg"),
+    ],
+    ids=["png", "jpeg"],
+)
+def test_table_recognition_evidence_accepts_png_and_jpeg(media_type, region_key):
+    """AR-01: table.recognize@1 accepts both media types declared in its manifest."""
+    image_bytes = base64.b64decode(REGIONS[region_key])
+    target = re.RegionTarget(
+        document_id="fixture-document",
+        revision="r1",
+        page=1,
+        bbox=(0.0, 0.0, 100.0, 50.0),
+        media_type=media_type,
+        scale=1.0,
+        input_digest=fingerprint_bytes(image_bytes),
+    )
+    plan = re.plan_region(target, image_bytes)
+    evidence = re.build_table_recognition_evidence(
+        plan,
+        found=True,
+        document=TABLE_CASES[0]["document"],
+        provenance=_provenance(re.TABLE_CAPABILITY_ID),
+    )
+    assert evidence.capability == re.TABLE_CAPABILITY
+    assert evidence.target.media_type == media_type
+    assert evidence.outcome == "recognized"
+
+
+@pytest.mark.parametrize(
+    ("outcome", "result"),
+    [
+        ("recognized", TABLE_CASES[0]["document"]),
+        ("legitimate_absence", None),
+    ],
+    ids=["recognized", "legitimate_absence"],
+)
+def test_recognition_evidence_rejects_table_with_tiff(outcome, result):
+    """AR-01: direct RecognitionEvidence construction must also refuse TIFF for table."""
+    tiff_case = next(case for case in MATH_CASES if case["media_type"] == "image/tiff")
+    plan = re.plan_region(_target(tiff_case), _region_bytes(tiff_case))
+    with pytest.raises(ValidationError):
+        re.RecognitionEvidence(
+            capability=re.TABLE_CAPABILITY,
+            target=plan.target,
+            outcome=outcome,
+            result=result,
+            provenance=_provenance(re.TABLE_CAPABILITY_ID),
+        )
+
+
+def test_recognition_evidence_accepts_math_with_tiff():
+    """AR-01: direct RecognitionEvidence construction accepts TIFF for math."""
+    tiff_case = next(case for case in MATH_CASES if case["media_type"] == "image/tiff")
+    plan = re.plan_region(_target(tiff_case), _region_bytes(tiff_case))
+    evidence = re.RecognitionEvidence(
+        capability=re.MATH_CAPABILITY,
+        target=plan.target,
+        outcome="recognized",
+        result=tiff_case["document"],
+        provenance=_provenance(re.MATH_CAPABILITY_ID),
+    )
+    assert evidence.capability == re.MATH_CAPABILITY
+    assert evidence.target.media_type == "image/tiff"
+
+
+def test_region_plan_rejects_mismatched_validated_media_type():
+    """A RegionPlan cannot claim a validated media type different from target.media_type."""
+    tiff_case = next(case for case in MATH_CASES if case["media_type"] == "image/tiff")
+    tiff_target = _target(tiff_case)
+    with pytest.raises(ValidationError):
+        re.RegionPlan(
+            target=tiff_target,
+            validated_scale=1.0,
+            validated_media_type="image/png",
+        )
+    forged_plan = re.RegionPlan.model_construct(
+        target=tiff_target,
+        validated_scale=1.0,
+        validated_media_type="image/png",
+    )
+    with pytest.raises(InvalidInputError):
+        re.build_table_recognition_evidence(
+            forged_plan,
+            found=True,
+            document=TABLE_CASES[0]["document"],
+            provenance=_provenance(re.TABLE_CAPABILITY_ID),
+        )
+
+
+def test_capability_contracts_match_published_manifests():
+    """AR-01: capability media types and output schemas must match the published YAML manifests."""
+    math_manifest = load_manifest(CAPABILITIES_DIR / "math.recognize.yaml")
+    table_manifest = load_manifest(CAPABILITIES_DIR / "table.recognize.yaml")
+
+    assert math_manifest.key == re.MATH_CAPABILITY
+    assert table_manifest.key == re.TABLE_CAPABILITY
+    assert tuple(math_manifest.input.media_types) == re.MATH_MEDIA_TYPES
+    assert tuple(table_manifest.input.media_types) == re.TABLE_MEDIA_TYPES
+    assert "image/tiff" in re.MATH_MEDIA_TYPES
+    assert "image/tiff" not in re.TABLE_MEDIA_TYPES
+    assert math_manifest.output.schema_ref == re.MATH_SCHEMA_REF
+    assert table_manifest.output.schema_ref == re.TABLE_SCHEMA_REF
+    assert set(re._MEDIA_MAGIC) == set(re.MATH_MEDIA_TYPES) | set(re.TABLE_MEDIA_TYPES)

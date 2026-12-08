@@ -73,6 +73,19 @@ CAPABILITY_VERSION = 1
 MATH_SCHEMA_REF = "artifact/latex@1"
 TABLE_SCHEMA_REF = "artifact/table-candidates@1"
 
+#: Declared ``input.media_types`` of the published ``@1`` capability manifests
+#: (``capabilities/math.recognize.yaml`` and ``capabilities/table.recognize.yaml``).
+#: ``RegionTarget`` / ``RegionPlan`` accept their union; ``_build_evidence`` and
+#: ``RecognitionEvidence`` enforce the consuming capability's own set.
+MATH_MEDIA_TYPES: tuple[str, ...] = ("image/png", "image/jpeg", "image/tiff")
+TABLE_MEDIA_TYPES: tuple[str, ...] = ("image/png", "image/jpeg")
+_CAPABILITY_MEDIA_TYPES: dict[
+    Literal["math.recognize@1", "table.recognize@1"], tuple[str, ...]
+] = {
+    MATH_CAPABILITY: MATH_MEDIA_TYPES,
+    TABLE_CAPABILITY: TABLE_MEDIA_TYPES,
+}
+
 _MEDIA_MAGIC: dict[str, tuple[bytes, ...]] = {
     "image/png": (b"\x89PNG\r\n\x1a\n",),
     "image/jpeg": (b"\xff\xd8\xff",),
@@ -128,6 +141,12 @@ class RegionPlan(OperationalDTO):
     target: RegionTarget
     validated_scale: float
     validated_media_type: Literal["image/png", "image/jpeg", "image/tiff"]
+
+    @model_validator(mode="after")
+    def _check_media_type_matches_target(self) -> RegionPlan:
+        if self.validated_media_type != self.target.media_type:
+            raise ValueError("validated_media_type must match target.media_type")
+        return self
 
 
 def validate_scale(scale: float) -> float:
@@ -200,6 +219,15 @@ class RecognitionEvidence(OperationalDTO):
             raise ValueError("legitimate_absence evidence must not carry a result")
         return self
 
+    @model_validator(mode="after")
+    def _check_capability_media_type(self) -> RecognitionEvidence:
+        accepted = _CAPABILITY_MEDIA_TYPES[self.capability]
+        if self.target.media_type not in accepted:
+            raise ValueError(
+                f"{self.capability} does not accept media type {self.target.media_type}"
+            )
+        return self
+
 
 def _build_evidence(
     *,
@@ -213,6 +241,19 @@ def _build_evidence(
     operation: CancellableOperation | None,
 ) -> RecognitionEvidence:
     ensure_not_cancelled(operation)
+    if plan.validated_media_type != plan.target.media_type:
+        raise InvalidInputError(
+            "plan.validated_media_type does not match plan.target.media_type",
+            field="plan.validated_media_type",
+        )
+    accepted_media_types = _CAPABILITY_MEDIA_TYPES[capability]
+    if plan.target.media_type not in accepted_media_types:
+        raise UnsupportedMediaTypeError(
+            f"{capability} does not accept {plan.target.media_type}",
+            capability=capability_id,
+            media_type=plan.target.media_type,
+            accepted=list(accepted_media_types),
+        )
     if (
         provenance.capability != capability_id
         or provenance.capability_version != CAPABILITY_VERSION
