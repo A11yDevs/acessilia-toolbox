@@ -117,6 +117,51 @@ def test_schemas_are_generated_from_the_fusion_request_dto_and_validate_the_fixt
         jsonschema.validate(result, result_schema)
 
 
+def test_published_schemas_have_no_dangling_refs_and_validate_mono_provenance():
+    def collect_refs(node: object) -> set[str]:
+        found: set[str] = set()
+        if isinstance(node, dict):
+            ref = node.get("$ref")
+            if isinstance(ref, str):
+                found.add(ref)
+            for value in node.values():
+                found.update(collect_refs(value))
+        elif isinstance(node, list):
+            for item in node:
+                found.update(collect_refs(item))
+        return found
+
+    for filename in ("fusion-candidate-request@1.json", "fusion-candidate-result@1.json"):
+        schema = json.loads((ROOT / "schemas" / filename).read_text(encoding="utf-8"))
+        jsonschema.Draft202012Validator.check_schema(schema)
+        defined = {f"#/$defs/{name}" for name in schema.get("$defs", {})}
+        assert collect_refs(schema) <= defined, f"dangling $ref in {filename}"
+
+    result_schema = json.loads(
+        (ROOT / "schemas/fusion-candidate-result@1.json").read_text(encoding="utf-8")
+    )
+    case = copy.deepcopy(next(c for c in POSITIVE if c["name"] == "mono-single-source"))
+    case["primary"]["structure"]["elements"][0]["provenance"] = [
+        {
+            "page_number": 1,
+            "bbox": {
+                "left": 10.0,
+                "top": 20.0,
+                "right": 100.0,
+                "bottom": 40.0,
+                "coord_origin": "TOPLEFT",
+            },
+        }
+    ]
+    result = json.loads(fcand.compose_fusion_candidate(fcand.encode(request_for(case))))
+    jsonschema.validate(result, result_schema)
+
+    bad = copy.deepcopy(result)
+    bad["candidate"]["document"]["elements"][0]["provenance"][0]["bbox"]["coord_origin"] = "INVALID"
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(bad, result_schema)
+
+
 def test_output_schema_leaves_no_room_for_an_adoption_field():
     """A protective, not just descriptive, test: the published schema's
     ``additionalProperties: false`` means an adoption-shaped field could never

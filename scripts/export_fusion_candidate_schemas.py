@@ -44,6 +44,8 @@ def _canonical_defs() -> dict[str, Any]:
     manifest = json.loads((SCHEMAS / "structured-document@1.json").read_text(encoding="utf-8"))
     defs = manifest["$defs"]
     return {
+        "BoundingBox": defs["BoundingBox"],
+        "Provenance": defs["Provenance"],
         "PageDescriptor": defs["PageDescriptor"],
         "ManifestElement": defs["ManifestElement"],
     }
