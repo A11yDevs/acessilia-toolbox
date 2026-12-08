@@ -1,0 +1,14 @@
+Varied canonical sample
+Intro heading
+Hello world.
+- First
+- Second
+- Third
+Row 1: Name: Apples; Count: 3
+Row 2: Name: Pears; Count: 5
+A chart
+
+print('hi')
+Fórmula: E = mc^2
+To be or not to be.
+See the appendix.

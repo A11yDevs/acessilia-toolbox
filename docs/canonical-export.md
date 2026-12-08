@@ -186,6 +186,19 @@ refusal and typed binary renderer guard failures without retries or successful
 receipts. Controlled binary bytes establish contract behavior only; real renderer
 and accessibility qualification remain separate.
 
+The `positive/varied-*` fixtures broaden that corpus to one document exercising
+every docstruct block type (heading, paragraph, list, table, image with and
+without alt-text, code, math, quote and note), pinned the same way as the
+original `positive/*` set. `tests/unit/test_canonical_export.py` replays it
+through the real, registered `PandocDocxProvider`/`PandocPdfUaProvider`
+classes over a mocked sidecar HTTP transport — the same convention PRs #262
+and #263 use — and asserts the resulting Pandoc AST's block sequence, the
+TXT byte oracle, an HTML structural oracle and the audit warnings (missing
+table header, missing alt-text) stay bound to the receipt across all four
+formats. This demonstrates renderer-input coverage and compatible output
+structure/content/warnings per-format; it does not run the real Pandoc/TeX
+Live sidecar and is not an accessibility conformance claim.
+
 ## Remaining decisions and acceptance
 
 Agree the envelope/revision model and digest encoding with #632/#908 and compatible
@@ -198,3 +211,18 @@ bypass, real renderer/accessibility qualification and Core differential acceptan
 No scientific Markdown oracle is routed through this public gate. Core download
 authorization, delivery policy, ZIP packaging and consumer migration remain with
 their owners. Issue #255 and PR #261 are outside this increment.
+
+**PDF/UA authorized bounded recovery is explicitly deferred, not implemented, by
+this increment.** `authorization.recovery` stays `const: "none"` in both
+`canonical-export@1` schemas and the receipt's `transformations` array stays
+`maxItems: 2`; binding Core's existing math-degradation retry (see
+`backend/export/pandoc_exporter.py::_render_pdf_ua` in Core, which retries once
+with `degrade_math_to_text` on a renderer input rejection) into this gate's
+evidence needs a backward-compatible `canonical-export@1` revision bump (a new
+`recovery` enum value and a wider `transformations` bound) and maintainer
+authorization, since it changes a contract already consumed by #262/#263's
+fixtures. Real renderer/accessibility qualification against the actual
+`pdf-ua-render` sidecar (built only via `docker/pdf-ua-render.Dockerfile`, a
+heavy local operation) is likewise deferred to a separately authorized
+increment; this PR's evidence uses the same mocked-transport convention as
+PRs #262 and #263, not a running sidecar.

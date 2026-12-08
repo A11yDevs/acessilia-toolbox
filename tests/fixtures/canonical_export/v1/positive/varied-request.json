@@ -1,0 +1,108 @@
+{
+  "contract": "canonical-export@1",
+  "representation": "docstruct-canonical-mapping",
+  "source": {
+    "document_id": "doc-varied-1",
+    "revision": "fixture-source-varied-r1",
+    "digest": "sha256:f7e6051d95642a58611287cda05845b9ea79d262ad5b46b8aa159bfffa83667e"
+  },
+  "document": {
+    "schema_version": "1.0.0",
+    "id": "doc-varied-1",
+    "title": "Varied canonical sample",
+    "language": "en",
+    "verbosity": "detailed",
+    "audience": [
+      "reader"
+    ],
+    "metadata": {
+      "fixture": "issue-256-v1-varied"
+    },
+    "sections": [
+      {
+        "id": "s1",
+        "title": "Varied canonical sample",
+        "level": 1,
+        "blocks": [
+          {
+            "id": "h1",
+            "type": "heading",
+            "text": "Intro heading",
+            "level": 2
+          },
+          {
+            "id": "p1",
+            "type": "paragraph",
+            "text": "Hello world."
+          },
+          {
+            "id": "l1",
+            "type": "list",
+            "items": [
+              "First",
+              "Second",
+              "Third"
+            ]
+          },
+          {
+            "id": "t1",
+            "type": "table",
+            "rows": [
+              [
+                "Name",
+                "Count"
+              ],
+              [
+                "Apples",
+                3
+              ],
+              [
+                "Pears",
+                5
+              ]
+            ]
+          },
+          {
+            "id": "img1",
+            "type": "image",
+            "alt_text": "A chart"
+          },
+          {
+            "id": "img2",
+            "type": "image"
+          },
+          {
+            "id": "c1",
+            "type": "code",
+            "text": "print('hi')",
+            "language": "python"
+          },
+          {
+            "id": "m1",
+            "type": "math",
+            "text": "E = mc^2"
+          },
+          {
+            "id": "q1",
+            "type": "quote",
+            "text": "To be or not to be."
+          },
+          {
+            "id": "n1",
+            "type": "note",
+            "text": "See the appendix."
+          }
+        ],
+        "children": []
+      }
+    ]
+  },
+  "format": "txt",
+  "authorization": {
+    "profile": "txt",
+    "options": {
+      "lang": "en"
+    },
+    "recovery": "none"
+  }
+}
