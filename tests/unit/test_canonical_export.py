@@ -33,8 +33,10 @@ def request(output_format="txt"):
 
 
 def varied_request(output_format="txt"):
-    # Covers every docstruct block type: heading, list, table, image
-    # with/without alt-text, code, math, quote and note.
+    # Covers nine of the pinned schema's eleven docstruct block types:
+    # heading, paragraph, list, table, image with/without alt-text, code,
+    # math, quote and note. details and warning are not yet covered by
+    # this corpus.
     value = load("positive/varied-request.json")
     value["format"] = output_format
     value["authorization"]["profile"] = output_format

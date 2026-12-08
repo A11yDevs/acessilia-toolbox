@@ -187,9 +187,11 @@ receipts. Controlled binary bytes establish contract behavior only; real rendere
 and accessibility qualification remain separate.
 
 The `positive/varied-*` fixtures broaden that corpus to one document exercising
-every docstruct block type (heading, paragraph, list, table, image with and
-without alt-text, code, math, quote and note), pinned the same way as the
-original `positive/*` set. `tests/unit/test_canonical_export.py` replays it
+nine of the pinned schema's eleven `docstruct` block types (heading, paragraph,
+list, table, image with and without alt-text, code, math, quote and note),
+pinned the same way as the original `positive/*` set. `details` and `warning`
+are accepted by `compose` and render through the real Pandoc visitor but are
+not yet exercised by this corpus. `tests/unit/test_canonical_export.py` replays it
 through the real, registered `PandocDocxProvider`/`PandocPdfUaProvider`
 classes over a mocked sidecar HTTP transport — the same convention PRs #262
 and #263 use — and asserts the resulting Pandoc AST's block sequence, the
