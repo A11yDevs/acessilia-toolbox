@@ -3,38 +3,84 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import logging
 import os
 import tempfile
-from typing import Annotated, Any, BinaryIO
+from collections.abc import Mapping
+from typing import Annotated, Any, BinaryIO, cast
 from urllib.parse import quote
 
 import httpx
-from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
-from fastapi.responses import JSONResponse, Response
+from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, Response, UploadFile
+from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from acessilia_toolbox import __version__
+from acessilia_toolbox.api import auth
 from acessilia_toolbox.api.auth import require_api_key
+from acessilia_toolbox.api.blocking import run_blocking
+from acessilia_toolbox.api.durable_wiring import (
+    AUTHORITY_ID_EXPECTED_HEADER,
+    AUTHORITY_ID_HEADER,
+    LEGACY_AUTHORITY_ID_EXPECTED_HEADER,
+    OPERATIONS_PROFILE,
+    OPERATIONS_PROFILE_HEADER,
+    admit_and_run,
+    cancel_via_durable_store,
+    replay_response,
+    status_payload,
+)
+from acessilia_toolbox.api.operation_identity import (
+    artifact_identity,
+    execution_binding,
+    request_fingerprint,
+    upload_identity,
+)
+from acessilia_toolbox.api.parameter_form import (
+    PARAMETER_FIELD,
+    ParameterFormRoute,
+    strict_parameter_form,
+    validate_parameter_wire,
+)
+from acessilia_toolbox.api.parameters import MAX_PARAMETER_DEPTH
+from acessilia_toolbox.api.parameters import parse_parameters as _parse_parameters
 from acessilia_toolbox.api.schemas import (
     CapabilityDetail,
     CapabilitySummary,
     ErrorResponse,
     ExecutionResponse,
     HealthResponse,
+    OperationCancelResponse,
+    OutputValidationSnapshot,
+    ReadinessChecks,
     ReadinessResponse,
+    StorageReadinessDetails,
     UploadLimitResponse,
 )
 from acessilia_toolbox.core.artifact import ArtifactRef, ArtifactReference, reference_of
 from acessilia_toolbox.core.capability import CapabilityRegistry
+from acessilia_toolbox.core.dataset_bindings import DATASET_REST_BINDINGS
+from acessilia_toolbox.core.durable_operations import DurableOperationStore
+from acessilia_toolbox.core.durable_operations_policy import (
+    OperationAuthorityUnavailableError,
+    OperationConflictError,
+    validate_identifier,
+)
 from acessilia_toolbox.core.errors import (
+    AuthorizationError,
     DatasetNotFoundError,
     InvalidInputError,
+    OperationCancelledError,
+    OperationNotFoundError,
     ProviderUnavailableError,
     UploadTooLargeError,
 )
 from acessilia_toolbox.core.executor import CapabilityExecutor
+from acessilia_toolbox.core.operations import (
+    Operation,
+    OperationRegistry,
+    ensure_not_cancelled,
+)
 from acessilia_toolbox.core.pddl import (
     capability_action,
     domain_fragment,
@@ -47,7 +93,11 @@ from acessilia_toolbox.providers import create_adapter
 public_router = APIRouter(prefix="/v1")
 
 # Authenticated router: every endpoint requires a valid API key.
-router = APIRouter(prefix="/v1", dependencies=[Depends(require_api_key)])
+router = APIRouter(
+    prefix="/v1",
+    dependencies=[Depends(require_api_key)],
+    route_class=ParameterFormRoute,
+)
 
 # Dataset router: authenticated dataset access endpoints.
 dataset_router = APIRouter(
@@ -61,6 +111,7 @@ ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     404: {"model": ErrorResponse},
     409: {"model": ErrorResponse},
     415: {"model": ErrorResponse},
+    500: {"model": ErrorResponse},
     502: {"model": ErrorResponse},
     503: {"model": ErrorResponse},
     504: {"model": ErrorResponse},
@@ -68,11 +119,270 @@ ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
 
 UPLOAD_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     **ERROR_RESPONSES,
-    413: {"model": ErrorResponse | UploadLimitResponse},
+    # Keep the published document stable across HTTPStatus phrase changes.
+    413: {"model": ErrorResponse | UploadLimitResponse, "description": "Content Too Large"},
 }
 
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 LOG = logging.getLogger(__name__)
+
+#: Operation headers are additive: a client that omits them keeps the legacy
+#: one-request behaviour and no cancellable state is retained.
+OPERATION_ID_HEADER = "X-Acessilia-Operation-Id"
+TASK_ID_HEADER = "X-Acessilia-Task-Id"
+ATTEMPT_ID_HEADER = "X-Acessilia-Attempt-Id"
+
+
+def operations(request: Request) -> OperationRegistry:
+    registry: OperationRegistry = request.app.state.operations
+    return registry
+
+
+def durable_store(request: Request) -> DurableOperationStore | None:
+    """The opt-in durable operational store, or ``None`` when not configured.
+
+    When present, execution/cancellation for requests carrying an
+    ``operation_id`` are driven by this store instead of the process-local
+    ``OperationRegistry`` (#255); see ``acessilia_toolbox.api.durable_wiring``.
+    """
+    store: DurableOperationStore | None = getattr(
+        request.state, "bound_durable_store", getattr(request.app.state, "durable_operations", None)
+    )
+    return store
+
+
+def operational_authority(
+    request: Request,
+    response: Response,
+    expected: Annotated[str | None, Header(alias=AUTHORITY_ID_EXPECTED_HEADER)] = None,
+    alias: Annotated[str | None, Header(alias=LEGACY_AUTHORITY_ID_EXPECTED_HEADER)] = None,
+    profile: Annotated[str | None, Header(alias=OPERATIONS_PROFILE_HEADER)] = None,
+) -> None:
+    """Runs after authentication, before preparation, against the admitting store."""
+    if expected is not None and alias is not None and expected != alias:
+        raise InvalidInputError("conflicting expected authority headers")
+    expected = expected if expected is not None else alias
+    request.state.expected_authority_id = expected
+    if profile is not None and profile != OPERATIONS_PROFILE:
+        raise InvalidInputError("unsupported operations profile")
+    if (
+        profile == OPERATIONS_PROFILE
+        and request.method == "POST"
+        and request.url.path.endswith(":cancel")
+        and expected is None
+    ):
+        # Candidate cancellation must name the previously observed store BEFORE
+        # mutation. Legacy callers retain their optional-header contract.
+        raise InvalidInputError(
+            "expected authority is required for candidate cancellation",
+            field="expected_authority_id",
+        )
+    if (
+        request.url.path.endswith(":execute")
+        and request.headers.get(OPERATION_ID_HEADER) is None
+        and expected is None
+        and profile is None
+    ):
+        return
+    store = durable_store(request)
+    request.state.bound_durable_store = store
+    if store is None:
+        if (
+            expected is not None
+            or profile is not None
+            or (request.method == "GET" and "/operations/" in request.url.path)
+        ):
+            raise OperationAuthorityUnavailableError("durable operational authority is unavailable")
+        return
+    if not auth.TOOLBOX_API_KEY:
+        raise AuthorizationError("durable operational routes require an API key")
+    authority_id = store.operational_identity()
+    request.state.authority_id = authority_id
+    response.headers[AUTHORITY_ID_HEADER] = authority_id
+    store.operational_identity(expected)
+
+
+@router.get(
+    "/operations/authority",
+    dependencies=[Depends(operational_authority)],
+    responses=ERROR_RESPONSES,
+    tags=["operations"],
+)
+def get_operational_authority(request: Request) -> dict[str, str]:
+    return {
+        "contract_version": OPERATIONS_PROFILE,
+        "authority_id": request.state.authority_id,
+    }
+
+
+@router.get(
+    "/operations/{operation_id}",
+    dependencies=[Depends(operational_authority)],
+    responses=ERROR_RESPONSES,
+    tags=["operations"],
+)
+def get_operation_status(
+    operation_id: str,
+    request: Request,
+    task_id: Annotated[str | None, Header(alias=TASK_ID_HEADER)] = None,
+) -> dict[str, Any]:
+    store = durable_store(request)
+    assert store is not None
+    record = store.get_operation(
+        operation_id,
+        task_id=validate_identifier(task_id, "task_id"),
+        expected_authority_id=request.state.expected_authority_id,
+    )
+    store.reconcile()
+    record = store.get_operation(
+        operation_id,
+        task_id=validate_identifier(task_id, "task_id"),
+        expected_authority_id=request.state.expected_authority_id,
+    )
+    return status_payload(record)
+
+
+@router.get(
+    "/operations/{operation_id}/result",
+    dependencies=[Depends(operational_authority)],
+    responses=ERROR_RESPONSES,
+    tags=["operations"],
+)
+def get_operation_result(
+    operation_id: str,
+    request: Request,
+    task_id: Annotated[str | None, Header(alias=TASK_ID_HEADER)] = None,
+) -> dict[str, Any]:
+    store = durable_store(request)
+    assert store is not None
+    task_id = validate_identifier(task_id, "task_id")
+    expected = request.state.expected_authority_id
+    result = replay_response(store, operation_id, task_id=task_id, expected_authority_id=expected)
+    status = status_payload(
+        store.get_operation(operation_id, task_id=task_id, expected_authority_id=expected)
+    )
+    return {
+        **result.model_dump(mode="json"),
+        **{
+            key: status[key]
+            for key in (
+                "contract_version",
+                "authority_id",
+                "operation_id",
+                "capability_version",
+                "attempt",
+                "retention",
+            )
+        },
+    }
+
+
+@router.get(
+    "/diagnostics/output-validation", response_model=OutputValidationSnapshot, tags=["diagnostics"]
+)
+def output_validation_diagnostics(request: Request) -> dict[str, Any]:
+    """Process-local, payload-free counters for observe/enforce rollout."""
+    runner: CapabilityExecutor = request.app.state.executor
+    return runner.output_validation.snapshot()
+
+
+def _begin_operation(
+    request: Request,
+    *,
+    capability_id: str,
+    operation_id: str | None,
+    task_id: str | None,
+    attempt_id: str | None,
+) -> tuple[Operation | None, bool]:
+    if operation_id is None:
+        return None, True
+    return operations(request).begin(
+        operation_id,
+        task_id=task_id,
+        attempt_id=attempt_id,
+        capability_id=capability_id,
+    )
+
+
+def _record_failure(
+    request: Request,
+    operation: Operation | None,
+    error: BaseException,
+    *,
+    execution_started: bool,
+) -> None:
+    if operation is None:
+        return
+    if execution_started or isinstance(error, OperationCancelledError):
+        operations(request).finish(operation, "failed", error=error)
+    else:
+        operations(request).release(operation, error=error)
+    if operation.state == "cancelled" and isinstance(error, Exception):
+        # Honor the terminal decision for HTTP errors too. Control exceptions
+        # still propagate to the owner's runtime after cleanup.
+        raise OperationCancelledError(
+            "operation was cancelled", operation_id=operation.operation_id
+        ) from None
+
+
+def _commit_success(request: Request, operation: Operation | None, result: Any) -> None:
+    if operation is not None:
+        final = operations(request).finish(operation, "finished", result=result)
+        if final == "cancelled":
+            raise OperationCancelledError(
+                "operation was cancelled", operation_id=operation.operation_id
+            )
+
+
+def _release_operation(
+    request: Request,
+    operation: Operation | None,
+    error: BaseException,
+) -> None:
+    """Forget an operation refused before execution, so a retry is admitted."""
+    if operation is None:
+        return
+    operations(request).release(operation, error=error)
+
+
+async def _join_operation(operation: Operation, request: Request, fingerprint: str) -> Any:
+    """Wait for the owner request and return its result, without a new slot.
+
+    A retry with the same ``operation_id`` must not run the provider again.
+    Async notifications leave the worker pool available to the owner and cancel
+    route, including while the owner's request identity is still being prepared.
+    """
+    if not operation.request_ready.is_set():
+        await operations(request).wait_for(operation, request_ready=True)
+    operations(request).check_request(operation, fingerprint)
+    if not operation.terminal:
+        await operations(request).wait_for(operation)
+    if operation.cancel_requested or operation.state == "cancelled":
+        raise OperationCancelledError(
+            "operation was cancelled", operation_id=operation.operation_id
+        )
+    error = operation.error
+    if error is not None:
+        raise error
+    return operation.result
+
+
+async def _operation_input(
+    file: UploadFile | None,
+    artifact_id: str | None,
+    *,
+    default_filename: str | None = "upload",
+) -> dict[str, Any]:
+    if file is not None and artifact_id:
+        raise InvalidInputError("provide either a file or an artifact_id, not both")
+    if file is not None:
+        await _check_upload_stream(file)
+        return await run_blocking(
+            upload_identity, file, max_bytes=MAX_UPLOAD_BYTES, default_filename=default_filename
+        )
+    if artifact_id:
+        return artifact_identity(artifact_id)
+    raise InvalidInputError("a file or an artifact_id is required")
 
 
 def capabilities(request: Request) -> CapabilityRegistry:
@@ -110,7 +420,7 @@ def health() -> HealthResponse:
     tags=["health"],
 )
 def ready(request: Request, provider: str | None = None) -> JSONResponse:
-    from acessilia_toolbox.providers.storage import storage_ready
+    from acessilia_toolbox.providers.storage import storage_readiness
 
     checks = {"catalog": False, "structure": False, "storage": False}
     ready_provider = (os.getenv("TOOLBOX_READY_PROVIDER") or "docling").strip() or "docling"
@@ -154,15 +464,51 @@ def ready(request: Request, provider: str | None = None) -> JSONResponse:
             ready_provider,
             exc_info=True,
         )
+    storage_details = None
     try:
-        checks["storage"] = storage_ready(request.app.state.store)
+        storage_status = storage_readiness(request.app.state.store)
+        checks["storage"] = storage_status.ready
     except Exception:
         LOG.warning("readiness storage check failed", exc_info=True)
-    healthy = all(checks.values())
-    return JSONResponse(
-        {"status": "ready" if healthy else "unavailable", "checks": checks},
-        status_code=200 if healthy else 503,
+    else:
+        # Optional diagnostics must not change the observed write availability.
+        try:
+            storage_details = StorageReadinessDetails.model_validate(
+                storage_status, from_attributes=True
+            )
+        except Exception:
+            LOG.warning("readiness storage diagnosis validation failed", exc_info=True)
+    durable_ready = True
+    durable_target = getattr(request.app.state, "durable_operations", None)
+    if durable_target is not None:
+        from acessilia_toolbox.core.durable_operations import (
+            DurableStoreConfig,
+            check_durable_store_readiness,
+        )
+
+        try:
+            durable_status = (
+                check_durable_store_readiness(durable_target)
+                if isinstance(durable_target, DurableStoreConfig)
+                else durable_target.readiness()
+            )
+            durable_ready = durable_status.ready
+            if not durable_ready:
+                LOG.warning(
+                    "readiness durable operational store check failed: reason=%s detail=%s",
+                    durable_status.reason,
+                    durable_status.detail,
+                )
+        except Exception:
+            durable_ready = False
+            LOG.warning("readiness durable operational store check failed", exc_info=True)
+    healthy = all(checks.values()) and durable_ready
+    payload = ReadinessResponse(
+        status="ready" if healthy else "unavailable",
+        checks=ReadinessChecks(**checks),
+        storage=storage_details,
     )
+    return JSONResponse(payload.model_dump(mode="json"), status_code=200 if healthy else 503)
 
 
 @router.get("/capabilities", response_model=list[CapabilitySummary], tags=["capabilities"])
@@ -208,43 +554,224 @@ def _registered(registry: ProviderRegistry, capability_id: str) -> list[str]:
 
 @router.post(
     "/capabilities/{capability_id}:execute",
+    dependencies=[Depends(operational_authority)],
     response_model=ExecutionResponse,
     responses=UPLOAD_ERROR_RESPONSES,
     tags=["capabilities"],
 )
+@strict_parameter_form
 async def execute_capability(
     capability_id: str,
     runner: Annotated[CapabilityExecutor, Depends(executor)],
     request: Request,
+    response: Response,
     file: Annotated[UploadFile | None, File(description="Document to process")] = None,
     artifact_id: Annotated[str | None, Form(description="Stored input")] = None,
     provider: Annotated[str | None, Form()] = None,
-    parameters: Annotated[str | None, Form(description="JSON object")] = None,
+    parameters: Annotated[
+        str | None,
+        Form(
+            alias=PARAMETER_FIELD,
+            description=(
+                "Strict UTF-8 field in multipart or URL-encoded forms (only UTF-8 charsets); "
+                "JSON object with unique keys, "
+                "finite numbers, UTF-8 encodable decoded strings "
+                "and at most "
+                f"{MAX_PARAMETER_DEPTH} container levels"
+            ),
+        ),
+    ] = None,
     language: Annotated[str, Form()] = "pt-BR",
     version: Annotated[int | None, Form()] = None,
     no_cache: Annotated[bool, Form(description="Skip execution cache")] = False,
+    operation_id: Annotated[str | None, Header(alias=OPERATION_ID_HEADER)] = None,
+    task_id: Annotated[str | None, Header(alias=TASK_ID_HEADER)] = None,
+    attempt_id: Annotated[str | None, Header(alias=ATTEMPT_ID_HEADER)] = None,
+    expected_authority_id: Annotated[str | None, Header(alias=AUTHORITY_ID_EXPECTED_HEADER)] = None,
 ) -> ExecutionResponse:
-    slots = request.app.state.execution_slots
-    if not slots.acquire(blocking=False):
-        raise ProviderUnavailableError("execution capacity exhausted; retry later")
-    try:
-        with contextlib.ExitStack() as stack:
-            return await _execute_with_input(
-                runner, stack, capability_id, file, artifact_id, provider, parameters,
-                language, version, no_cache,
+    durable = durable_store(request)
+    if operation_id is not None and durable is not None:
+        try:
+            result = await _execute_capability_durable(
+                request,
+                runner,
+                capability_id,
+                file=file,
+                artifact_id=artifact_id,
+                provider=provider,
+                parameters=parameters,
+                language=language,
+                version=version,
+                no_cache=no_cache,
+                operation_id=operation_id,
+                task_id=task_id,
+                expected_authority_id=request.state.expected_authority_id,
             )
+        except OperationConflictError as exc:
+            if request.headers.get(OPERATIONS_PROFILE_HEADER) == OPERATIONS_PROFILE:
+                raise
+            raise InvalidInputError(exc.message) from None
+        response.headers[AUTHORITY_ID_HEADER] = durable.authority_id
+        return result
+    slots = request.app.state.execution_slots
+    operation, owner = _begin_operation(
+        request,
+        capability_id=capability_id,
+        operation_id=operation_id,
+        task_id=task_id,
+        attempt_id=attempt_id,
+    )
+    if owner and not slots.acquire(blocking=False):
+        error = ProviderUnavailableError("execution capacity exhausted; retry later")
+        _release_operation(request, operation, error)
+        raise error
+    execution_started = False
+    admission = contextlib.ExitStack()
+    try:
+        if operation is not None and not owner:
+            admission.enter_context(operations(request).joining(operation))
+        validate_parameter_wire(request)
+        parsed = _parse_parameters(parameters)
+        if operation is not None:
+            with operations(request).preparing():
+                source = await _operation_input(file, artifact_id)
+                fingerprint, provider, version = execution_binding(
+                    capabilities(request),
+                    providers(request),
+                    capability_id=capability_id,
+                    provider_id=provider,
+                    capability_version=version,
+                    source=source,
+                    parameters=parsed,
+                    language=language,
+                    no_cache=no_cache,
+                )
+            if not owner:
+                return cast(
+                    ExecutionResponse, await _join_operation(operation, request, fingerprint)
+                )
+            ensure_not_cancelled(operation)
+            operations(request).bind_request(operation, fingerprint)
+        with contextlib.ExitStack() as stack:
+            payload, filename, media_type = await _execution_input(
+                runner,
+                stack,
+                file,
+                artifact_id,
+                capability_id=capability_id,
+                upload_checked=operation is not None,
+            )
+            ensure_not_cancelled(operation)
+            execution_started = True
+            result = await _execute_prepared(
+                runner,
+                capability_id,
+                payload,
+                filename,
+                media_type,
+                provider,
+                parsed,
+                language,
+                version,
+                no_cache,
+                operation=operation,
+            )
+        ensure_not_cancelled(operation)
+        if operation is not None:
+            # The owner keeps its execution slot until snapshot work drains.
+            # This bounds serialization concurrency without blocking the loop.
+            await run_blocking(_commit_success, request, operation, result)
+        return result
+    except BaseException as exc:
+        if owner:
+            _record_failure(request, operation, exc, execution_started=execution_started)
+        raise
     finally:
-        slots.release()
+        admission.close()
+        if owner:
+            slots.release()
 
 
-async def _execute_with_input(
-    runner: CapabilityExecutor, stack: contextlib.ExitStack, capability_id: str,
-    file: UploadFile | None, artifact_id: str | None, provider: str | None,
-    parameters: str | None, language: str, version: int | None, no_cache: bool,
+async def _execute_capability_durable(
+    request: Request,
+    runner: CapabilityExecutor,
+    capability_id: str,
+    *,
+    file: UploadFile | None,
+    artifact_id: str | None,
+    provider: str | None,
+    parameters: str | None,
+    language: str,
+    version: int | None,
+    no_cache: bool,
+    operation_id: str,
+    task_id: str | None,
+    expected_authority_id: str | None,
 ) -> ExecutionResponse:
+    """Admission/execution/cancellation driven by the durable store (#255).
+
+    Mirrors the legacy owner path's input resolution (``_operation_input``,
+    ``_execution_input``) exactly, but delegates identity, idempotent replay,
+    ownership and terminal commit to ``DurableOperationStore`` instead of
+    ``OperationRegistry``: see ``acessilia_toolbox.api.durable_wiring``.
+    """
+    durable = durable_store(request)
+    assert durable is not None  # caller already checked
+    bound_task_id = validate_identifier(task_id, "task_id")
+    validate_parameter_wire(request)
+    parsed = _parse_parameters(parameters)
+    manifest = capabilities(request).get(capability_id, version)
+    descriptor = providers(request).resolve(manifest.id, provider)
+    source = await _operation_input(file, artifact_id)
+    with contextlib.ExitStack() as stack:
+
+        async def prepare_input() -> tuple[bytes | BinaryIO, str, str]:
+            return await _execution_input(
+                runner,
+                stack,
+                file,
+                artifact_id,
+                capability_id=capability_id,
+                upload_checked=True,
+            )
+
+        return await admit_and_run(
+            durable=durable,
+            runner=runner,
+            slots=request.app.state.execution_slots,
+            max_physical_concurrency=request.app.state.max_concurrent_executions,
+            capability_id=capability_id,
+            provider_id=descriptor.id,
+            capability_version=manifest.version,
+            contract_binding={
+                **manifest.binding_data(),
+                **({"uploaded_input": dict(source)} if source.get("kind") != "artifact" else {}),
+            },
+            provider_binding=descriptor.model_dump(mode="json"),
+            operation_id=operation_id,
+            task_id=bound_task_id,
+            source=source,
+            prepare_input=prepare_input,
+            parameters=parsed,
+            language=language,
+            no_cache=no_cache,
+            expected_authority_id=expected_authority_id,
+        )
+
+
+async def _execution_input(
+    runner: CapabilityExecutor,
+    stack: contextlib.ExitStack,
+    file: UploadFile | None,
+    artifact_id: str | None,
+    *,
+    capability_id: str,
+    upload_checked: bool = False,
+) -> tuple[bytes | BinaryIO, str, str]:
     payload: bytes | BinaryIO
     if file is not None and not artifact_id:
-        await _check_upload_stream(file)
+        if not upload_checked:
+            await _check_upload_stream(file)
         payload, filename, media_type = (
             file.file,
             file.filename or "upload",
@@ -252,7 +779,7 @@ async def _execute_with_input(
         )
     elif artifact_id and file is None:
         payload = stack.enter_context(tempfile.TemporaryFile())  # noqa: SIM115
-        ref = await run_in_threadpool(
+        ref = await run_blocking(
             runner.retrieve_artifact_to, artifact_id, payload, max_bytes=MAX_UPLOAD_BYTES
         )
         filename, media_type = ref.filename or "artifact", ref.media_type
@@ -262,8 +789,25 @@ async def _execute_with_input(
         raise InvalidInputError(
             f"upload exceeds {MAX_UPLOAD_BYTES} bytes", capability=capability_id
         )
+    return payload, filename, media_type
 
-    result = await run_in_threadpool(
+
+async def _execute_prepared(
+    runner: CapabilityExecutor,
+    capability_id: str,
+    payload: bytes | BinaryIO,
+    filename: str,
+    media_type: str,
+    provider: str | None,
+    parameters: Mapping[str, Any],
+    language: str,
+    version: int | None,
+    no_cache: bool,
+    *,
+    operation: Operation | None = None,
+) -> ExecutionResponse:
+
+    result = await run_blocking(
         runner.execute,
         capability_id,
         payload,
@@ -271,9 +815,10 @@ async def _execute_with_input(
         media_type=media_type,
         provider_id=provider,
         capability_version=version,
-        parameters=_parse_parameters(parameters),
+        parameters=parameters,
         language=language,
         no_cache=no_cache,
+        operation=operation,
     )
     return ExecutionResponse(
         status=result.status,
@@ -282,6 +827,71 @@ async def _execute_with_input(
         artifacts=result.artifacts,
         document=result.document,
         provenance=result.provenance,
+    )
+
+
+@router.post(
+    "/operations/{operation_id}:cancel",
+    dependencies=[Depends(operational_authority)],
+    response_model=OperationCancelResponse,
+    responses=ERROR_RESPONSES,
+    tags=["operations"],
+)
+def cancel_operation(
+    operation_id: str,
+    request: Request,
+    response: Response,
+    task_id: Annotated[str | None, Header(alias=TASK_ID_HEADER)] = None,
+    expected_authority_id: Annotated[str | None, Header(alias=AUTHORITY_ID_EXPECTED_HEADER)] = None,
+) -> OperationCancelResponse:
+    """Request cancellation; never claim the provider stopped computing.
+
+    ``cancel_requested`` is an acknowledgment, not confirmation.  The original
+    execution reports ``cancelled`` when cancellation wins the terminal
+    transition. Already-started artifact/cache writes may remain; an existing
+    successful or failed terminal outcome is left intact.
+    """
+    durable = durable_store(request)
+    if durable is not None:
+        result = cancel_via_durable_store(
+            durable,
+            operation_id,
+            task_id=validate_identifier(task_id, "task_id"),
+            expected_authority_id=request.state.expected_authority_id,
+        )
+        response.headers[AUTHORITY_ID_HEADER] = durable.authority_id
+        if request.headers.get(OPERATIONS_PROFILE_HEADER) == OPERATIONS_PROFILE:
+            record = durable.get_operation(
+                operation_id,
+                task_id=validate_identifier(task_id, "task_id"),
+                expected_authority_id=request.state.expected_authority_id,
+            )
+            return JSONResponse(  # type: ignore[return-value]
+                content={
+                    key: value
+                    for key, value in status_payload(record).items()
+                    if key
+                    in {
+                        "contract_version",
+                        "authority_id",
+                        "operation_id",
+                        "state",
+                        "cancel_requested",
+                        "terminal",
+                        "physical_execution",
+                    }
+                },
+                headers={AUTHORITY_ID_HEADER: record.authority_id},
+            )
+        return result
+    try:
+        operation = operations(request).cancel(operation_id, task_id=task_id)
+    except OperationNotFoundError:
+        raise
+    return OperationCancelResponse(
+        operation_id=operation.operation_id,
+        state=operation.state,
+        cancel_requested=operation.cancel_requested,
     )
 
 
@@ -295,26 +905,76 @@ async def store_artifact(
     runner: Annotated[CapabilityExecutor, Depends(executor)],
     file: Annotated[UploadFile, File(description="Content to store")],
     request: Request,
+    operation_id: Annotated[str | None, Header(alias=OPERATION_ID_HEADER)] = None,
+    task_id: Annotated[str | None, Header(alias=TASK_ID_HEADER)] = None,
+    attempt_id: Annotated[str | None, Header(alias=ATTEMPT_ID_HEADER)] = None,
 ) -> ArtifactReference:
     """Store the upload; return ``artifact/reference@1``, as ``artifact.store`` declares.
 
     The stored record (with ``uri`` and ``filename``) stays readable on
     ``GET /v1/artifacts/{id}/metadata``.
     """
+    if operation_id is not None and durable_store(request) is not None:
+        raise OperationAuthorityUnavailableError(
+            "identified artifact uploads are unsupported by the durable REST pilot; "
+            "upload input without operation headers before identified capability execution",
+            admission_committed=False,
+            refusal_stage="pre_admission",
+        )
     slots = request.app.state.execution_slots
-    if not slots.acquire(blocking=False):
-        raise ProviderUnavailableError("execution capacity exhausted")
+    operation, owner = _begin_operation(
+        request,
+        capability_id="artifact.store",
+        operation_id=operation_id,
+        task_id=task_id,
+        attempt_id=attempt_id,
+    )
+    if owner and not slots.acquire(blocking=False):
+        error = ProviderUnavailableError("execution capacity exhausted")
+        _release_operation(request, operation, error)
+        raise error
+    execution_started = False
+    admission = contextlib.ExitStack()
     try:
-        await _check_upload_stream(file)
-        stored = await run_in_threadpool(
+        if operation is not None and not owner:
+            admission.enter_context(operations(request).joining(operation))
+        if operation is not None:
+            with operations(request).preparing():
+                source = await _operation_input(file, None, default_filename=None)
+                fingerprint = request_fingerprint({"route": "artifact.store", "input": source})
+            if not owner:
+                return cast(
+                    ArtifactReference, await _join_operation(operation, request, fingerprint)
+                )
+            ensure_not_cancelled(operation)
+            operations(request).bind_request(operation, fingerprint)
+        else:
+            await _check_upload_stream(file)
+        # A cancel observed before the store starts writes nothing. One that
+        # arrives while the store runs cannot be undone: artifacts are
+        # content-addressed and shared by every upload of the same bytes, so
+        # the object is kept and only the reference is withheld.
+        ensure_not_cancelled(operation)
+        execution_started = True
+        stored = await run_blocking(
             runner.store_artifact_stream,
             file.file,
             media_type=file.content_type or "application/octet-stream",
             filename=file.filename,
         )
-        return reference_of(stored)
+        reference = reference_of(stored)
+        ensure_not_cancelled(operation)
+        if operation is not None:
+            await run_blocking(_commit_success, request, operation, reference)
+        return reference
+    except BaseException as exc:
+        if owner:
+            _record_failure(request, operation, exc, execution_started=execution_started)
+        raise
     finally:
-        slots.release()
+        admission.close()
+        if owner:
+            slots.release()
 
 
 @router.get("/artifacts/{artifact_id}", responses=ERROR_RESPONSES, tags=["artifacts"])
@@ -377,34 +1037,22 @@ def provider_health(
     return create_adapter(registry.get(provider_id)).health()
 
 
-def _parse_parameters(raw: str | None) -> dict[str, Any]:
-    if not raw:
-        return {}
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise InvalidInputError(f"parameters must be valid JSON: {exc}") from exc
-    if not isinstance(parsed, dict):
-        raise InvalidInputError("parameters must be a JSON object")
-    return parsed
-
-
 async def _check_upload_stream(file: UploadFile) -> None:
     if file.size is not None:
         if file.size > MAX_UPLOAD_BYTES:
             raise UploadTooLargeError(f"upload exceeds {MAX_UPLOAD_BYTES} bytes")
         if not file.size:
             raise InvalidInputError("empty payload")
-        await file.seek(0)
+        await run_blocking(file.file.seek, 0)
         return
     size = 0
-    while chunk := await file.read(1024 * 1024):
+    while chunk := await run_blocking(file.file.read, 1024 * 1024):
         size += len(chunk)
         if size > MAX_UPLOAD_BYTES:
             raise UploadTooLargeError(f"upload exceeds {MAX_UPLOAD_BYTES} bytes")
     if not size:
         raise InvalidInputError("empty payload")
-    await file.seek(0)
+    await run_blocking(file.file.seek, 0)
 
 
 async def _read_upload(file: UploadFile) -> bytes:
@@ -460,6 +1108,7 @@ def _resolve_dataset_provider(
             runner.execute(
                 "dataset.describe",
                 b"{}",
+                capability_version=DATASET_REST_BINDINGS["dataset.describe"].capability_version,
                 filename="query.json",
                 media_type="application/json",
                 provider_id=provider_id,
@@ -472,7 +1121,11 @@ def _resolve_dataset_provider(
     raise DatasetNotFoundError(f"unknown dataset '{dataset_id}'", dataset=dataset_id)
 
 
-@dataset_router.get("", response_model=list[dict[str, Any]])
+@dataset_router.get(
+    "",
+    response_model=list[dict[str, Any]],
+    openapi_extra=DATASET_REST_BINDINGS["dataset.list"].openapi(),
+)
 def list_datasets(
     runner: Annotated[CapabilityExecutor, Depends(executor)],
     providers: Annotated[ProviderRegistry, Depends(providers)],
@@ -484,6 +1137,7 @@ def list_datasets(
         result = runner.execute(
             "dataset.list",
             b"{}",
+            capability_version=DATASET_REST_BINDINGS["dataset.list"].capability_version,
             filename="query.json",
             media_type="application/json",
             provider_id=provider_id,
@@ -495,7 +1149,11 @@ def list_datasets(
     return datasets
 
 
-@dataset_router.get("/{dataset_id}", response_model=dict[str, Any])
+@dataset_router.get(
+    "/{dataset_id}",
+    response_model=dict[str, Any],
+    openapi_extra=DATASET_REST_BINDINGS["dataset.describe"].openapi(),
+)
 def describe_dataset(
     dataset_id: str,
     runner: Annotated[CapabilityExecutor, Depends(executor)],
@@ -507,6 +1165,7 @@ def describe_dataset(
     result = runner.execute(
         "dataset.describe",
         b"{}",
+        capability_version=DATASET_REST_BINDINGS["dataset.describe"].capability_version,
         filename="query.json",
         media_type="application/json",
         provider_id=provider_id,
@@ -515,7 +1174,11 @@ def describe_dataset(
     return result.document  # type: ignore[no-any-return]
 
 
-@dataset_router.get("/{dataset_id}/splits", response_model=list[dict[str, Any]])
+@dataset_router.get(
+    "/{dataset_id}/splits",
+    response_model=list[dict[str, Any]],
+    openapi_extra=DATASET_REST_BINDINGS["dataset.list_splits"].openapi(),
+)
 def list_dataset_splits(
     dataset_id: str,
     runner: Annotated[CapabilityExecutor, Depends(executor)],
@@ -527,6 +1190,7 @@ def list_dataset_splits(
     result = runner.execute(
         "dataset.list_splits",
         b"{}",
+        capability_version=DATASET_REST_BINDINGS["dataset.list_splits"].capability_version,
         filename="query.json",
         media_type="application/json",
         provider_id=provider_id,
@@ -535,7 +1199,11 @@ def list_dataset_splits(
     return result.document  # type: ignore[no-any-return]
 
 
-@dataset_router.get("/{dataset_id}/splits/{split}/items", response_model=list[dict[str, Any]])
+@dataset_router.get(
+    "/{dataset_id}/splits/{split}/items",
+    response_model=list[dict[str, Any]],
+    openapi_extra=DATASET_REST_BINDINGS["dataset.list_items"].openapi(),
+)
 def list_dataset_items(
     dataset_id: str,
     split: str,
@@ -550,6 +1218,7 @@ def list_dataset_items(
     result = runner.execute(
         "dataset.list_items",
         b"{}",
+        capability_version=DATASET_REST_BINDINGS["dataset.list_items"].capability_version,
         filename="query.json",
         media_type="application/json",
         provider_id=provider_id,
@@ -567,6 +1236,7 @@ def list_dataset_items(
 @dataset_router.get(
     "/{dataset_id}/splits/{split}/items/{item_id}",
     response_model=dict[str, Any],
+    openapi_extra=DATASET_REST_BINDINGS["dataset.get_item"].openapi(),
 )
 def get_dataset_item(
     dataset_id: str,
@@ -581,6 +1251,7 @@ def get_dataset_item(
     result = runner.execute(
         "dataset.get_item",
         b"{}",
+        capability_version=DATASET_REST_BINDINGS["dataset.get_item"].capability_version,
         filename="query.json",
         media_type="application/json",
         provider_id=provider_id,
@@ -596,9 +1267,14 @@ def get_dataset_item(
 
 @dataset_router.get(
     "/{dataset_id}/splits/{split}/items/{item_id}/artifacts/{path:path}",
+    response_class=Response,
+    openapi_extra=DATASET_REST_BINDINGS["dataset.get_artifact"].openapi(),
     responses={
         200: {
             "description": "Raw dataset artifact bytes",
+            "content": {
+                "application/octet-stream": {"schema": {"type": "string", "format": "binary"}},
+            },
             "headers": {
                 "X-Dataset-Revision": {
                     "description": "Immutable commit SHA used to retrieve the artifact",
@@ -626,6 +1302,7 @@ def get_dataset_artifact(
     result = runner.execute(
         "dataset.get_artifact",
         b"{}",
+        capability_version=DATASET_REST_BINDINGS["dataset.get_artifact"].capability_version,
         filename="query.json",
         media_type="application/json",
         provider_id=provider_id,
@@ -651,6 +1328,7 @@ def get_dataset_artifact(
 @dataset_router.get(
     "/{dataset_id}/splits/{split}/sample",
     response_model=list[dict[str, Any]],
+    openapi_extra=DATASET_REST_BINDINGS["dataset.sample"].openapi(),
 )
 def sample_dataset(
     dataset_id: str,
@@ -665,6 +1343,7 @@ def sample_dataset(
     result = runner.execute(
         "dataset.sample",
         b"{}",
+        capability_version=DATASET_REST_BINDINGS["dataset.sample"].capability_version,
         filename="query.json",
         media_type="application/json",
         provider_id=provider_id,
@@ -676,6 +1355,7 @@ def sample_dataset(
 @dataset_router.post(
     "/{dataset_id}/sync",
     response_model=list[dict[str, Any]],
+    openapi_extra=DATASET_REST_BINDINGS["dataset.sync"].openapi(),
 )
 def sync_dataset(
     dataset_id: str,
@@ -692,6 +1372,7 @@ def sync_dataset(
     result = runner.execute(
         "dataset.sync",
         b"{}",
+        capability_version=DATASET_REST_BINDINGS["dataset.sync"].capability_version,
         filename="query.json",
         media_type="application/json",
         provider_id=provider_id,

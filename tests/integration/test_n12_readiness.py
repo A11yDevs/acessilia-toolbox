@@ -3,45 +3,19 @@
 from datetime import UTC, datetime
 
 import pytest
+from tests.fixtures.storage import s3_store as primary
 from tests.integration.test_artifacts_api import client as client_fixture
 from tests.integration.test_artifacts_api import store as store_fixture
-from tests.unit.test_artifact_storage import FakeS3Client
 
 from acessilia_toolbox.core.provider import ProviderHealth
 from acessilia_toolbox.providers import storage
 from acessilia_toolbox.providers.storage import (
     FailoverArtifactStore,
-    S3ArtifactStore,
     storage_ready,
 )
 
 client = client_fixture
 store = store_fixture
-
-
-class PermissionS3(FakeS3Client):
-    writable = True
-
-    def head_bucket(self, **kwargs):
-        return {}
-
-    def put_object(self, **kwargs):
-        if not self.writable:
-            error = Exception("read-only policy")
-            error.response = {"Error": {"Code": "AccessDenied"}}
-            raise error
-        if kwargs.get("IfNoneMatch") == "*" and kwargs["Key"] in self.objects:
-            error = Exception("already exists")
-            error.response = {"Error": {"Code": "PreconditionFailed"}}
-            raise error
-        return super().put_object(**kwargs)
-
-
-def primary():
-    store = object.__new__(S3ArtifactStore)
-    store.bucket = "fixture"
-    store._client = PermissionS3()
-    return store
 
 
 @pytest.mark.parametrize("writable", [True, False])
@@ -62,7 +36,7 @@ def test_readiness_matches_s3_upload_permissions(client, monkeypatch, writable):
     )
     assert ready.status_code == (200 if writable else 503)
     assert ready.json()["checks"]["storage"] is writable
-    assert upload.status_code == (200 if writable else 503)
+    assert upload.status_code == (200 if writable else 500)
 
 
 def test_s3_probe_does_not_accumulate_objects_or_change_existing_metadata():
@@ -78,22 +52,32 @@ def test_s3_probe_does_not_accumulate_objects_or_change_existing_metadata():
 def test_s3_probe_caches_results_then_rechecks_permissions(monkeypatch, caplog):
     store = primary()
     clock = [100.0]
-    monkeypatch.setattr(storage.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(storage, "_monotonic", lambda: clock[0])
     assert storage_ready(store)
     store._client.writable = False
     clock[0] += 4.9
     assert storage_ready(store)
     clock[0] += 0.1
     assert not storage_ready(store)
-    assert "storage readiness probe failed" in caplog.text
-    assert "read-only policy" in caplog.text
+    classified = [
+        record.getMessage()
+        for record in caplog.records
+        if "object storage " in record.getMessage() and "kind=" in record.getMessage()
+    ]
+    assert len(classified) == 1
+    assert "object storage write failed" in classified[0]
+    assert "kind=configuration" in classified[0]
+    assert "storage readiness probe failed" not in caplog.text
+    assert "read-only policy" not in caplog.text
+    assert "AccessDenied" in caplog.text
     store._client.writable = True
     assert not storage_ready(store)
     clock[0] += 5.0
     assert storage_ready(store)
 
 
-def test_readiness_keeps_existing_fallback_policy(store):
+@pytest.mark.parametrize("mode, expected", [("disabled", False), ("local", True), ("shared", True)])
+def test_readiness_respects_fallback_write_policy(store, mode, expected):
     s3 = primary()
-    s3._client.writable = False
-    assert storage_ready(FailoverArtifactStore(s3, store))
+    s3._client.available = False
+    assert storage_ready(FailoverArtifactStore(s3, store, fallback_mode=mode)) is expected

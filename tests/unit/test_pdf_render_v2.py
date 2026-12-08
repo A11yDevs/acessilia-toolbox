@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+from io import BytesIO
 from pathlib import Path
 
 import fitz
@@ -240,18 +241,23 @@ def _executor(tmp_path: Path) -> tuple[CapabilityExecutor, FilesystemArtifactSto
     return executor, store
 
 
-def test_version_2_is_the_default_and_stores_the_png(tmp_path):
+@pytest.mark.parametrize("streamed", [False, True], ids=["bytes", "stream"])
+def test_version_2_is_the_default_and_stores_the_png(tmp_path: Path, streamed: bool) -> None:
     executor, store = _executor(tmp_path)
+    source = _pdf()
+    payload = BytesIO(source) if streamed else source
 
     result = executor.execute(
         "pdf.render",
-        _pdf(),
+        payload,
         filename="doc.pdf",
         media_type="application/pdf",
         parameters={"page_number": 1, "dpi": 72},
     )
 
     assert result.provenance.capability_version == 2
+    if isinstance(payload, BytesIO):
+        assert not payload.closed
     [png_ref] = [ref for ref in result.artifacts if ref.media_type == "image/png"]
     assert png_ref.artifact_id == result.document["artifact_id"]
     assert store.get(png_ref.artifact_id).startswith(b"\x89PNG")

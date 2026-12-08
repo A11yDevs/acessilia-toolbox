@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:a11y-devs:schema:fusion-candidate-request:1.0.0",
+  "$defs": {
+    "FusionContext": {
+      "additionalProperties": false,
+      "properties": {
+        "document_id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Document Id",
+          "type": "string"
+        },
+        "revision": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Revision",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "mono",
+            "dual"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "strategy": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Strategy",
+          "type": "string"
+        },
+        "input_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Input Digest",
+          "type": "string"
+        }
+      },
+      "required": [
+        "document_id",
+        "revision",
+        "mode",
+        "strategy",
+        "input_digest"
+      ],
+      "title": "FusionContext",
+      "type": "object"
+    },
+    "SourceArtifact": {
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Provider",
+          "type": "string"
+        },
+        "structure": {
+          "additionalProperties": true,
+          "title": "Structure",
+          "type": "object"
+        }
+      },
+      "required": [
+        "provider",
+        "structure"
+      ],
+      "title": "SourceArtifact",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "contract": {
+      "const": "fusion-candidate@1",
+      "title": "Contract",
+      "type": "string"
+    },
+    "context": {
+      "$ref": "#/$defs/FusionContext"
+    },
+    "primary": {
+      "$ref": "#/$defs/SourceArtifact"
+    },
+    "secondary": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SourceArtifact"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "required": [
+    "contract",
+    "context",
+    "primary"
+  ],
+  "title": "FusionRequest",
+  "type": "object"
+}

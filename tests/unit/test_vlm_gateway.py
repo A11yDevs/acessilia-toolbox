@@ -299,7 +299,7 @@ def test_rejects_unknown_models_and_bodies(monkeypatch) -> None:
 
 
 def test_rejects_a_provider_that_is_not_an_openai_compatible_vlm(monkeypatch) -> None:
-    text = ProviderDescriptor(id="pure-text", capabilities=["text.normalize"])
+    text = ProviderDescriptor(id="pure-text", version="1.0.0", capabilities=["text.normalize"])
     app = app_with(lambda _: httpx.Response(200, json=ANSWER), monkeypatch, extra=(text,))
 
     response = asyncio.run(post(app, {**CHAT, "model": "pure-text"}))
@@ -490,7 +490,7 @@ def test_vlm_health_reports_the_vlm_providers(monkeypatch, server_status, status
         seen.append(request)
         return httpx.Response(server_status, json={"status": "ok"})
 
-    text = ProviderDescriptor(id="pure-text", capabilities=["text.normalize"])
+    text = ProviderDescriptor(id="pure-text", version="1.0.0", capabilities=["text.normalize"])
     response = asyncio.run(get(app_with(handler, monkeypatch, extra=(text,)), "/v1/vlm/health"))
 
     assert response.status_code == status

@@ -1,0 +1,64 @@
+{
+  "cases": [
+    {
+      "name": "recognized",
+      "region": "valid_png",
+      "media_type": "image/png",
+      "scale": 2.0,
+      "page": 3,
+      "bbox": [10.0, 20.0, 220.0, 120.0],
+      "found": true,
+      "document": {
+        "latex": "x^2 + 1",
+        "confidence": 0.98,
+        "page": 3,
+        "bbox": [10.0, 20.0, 220.0, 120.0]
+      },
+      "outcome": "recognized"
+    },
+    {
+      "name": "legitimate_absence",
+      "region": "valid_png",
+      "media_type": "image/png",
+      "scale": 1.0,
+      "page": 5,
+      "bbox": [0.0, 0.0, 50.0, 50.0],
+      "found": false,
+      "document": null,
+      "outcome": "legitimate_absence"
+    },
+    {
+      "name": "recognized_tiff",
+      "region": "valid_tiff",
+      "media_type": "image/tiff",
+      "scale": 1.0,
+      "page": 6,
+      "bbox": [0.0, 0.0, 60.0, 60.0],
+      "found": true,
+      "document": {"latex": "a^2 + b^2 = c^2"},
+      "outcome": "recognized"
+    },
+    {
+      "name": "invalid_output_empty_latex",
+      "region": "valid_jpeg",
+      "media_type": "image/jpeg",
+      "scale": 1.5,
+      "page": 1,
+      "bbox": [1.0, 1.0, 2.0, 2.0],
+      "found": true,
+      "document": {"latex": ""},
+      "outcome": "error:provider_output_invalid"
+    },
+    {
+      "name": "invalid_output_unknown_field",
+      "region": "valid_jpeg",
+      "media_type": "image/jpeg",
+      "scale": 1.5,
+      "page": 2,
+      "bbox": [1.0, 1.0, 2.0, 2.0],
+      "found": true,
+      "document": {"latex": "y = mx + b", "engine": "unapproved"},
+      "outcome": "error:provider_output_invalid"
+    }
+  ]
+}

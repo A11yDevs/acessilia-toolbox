@@ -1,0 +1,37 @@
+id: document.fusion.candidate
+version: 1
+description: >-
+  Compose a mono- or dual-source fusion candidate from already-extracted
+  primary and optional secondary document structure (pages and elements),
+  under an opaque named strategy (currently only "default"). Mono returns a
+  degraded single-source candidate; dual returns the actual merged document
+  from Docstruct's fusion library, with per-page evidence and stats. The
+  candidate is never adopted here: the primary (or already routed) result
+  stays authoritative, and a separately authorized step decides consumption
+  (A11yDevs/acessilia#804).
+
+input:
+  schema: artifact/fusion-candidate-request@1
+  media_types:
+    - application/json
+
+output:
+  schema: artifact/fusion-candidate-result@1
+  media_types:
+    - application/json
+
+execution:
+  deterministic: true
+  idempotent: true
+  cacheable: true
+  timeout_hint_seconds: 60
+
+semantics:
+  requires:
+    - structured
+  produces:
+    - fusion_candidate_available
+
+providers:
+  - id: docstruct-fusion
+    version: "1.0.0+"

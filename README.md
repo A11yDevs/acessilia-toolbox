@@ -199,6 +199,7 @@ flowchart TB
 | `pdf.split`, `pdf.render` (v1, v2), `document.text.spans` | pymupdf-pdf (in-process) | ✅ |
 | `math.recognize` | docling-math, rapid-latex-ocr, pp-formulanet | ✅ |
 | `math.convert`, `math.verbalize` | math-speech (MathJax + MathCAT sidecar) | ✅ |
+| `audio.synthesize` | edge-tts (in-process), piper-tts (sidecar) | ✅ |
 | `media.inspect` | pure-media-inspect (in-process, optional `media` extra) | ✅ |
 | `music.omr` | homr (in-process, local installs only), audiveris (sidecar) | ✅ |
 | `image.page.orient` | rapidocr-orient (sidecar, optional) | ✅ |
@@ -210,6 +211,9 @@ flowchart TB
 | `chem.convert` | pure-chem (in-process, mhchem) | ✅ |
 | `code.normalize` | pure-code (in-process) | ✅ |
 | `text.postprocess` | pure-text (in-process) | ✅ |
+| [`document.text.normalize@1`](docs/text-normalization.md) | docstruct-text (bounded batch, in-process Docstruct) | ✅ |
+| [`document.text.guard_repetition@1`](docs/text-repetition-guard.md) | docstruct-repetition (bounded batch, in-process Docstruct); deprecated, no known consumer in the Core (#194) | ⚠️ |
+| [`document.fusion.candidate@1`](docs/fusion-candidate-f1b.md) | docstruct-fusion (bounded mono/dual composition, in-process Docstruct); candidate only, never adopted; no Core consumer yet (acessilia#804) | ✅ |
 | `accessibility.mark` | pure-accessibility (in-process) | ✅ |
 | `dataset.*` | dataset-github, dataset-huggingface (in-process, optional) | ✅ |
 | `artifact.store` / `artifact.retrieve` | minio (primary), filesystem (failover), optional | ✅ |

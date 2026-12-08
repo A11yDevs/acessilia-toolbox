@@ -572,3 +572,110 @@ def test_v4_manifest_uses_converted_geometry_and_full_content(tmp_path: Path) ->
     formula = next(element for element in manifest.elements if element.type == "formula")
     assert formula.text == "E = mc^2"
     assert all(element.type != "unknown" for element in manifest.elements)
+
+
+def test_mineru_structure_extract_omits_formula_latex_by_default_and_reports_options(
+    tmp_path: Path,
+) -> None:
+    """#169: keep document.structure.extract structural and report effective options."""
+    from acessilia_toolbox.core.normalization.builder import build_processing_manifest
+
+    adapter = MineruProvider(descriptor(config={"tier": "basic", "ocr_mode": "txt"}))
+    transport = httpx.MockTransport(parse_handler)
+    adapter._client = lambda timeout=None: httpx.Client(  # type: ignore[method-assign]
+        transport=transport, base_url=adapter.base_url
+    )
+
+    extraction = extract(adapter)
+    assert extraction.configuration["tier"] == "basic"
+    assert extraction.configuration["ocr_mode"] == "txt"
+    assert extraction.configuration["formula_enable"] is False
+    assert extraction.configuration["table_enable"] is True
+    assert extraction.version_verified is True
+    assert len(extraction.document.formulas) == 1
+    assert extraction.document.formulas[0].latex is None
+    assert extraction.document.formulas[0].text == ""
+    assert extraction.document.tables[0].html == "<table><tr><td>2025</td></tr></table>"
+
+    source = tmp_path / "doc.pdf"
+    source.write_bytes(b"%PDF-test")
+    manifest = build_processing_manifest(source, extraction)
+    formula = next(element for element in manifest.elements if element.type == "formula")
+    assert formula.text is None
+    assert formula.provenance[0].bbox is not None
+    assert manifest.extractor.configuration["formula_enable"] is False
+    assert manifest.extractor.configuration["ocr_mode"] == "txt"
+    # Documented exception: inline equation spans inside prose paragraphs stay
+    # intact because DocVortex does not provide standalone crop geometry for them.
+    paragraph = next(
+        element
+        for element in manifest.elements
+        if element.type == "paragraph" and (element.text or "").startswith("Use ")
+    )
+    assert paragraph.text == "Use x^2 and print(x) linked text"
+
+
+def test_mineru_sibling_layout_and_ocr_retain_formula_content_by_default() -> None:
+    """P1-06: layout and OCR capabilities keep formula text/preview unchanged."""
+    layout_extraction = extract(provider_with(parse_handler, "mineru-layout"))
+    assert layout_extraction.configuration["formula_enable"] is True
+    formula_region = next(
+        region
+        for region in layout_extraction.configuration["layout_regions"]
+        if region["type"] == "formula"
+    )
+    assert formula_region["text_preview"] == "E = mc^2"
+
+    ocr_extraction = extract(provider_with(parse_handler, "mineru-ocr"), lang="pt")
+    assert ocr_extraction.configuration["formula_enable"] is True
+    assert "E = mc^2" in ocr_extraction.configuration["full_text"]
+
+
+def test_mineru_formula_enable_override_retains_latex_and_validates_types() -> None:
+    from acessilia_toolbox.core.errors import InvalidInputError
+
+    extraction = extract(provider_with(parse_handler), formula_enable=True, ocr_mode="ocr")
+    assert extraction.configuration["formula_enable"] is True
+    assert extraction.configuration["ocr_mode"] == "ocr"
+    assert extraction.document.formulas[0].latex == "E = mc^2"
+
+    with pytest.raises(InvalidInputError, match="formula_enable"):
+        extract(provider_with(parse_handler), formula_enable="yes")
+    with pytest.raises(InvalidInputError, match="table_enable"):
+        extract(provider_with(parse_handler), table_enable=False)
+    with pytest.raises(InvalidInputError, match="start_page_id"):
+        extract(provider_with(parse_handler), start_page_id="abc")
+    with pytest.raises(InvalidInputError, match="end_page_id"):
+        extract(provider_with(parse_handler), end_page_id=True)
+
+
+def test_mineru_descriptor_config_changes_executor_cache_key() -> None:
+    from acessilia_toolbox.core.capability import CapabilityRegistry
+    from acessilia_toolbox.core.executor import CapabilityExecutor
+    from acessilia_toolbox.core.provider import ProviderRegistry
+
+    root = Path(__file__).resolve().parents[2]
+    caps = CapabilityRegistry.from_directory(root / "capabilities")
+
+    def run_with_config(cfg: dict[str, object]) -> str:
+        desc = descriptor(config=cfg)
+        adapter = MineruProvider(desc)
+        transport = httpx.MockTransport(parse_handler)
+        adapter._client = lambda timeout=None: httpx.Client(  # type: ignore[method-assign]
+            transport=transport, base_url=adapter.base_url
+        )
+        executor = CapabilityExecutor(caps, ProviderRegistry([desc]), lambda _: adapter)
+        res = executor.execute(
+            "document.structure.extract",
+            b"%PDF-test",
+            filename="sample.pdf",
+            media_type="application/pdf",
+        )
+        return res.provenance.cache_key or ""
+
+    default_key = run_with_config({"tier": "basic"})
+    formula_on_key = run_with_config({"tier": "basic", "formula_enable": True})
+    standard_tier_key = run_with_config({"tier": "standard"})
+    assert default_key != formula_on_key
+    assert default_key != standard_tier_key
+    assert default_key == run_with_config({"tier": "basic", "formula_enable": False})

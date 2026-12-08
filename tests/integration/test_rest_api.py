@@ -8,76 +8,23 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Mapping
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from tests.fixtures.documents import FakeDocument
+from tests.fixtures.execution import CAPABILITY, MANIFEST, PDF, StubProvider
 
 from acessilia_toolbox.api.app import create_app
 from acessilia_toolbox.core.capability import CapabilityManifest, CapabilityRegistry
 from acessilia_toolbox.core.executor import CapabilityExecutor
-from acessilia_toolbox.core.normalization.extraction import ExtractionResult
+from acessilia_toolbox.core.normalization.builder import normalization_versions
 from acessilia_toolbox.core.provider import (
     ProviderDescriptor,
-    ProviderHealth,
     ProviderRegistry,
 )
 
 pytestmark = pytest.mark.integration
-
-PDF = "application/pdf"
-CAPABILITY = "document.structure.extract"
-
-MANIFEST = {
-    "id": CAPABILITY,
-    "version": 1,
-    "description": "Extract document structure.",
-    "input": {"schema": "artifact/document@1", "media_types": [PDF]},
-    "output": {"schema": "artifact/structured-document@1"},
-    "semantics": {"requires": ["document_available"], "produces": ["structured"]},
-    "providers": [{"id": "docling"}],
-}
-
-
-class StubProvider:
-    def __init__(self, descriptor: ProviderDescriptor) -> None:
-        self.descriptor = descriptor
-
-    def execute(
-        self,
-        capability_id: str,
-        payload: bytes,
-        *,
-        filename: str,
-        media_type: str,
-        parameters: Mapping[str, Any] | None = None,
-    ) -> ExtractionResult:
-        timestamp = datetime(2026, 9, 6, tzinfo=UTC)
-        return ExtractionResult(
-            document=FakeDocument(),
-            backend="docling",
-            started_at=timestamp,
-            completed_at=timestamp,
-            duration_ms=7,
-            version="1.32.0",
-            configuration={"component_versions": {"docling": "2.124.0"}},
-        )
-
-    def health(self) -> ProviderHealth:
-        return ProviderHealth(
-            provider=self.descriptor.id,
-            healthy=True,
-            version="1.32.0",
-            checked_at=datetime.now(UTC),
-        )
-
-    def versions(self) -> dict[str, str]:
-        return {"provider": "1.32.0", "docling": "2.124.0"}
-
 
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
@@ -187,7 +134,9 @@ def test_execution_returns_document_and_provenance(client: TestClient) -> None:
     assert body["provider"] == "docling"
     assert body["document"]["$schema"] == "urn:a11y-devs:schema:processing-manifest:1.1.0"
     assert body["provenance"]["provider_version"] == "1.32.0"
-    assert body["provenance"]["model_versions"] == {"docling": "2.124.0"}
+    assert body["provenance"]["model_versions"] == {
+        "docling": "2.124.0", **normalization_versions(),
+    }
 
 
 def test_execution_reports_an_artifact_reference(client: TestClient) -> None:

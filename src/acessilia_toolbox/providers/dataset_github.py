@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from threading import Lock
 from typing import Any
-from urllib.parse import quote, unquote
+from urllib.parse import quote
 
 import httpx
 from jsonschema import Draft202012Validator
@@ -41,8 +41,9 @@ from acessilia_toolbox.core.errors import (
     SplitNotFoundError,
 )
 from acessilia_toolbox.core.provider import ProviderDescriptor
+from acessilia_toolbox.providers.dataset_paths import validate_repo_path
 
-DATASET_REFERENCE_REVISION = "855e9e927e606328203e87de74b1afcc6014e5b4"
+DATASET_REFERENCE_REVISION = "eae6165834fc89b02dae833c22a24a0300bcd771"
 LEGACY_DATASET_REVISION = "9ed07b28aeddb69721228f2dd66de6f9794c0001"
 REFERENCE_MANIFEST_SCHEMA_VERSION = "1.2.0"
 DATASET_METADATA_SCHEMA = "acessilia-dataset-item-metadata@1"
@@ -188,27 +189,6 @@ def _selected_json_count(value: Any, selector: dict[str, Any]) -> int:
     return count
 
 
-def _validate_repo_path(value: str, name: str) -> str:
-    """Reject path traversal before a URL can carry the GitHub token elsewhere."""
-    decoded = value
-    while True:
-        if (
-            not decoded
-            or decoded.startswith("/")
-            or "\\" in decoded
-            or "\x00" in decoded
-            or any(segment in {"", ".", ".."} for segment in decoded.split("/"))
-        ):
-            raise InvalidInputError(
-                f"{name} must be a relative repository path without empty or dot segments",
-                parameter=name,
-            )
-        normalized = unquote(decoded)
-        if normalized == decoded:
-            return value
-        decoded = normalized
-
-
 class GitHubDatasetProvider:
     """Fetch versioned dataset manifests and artifacts from GitHub."""
 
@@ -217,12 +197,13 @@ class GitHubDatasetProvider:
         if not isinstance(default_revision, str) or not _SHA_RE.fullmatch(default_revision):
             raise ValueError("dataset-github config.default_revision must be a full commit SHA")
         self.descriptor = descriptor
+        self._default_revision = default_revision.lower()
         self._http = httpx.Client(timeout=30.0, follow_redirects=True)
         self._github_token = os.getenv("GITHUB_TOKEN", "")
         self._defs = dict(DATASET_DEFS)
         self._defs["acessilia-dataset"] = {
             **DATASET_DEFS["acessilia-dataset"],
-            "default_revision": default_revision.lower(),
+            "default_revision": self._default_revision,
         }
         self._manifest_cache: dict[
             tuple[str, str, str], list[dict[str, str]] | None
@@ -241,21 +222,20 @@ class GitHubDatasetProvider:
     @property
     def cache_namespace(self) -> str:
         """Identity for default-revision list results and metadata schema changes."""
-        default = self._defs["acessilia-dataset"]["default_revision"]
         return (
             f"github-dataset-provider@{DATASET_PROVIDER_CONTRACT_VERSION}:"
-            f"{DATASET_METADATA_SCHEMA}:{default}"
+            f"{DATASET_METADATA_SCHEMA}:{self._default_revision}"
         )
 
     def resolve_revision(self, dataset_id: str, revision: str | None = None) -> str:
         """Resolve a mutable Git reference to the immutable commit used by a call."""
         ddef = self._resolve_def(dataset_id)
-        requested = revision or ddef["default_revision"]
+        requested = ddef["default_revision"] if revision is None else revision
         if _SHA_RE.fullmatch(requested):
             return requested.lower()
 
         owner, repo = ddef["owner"], ddef["repo"]
-        encoded_ref = quote(_validate_repo_path(requested, "revision"), safe="/")
+        encoded_ref = quote(validate_repo_path(requested, "revision"), safe="/")
         url = f"https://api.github.com/repos/{owner}/{repo}/commits/{encoded_ref}"
         response = self._http.get(url, headers=self._headers(json_api=True))
         if response.status_code != 200:
@@ -416,6 +396,7 @@ class GitHubDatasetProvider:
         artifact_path: str,
         revision: str | None = None,
     ) -> tuple[bytes, str]:
+        artifact_path = validate_repo_path(artifact_path, "artifact_path")
         effective_revision = self.resolve_revision(dataset_id, revision)
         cached = self._reference_documents.get((dataset_id, effective_revision, artifact_path))
         if cached is not None:
@@ -443,7 +424,7 @@ class GitHubDatasetProvider:
 
     def _artifact_url(self, dataset_id: str, revision: str, path: str) -> str:
         ddef = self._resolve_def(dataset_id)
-        encoded_path = quote(_validate_repo_path(path, "artifact_path"), safe="/")
+        encoded_path = quote(validate_repo_path(path, "artifact_path"), safe="/")
         return f"https://raw.githubusercontent.com/{ddef['owner']}/{ddef['repo']}/{revision}/{encoded_path}"
 
     def _verify_file(self, dataset_id: str, revision: str, path: str, *, kind: str) -> None:
@@ -610,7 +591,7 @@ class GitHubDatasetProvider:
         self, dataset_id: str, revision: str | None
     ) -> _RevisionContext:
         ddef = self._resolve_def(dataset_id)
-        requested = revision or ddef["default_revision"]
+        requested = ddef["default_revision"] if revision is None else revision
         effective = self.resolve_revision(dataset_id, requested)
 
         input_rows = self._fetch_manifest(
@@ -914,8 +895,8 @@ class GitHubDatasetProvider:
             if availability == "unannotated":
                 continue
             try:
-                _validate_repo_path(path, "file_path")
-                schema_path = _validate_repo_path(
+                validate_repo_path(path, "file_path")
+                schema_path = validate_repo_path(
                     row["content_schema"], "content_schema"
                 )
                 parsed_selector = json.loads(selector)
@@ -1089,7 +1070,7 @@ class GitHubDatasetProvider:
                     if legacy_path:
                         annotations.append(
                             DatasetArtifactRef(
-                                path=_validate_repo_path(legacy_path, "annotation_path"),
+                                path=validate_repo_path(legacy_path, "annotation_path"),
                                 media_type=self._media_type(
                                     row.get("annotation_format", "csv")
                                 ),
@@ -1118,7 +1099,7 @@ class GitHubDatasetProvider:
                     path = f"intermediate/{path}"
                 artifacts.append(
                     DatasetArtifactRef(
-                        path=_validate_repo_path(path, "file_path"),
+                        path=validate_repo_path(path, "file_path"),
                         media_type=self._media_type(
                             row.get("format") or row.get("media_type") or "json"
                         ),
@@ -1179,7 +1160,7 @@ class GitHubDatasetProvider:
                 item=row.get("id", ""),
                 reason="invalid_manifest",
             )
-        path = _validate_repo_path(path, "input_path")
+        path = validate_repo_path(path, "input_path")
         if not path.startswith("input/"):
             raise DatasetProviderError(
                 "input_path must point inside input/",

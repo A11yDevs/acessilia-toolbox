@@ -1,0 +1,13 @@
+{
+  "tests/snapshot/snapshots/001.json": "a1cdf2976d21636594f3f211b0bf03cbfa6f0904b632bd11e916b999915ecb4e",
+  "tests/snapshot/snapshots/004.json": "3d9f0bc7a07276d1f453fb1d24b4d57a3e8f7d99c5b20657a6f23ec16928bbbb",
+  "tests/snapshot/snapshots/005.json": "45f910b8665351b4488902ee295e3f264c8bc53b0699cf091c89eadac2838b2f",
+  "tests/snapshot/snapshots/007.json": "4bc065ff0f0d321961322ba2a40077e8b13c89300b6e1aff1bfb801f9b77bbe6",
+  "tests/snapshot/snapshots/008.json": "6b5559f67818ab9d6768a97f313effe31cb0611849a8603009f060fe2b5be3b1",
+  "tests/fixtures/dataset/intermediate/processing-manifest/001.json": "baccc67810b95f33666d530e3be61f4aac5432982884265edb7d1522e2f9ebd4",
+  "tests/fixtures/dataset/intermediate/processing-manifest/003.json": "c00073765c4923c8f114abdb3113d3ca04db2692249db950d1b9951f5c6add27",
+  "tests/fixtures/dataset/intermediate/processing-manifest/004.json": "81643fe3cbefc7d0827131c639d6603a62e2a3ee7f952adbb7ec85d0b329b0c7",
+  "tests/fixtures/dataset/intermediate/processing-manifest/005.json": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+  "tests/fixtures/dataset/intermediate/processing-manifest/007.json": "9d8847e804c90b8e7a6470d889358e09133dee0c9221e80bf43a0ed7721d7233",
+  "tests/fixtures/dataset/intermediate/processing-manifest/008.json": "ca14fa67e187ab0654cf3ea06b27605fd3ecad8b11f0c7ec2d231b135f482a05"
+}

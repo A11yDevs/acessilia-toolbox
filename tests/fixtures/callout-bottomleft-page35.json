@@ -1,0 +1,654 @@
+{
+  "source_fixture": "acessilia-dataset@96bcd34 intermediate/processing-manifest/003.json page 35",
+  "pages": [
+    {
+      "page_number": 35,
+      "width": 595.280029296875,
+      "height": 793.7000122070312,
+      "element_ids": [
+        "element-000474",
+        "element-000475",
+        "element-000476",
+        "element-000477",
+        "element-000478",
+        "element-000479",
+        "element-000480",
+        "element-000481",
+        "element-000482",
+        "element-000483",
+        "element-000484",
+        "element-000485",
+        "element-000486",
+        "element-000487",
+        "element-000488",
+        "element-000489",
+        "element-000490",
+        "element-000569"
+      ]
+    }
+  ],
+  "elements": [
+    {
+      "id": "element-000474",
+      "type": "paragraph",
+      "raw_label": "section_header",
+      "reading_order": 474,
+      "hierarchy_level": 1,
+      "text": "UM\tPOUCO\tMAIS...",
+      "source_ref": "#/texts/473",
+      "parent_ref": "#/body",
+      "parent_id": null,
+      "page_number": 35,
+      "confidence": null,
+      "provenance": [
+        {
+          "page_number": 35,
+          "bbox": {
+            "left": 67.5238,
+            "top": 716.7164788070312,
+            "right": 147.98778950004998,
+            "bottom": 701.6203008070312,
+            "coord_origin": "BOTTOMLEFT"
+          },
+          "char_start": 0,
+          "char_end": 16
+        }
+      ],
+      "metadata": {
+        "docling_class": "_ItemProxy",
+        "content_layer": "body",
+        "original_type": "heading",
+        "demoted_from_heading": true,
+        "is_callout_title": true,
+        "callout_id": "callout-auto-000474",
+        "callout_role": "title",
+        "callout_type": "note",
+        "callout_title": "UM\tPOUCO\tMAIS..."
+      }
+    },
+    {
+      "id": "element-000475",
+      "type": "list_item",
+      "raw_label": "list_item",
+      "reading_order": 475,
+      "hierarchy_level": 1,
+      "text": "Posso\tsubstituir\ttoda\tminha\therança\tpor\tinterfaces?\tQual\té\ta\tvantagem\te\ta\tdesvantagem?",
+      "source_ref": "#/texts/474",
+      "parent_ref": "#/groups/18",
+      "parent_id": "element-000589",
+      "page_number": 35,
+      "confidence": null,
+      "provenance": [
+        {
+          "page_number": 35,
+          "bbox": {
+            "left": 90.5711,
+            "top": 689.7678600070311,
+            "right": 500.2215618885147,
+            "bottom": 674.9713008070312,
+            "coord_origin": "BOTTOMLEFT"
+          },
+          "char_start": 0,
+          "char_end": 86
+        }
+      ],
+      "metadata": {
+        "docling_class": "_ItemProxy",
+        "content_layer": "body",
+        "enumerated": false,
+        "callout_id": "callout-auto-000474",
+        "callout_role": "content",
+        "callout_type": "note",
+        "callout_title": "UM\tPOUCO\tMAIS..."
+      }
+    },
+    {
+      "id": "element-000476",
+      "type": "heading",
+      "raw_label": "section_header",
+      "reading_order": 476,
+      "hierarchy_level": 1,
+      "text": "Seus\tlivros\tde\ttecnologia\tparecem\tdo\tséculo\tpassado?",
+      "source_ref": "#/texts/475",
+      "parent_ref": "#/body",
+      "parent_id": null,
+      "page_number": 35,
+      "confidence": null,
+      "provenance": [
+        {
+          "page_number": 35,
+          "bbox": {
+            "left": 70.4047,
+            "top": 609.3952374070311,
+            "right": 314.4070047547152,
+            "bottom": 595.2425214070312,
+            "coord_origin": "BOTTOMLEFT"
+          },
+          "char_start": 0,
+          "char_end": 52
+        }
+      ],
+      "metadata": {
+        "docling_class": "_ItemProxy",
+        "content_layer": "body",
+        "callout_id": "callout-auto-000474",
+        "callout_role": "content",
+        "callout_type": "note",
+        "callout_title": "UM\tPOUCO\tMAIS..."
+      }
+    },
+    {
+      "id": "element-000477",
+      "type": "paragraph",
+      "raw_label": "text",
+      "reading_order": 477,
+      "hierarchy_level": 1,
+      "text": "Conheça\t a Casa\t do\t Código ,\t uma nova editora,\t com\t autores\t de\t destaque\t no mercado,\t foco\t em ebooks (PDF,\t epub,\t mobi),\t preços imbatíveis e\t assuntos atuais .",
+      "source_ref": "#/texts/476",
+      "parent_ref": "#/body",
+      "parent_id": null,
+      "page_number": 35,
+      "confidence": null,
+      "provenance": [
+        {
+          "page_number": 35,
+          "bbox": {
+            "left": 146.74900675190003,
+            "top": 582.0314788070311,
+            "right": 524.841177448927,
+            "bottom": 532.3639008070312,
+            "coord_origin": "BOTTOMLEFT"
+          },
+          "char_start": 0,
+          "char_end": 167
+        }
+      ],
+      "metadata": {
+        "docling_class": "_ItemProxy",
+        "content_layer": "body",
+        "callout_id": "callout-auto-000474",
+        "callout_role": "content",
+        "callout_type": "note",
+        "callout_title": "UM\tPOUCO\tMAIS..."
+      }
+    },
+    {
+      "id": "element-000478",
+      "type": "paragraph",
+      "raw_label": "text",
+      "reading_order": 478,
+      "hierarchy_level": 1,
+      "text": "Com\ta\tcuradoria\tda Caelum e\t excelentes\t autores,\t é\t uma\t abordagem diferente para\tlivros\tde\ttecnologia\tno\tBrasil.",
+      "source_ref": "#/texts/477",
+      "parent_ref": "#/body",
+      "parent_id": null,
+      "page_number": 35,
+      "confidence": null,
+      "provenance": [
+        {
+          "page_number": 35,
+          "bbox": {
+            "left": 146.74900675190003,
+            "top": 530.1745788070313,
+            "right": 524.4625877135411,
+            "bottom": 497.79290080703123,
+            "coord_origin": "BOTTOMLEFT"
+          },
+          "char_start": 0,
+          "char_end": 115
+        }
+      ],
+      "metadata": {
+        "docling_class": "_ItemProxy",
+        "content_layer": "body",
+        "callout_id": "callout-auto-000474",
+        "callout_role": "content",
+        "callout_type": "note",
+        "callout_title": "UM\tPOUCO\tMAIS..."
+      }
+    },
+    {
+      "id": "element-000479",
+      "type": "paragraph",
+      "raw_label": "text",
+      "reading_order": 479,
+      "hierarchy_level": 1,
+      "text": "Casa\tdo\tCódigo,\tLivros\tde\tTecnologia.",
+      "source_ref": "#/texts/478",
+      "parent_ref": "#/body",
+      "parent_id": null,
+      "page_number": 35,
+      "confidence": null,
+      "provenance": [
+        {
+          "page_number": 35,
+          "bbox": {
+            "left": 146.749,
+            "top": 486.6608600070312,
+            "right": 326.68329334946196,
+            "bottom": 471.8643008070312,
+            "coord_origin": "BOTTOMLEFT"
+          },
+          "char_start": 0,
+          "char_end": 37
+        }
+      ],
+      "metadata": {
+        "docling_class": "_ItemProxy",
+        "content_layer": "body",
+        "callout_id": "callout-auto-000474",
+        "callout_role": "content",
+        "callout_type": "note",
+        "callout_title": "UM\tPOUCO\tMAIS..."
+      }
+    },
+    {
+      "id": "element-000480",
+      "type": "heading",
+      "raw_label": "section_header",
+      "reading_order": 480,
+      "hierarchy_level": 1,
+      "text": "11.5\tEXERCÍCIOS:\tINTERFACES",
+      "source_ref": "#/texts/479",
+      "parent_ref": "#/body",
+      "parent_id": null,
+      "page_number": 35,
+      "confidence": null,
+      "provenance": [
+        {
+          "page_number": 35,
+          "bbox": {
+            "left": 56.000000833600005,
+            "top": 413.12763720703117,
+            "right": 273.07435013239325,
+            "bottom": 393.70713720703117,
+            "coord_origin": "BOTTOMLEFT"
+          },
+          "char_start": 0,
+          "char_end": 27
+        }
+      ],
+      "metadata": {
+        "docling_class": "_ItemProxy",
+        "content_layer": "body"
+      }
+    },
+    {
+      "id": "element-000481",
+      "type": "list_item",
+      "raw_label": "list_item",
+      "reading_order": 481,
+      "hierarchy_level": 1,
+      "text": "Nosso\t banco\t precisa\t tributar\t dinheiro\t de\t alguns\t bens\t que\t nossos\t clientes\t possuem.\t Para\t isso, criaremos\t uma\t interface\t no\t pacote br.com.caelum.contas.modelo do\t nosso\t projeto fj11contas já\texistente:",
+      "source_ref": "#/texts/480",
+      "parent_ref": "#/groups/19",
+      "parent_id": "element-000590",
+      "page_number": 35,
+      "confidence": null,
+      "provenance": [
+        {
+          "page_number": 35,
+          "bbox": {
+            "left": 58.1609,
+            "top": 383.66686000703123,
+            "right": 539.1066471752736,
+            "bottom": 332.85830080703124,
+            "coord_origin": "BOTTOMLEFT"
+          },
+          "char_start": 0,
+          "char_end": 219
+        }
+      ],
+      "metadata": {
+        "docling_class": "_ItemProxy",
+        "content_layer": "body",
+        "enumerated": true,
+        "marker": "1."
+      }
+    },
+    {
+      "id": "element-000482",
+      "type": "list_item",
+      "raw_label": "list_item",
+      "reading_order": 482,
+      "hierarchy_level": 1,
+      "text": "O\tnome\tda\tinterface\tdeverá\tser Tributavel ;",
+      "source_ref": "#/texts/481",
+      "parent_ref": "#/groups/19",
+      "parent_id": "element-000590",
+      "page_number": 35,
+      "confidence": null,
+      "provenance": [
+        {
+          "page_number": 35,
+          "bbox": {
+            "left": 73.28550000000001,
+            "top": 319.56586000703123,
+            "right": 293.4812485009852,
+            "bottom": 304.76880080703125,
+            "coord_origin": "BOTTOMLEFT"
+          },
+          "char_start": 0,
+          "char_end": 45
+        }
+      ],
+      "metadata": {
+        "docling_class": "_ItemProxy",
+        "content_layer": "body",
+        "enumerated": false,
+        "marker": "·",
+        "callout_id": "callout-auto-000474",
+        "callout_role": "content",
+        "callout_type": "note",
+        "callout_title": "UM\tPOUCO\tMAIS..."
+      }
+    },
+    {
+      "id": "element-000483",
+      "type": "list_item",
+      "raw_label": "list_item",
+      "reading_order": 483,
+      "hierarchy_level": 1,
+      "text": "Deverá\tter\tum\túnico\tmétodo\tchamado getValorImposto() ,\tque\tnão\trecebe\tnada\te\tdevolve\tum double.",
+      "source_ref": "#/texts/482",
+      "parent_ref": "#/groups/19",
+      "parent_id": "element-000590",
+      "page_number": 35,
+      "confidence": null,
+      "provenance": [
+        {
+          "page_number": 35,
+          "bbox": {
+            "left": 73.2851734843,
+            "top": 292.19716000703124,
+            "right": 538.8783171682882,
+            "bottom": 258.6741008070312,
+            "coord_origin": "BOTTOMLEFT"
+          },
+          "char_start": 0,
+          "char_end": 97
+        }
+      ],
+      "metadata": {
+        "docling_class": "_ItemProxy",
+        "content_layer": "body",
+        "enumerated": false,
+        "marker": "·",
+        "callout_id": "callout-auto-000474",
+        "callout_role": "content",
+        "callout_type": "note",
+        "callout_title": "UM\tPOUCO\tMAIS..."
+      }
+    },
+    {
+      "id": "element-000484",
+      "type": "paragraph",
+      "raw_label": "text",
+      "reading_order": 484,
+      "hierarchy_level": 1,
+      "text": "Lemos\t essa\t interface\t da\t seguinte\t maneira:\t \"todos\t que\t quiserem\t ser tributável precisam\t saber retornar o\tvalor\tdo\timposto ,\tdevolvendo\tum\tdouble\".",
+      "source_ref": "#/texts/483",
+      "parent_ref": "#/body",
+      "parent_id": null,
+      "page_number": 35,
+      "confidence": null,
+      "provenance": [
+        {
+          "page_number": 35,
+          "bbox": {
+            "left": 73.28603738010003,
+            "top": 246.8218600070312,
+            "right": 538.8940146359622,
+            "bottom": 214.7394008070312,
+            "coord_origin": "BOTTOMLEFT"
+          },
+          "char_start": 0,
+          "char_end": 154
+        }
+      ],
+      "metadata": {
+        "docling_class": "_ItemProxy",
+        "content_layer": "body",
+        "callout_id": "callout-auto-000474",
+        "callout_role": "content",
+        "callout_type": "note",
+        "callout_title": "UM\tPOUCO\tMAIS..."
+      }
+    },
+    {
+      "id": "element-000485",
+      "type": "paragraph",
+      "raw_label": "text",
+      "reading_order": 485,
+      "hierarchy_level": 1,
+      "text": "Alguns bens são tributáveis e outros não. ContaPoupanca não é tributável, já para ContaCorrente ,\t você\tprecisa\tpagar\t1%\tda\tconta,\te\to SeguroDeVida tem\t uma\ttaxa\tfixa\tde\t42 reais\tmais\t2%\tdo\tvalor\tdo\tseguro.",
+      "source_ref": "#/texts/484",
+      "parent_ref": "#/body",
+      "parent_id": null,
+      "page_number": 35,
+      "confidence": null,
+      "provenance": [
+        {
+          "page_number": 35,
+          "bbox": {
+            "left": 73.2855,
+            "top": 202.88786000703124,
+            "right": 539.1972316326605,
+            "bottom": 150.63910080703113,
+            "coord_origin": "BOTTOMLEFT"
+          },
+          "char_start": 0,
+          "char_end": 206
+        }
+      ],
+      "metadata": {
+        "docling_class": "_ItemProxy",
+        "content_layer": "body",
+        "callout_id": "callout-auto-000474",
+        "callout_role": "content",
+        "callout_type": "note",
+        "callout_title": "UM\tPOUCO\tMAIS..."
+      }
+    },
+    {
+      "id": "element-000486",
+      "type": "paragraph",
+      "raw_label": "text",
+      "reading_order": 486,
+      "hierarchy_level": 1,
+      "text": "Assim,\tpara\tatender\ta\tessa\tnova\tnecessidade,\tvocê\tdeve:",
+      "source_ref": "#/texts/485",
+      "parent_ref": "#/body",
+      "parent_id": null,
+      "page_number": 35,
+      "confidence": null,
+      "provenance": [
+        {
+          "page_number": 35,
+          "bbox": {
+            "left": 73.28566470340002,
+            "top": 138.78686000703124,
+            "right": 333.57921169626076,
+            "bottom": 123.99030080703119,
+            "coord_origin": "BOTTOMLEFT"
+          },
+          "char_start": 0,
+          "char_end": 55
+        }
+      ],
+      "metadata": {
+        "docling_class": "_ItemProxy",
+        "content_layer": "body",
+        "callout_id": "callout-auto-000474",
+        "callout_role": "content",
+        "callout_type": "note",
+        "callout_title": "UM\tPOUCO\tMAIS..."
+      }
+    },
+    {
+      "id": "element-000487",
+      "type": "list_item",
+      "raw_label": "list_item",
+      "reading_order": 487,
+      "hierarchy_level": 1,
+      "text": "Alterar a\tclasse ContaCorrente ;",
+      "source_ref": "#/texts/486",
+      "parent_ref": "#/groups/20",
+      "parent_id": "element-000591",
+      "page_number": 35,
+      "confidence": null,
+      "provenance": [
+        {
+          "page_number": 35,
+          "bbox": {
+            "left": 84.8094,
+            "top": 112.85786000703115,
+            "right": 242.9865305691852,
+            "bottom": 98.06130080703122,
+            "coord_origin": "BOTTOMLEFT"
+          },
+          "char_start": 0,
+          "char_end": 32
+        }
+      ],
+      "metadata": {
+        "docling_class": "_ItemProxy",
+        "content_layer": "body",
+        "enumerated": false,
+        "callout_id": "callout-auto-000474",
+        "callout_role": "content",
+        "callout_type": "note",
+        "callout_title": "UM\tPOUCO\tMAIS..."
+      }
+    },
+    {
+      "id": "element-000488",
+      "type": "list_item",
+      "raw_label": "list_item",
+      "reading_order": 488,
+      "hierarchy_level": 1,
+      "text": "Criar a\tclasse SeguroDeVida .",
+      "source_ref": "#/texts/487",
+      "parent_ref": "#/groups/20",
+      "parent_id": "element-000591",
+      "page_number": 35,
+      "confidence": null,
+      "provenance": [
+        {
+          "page_number": 35,
+          "bbox": {
+            "left": 84.8094,
+            "top": 84.76856000703117,
+            "right": 232.2775355683,
+            "bottom": 69.97200080703124,
+            "coord_origin": "BOTTOMLEFT"
+          },
+          "char_start": 0,
+          "char_end": 29
+        }
+      ],
+      "metadata": {
+        "docling_class": "_ItemProxy",
+        "content_layer": "body",
+        "enumerated": false,
+        "callout_id": "callout-auto-000474",
+        "callout_role": "content",
+        "callout_type": "note",
+        "callout_title": "UM\tPOUCO\tMAIS..."
+      }
+    },
+    {
+      "id": "element-000489",
+      "type": "page_footer",
+      "raw_label": "page_footer",
+      "reading_order": 489,
+      "hierarchy_level": 1,
+      "text": "11.5\tEXERCÍCIOS:\tINTERFACES",
+      "source_ref": "#/texts/488",
+      "parent_ref": "#/body",
+      "parent_id": null,
+      "page_number": 35,
+      "confidence": null,
+      "provenance": [
+        {
+          "page_number": 35,
+          "bbox": {
+            "left": 380.093,
+            "top": 43.53373728703116,
+            "right": 513.3416927010334,
+            "bottom": 31.770832047031263,
+            "coord_origin": "BOTTOMLEFT"
+          },
+          "char_start": 0,
+          "char_end": 27
+        }
+      ],
+      "metadata": {
+        "docling_class": "_ItemProxy",
+        "content_layer": "furniture"
+      }
+    },
+    {
+      "id": "element-000490",
+      "type": "page_footer",
+      "raw_label": "page_footer",
+      "reading_order": 490,
+      "hierarchy_level": 1,
+      "text": "155",
+      "source_ref": "#/texts/489",
+      "parent_ref": "#/body",
+      "parent_id": null,
+      "page_number": 35,
+      "confidence": null,
+      "provenance": [
+        {
+          "page_number": 35,
+          "bbox": {
+            "left": 524.8597025544,
+            "top": 43.620165687031204,
+            "right": 539.2758587606,
+            "bottom": 31.321404367031164,
+            "coord_origin": "BOTTOMLEFT"
+          },
+          "char_start": 0,
+          "char_end": 3
+        }
+      ],
+      "metadata": {
+        "docling_class": "_ItemProxy",
+        "content_layer": "furniture"
+      }
+    },
+    {
+      "id": "element-000569",
+      "type": "picture",
+      "raw_label": "picture",
+      "reading_order": 569,
+      "hierarchy_level": 1,
+      "text": null,
+      "source_ref": "#/pictures/20",
+      "parent_ref": "#/body",
+      "parent_id": null,
+      "page_number": 35,
+      "confidence": null,
+      "provenance": [
+        {
+          "page_number": 35,
+          "bbox": {
+            "left": 68.52133113108576,
+            "top": 580.1991337645935,
+            "right": 139.02429208453714,
+            "bottom": 491.3291892181303,
+            "coord_origin": "BOTTOMLEFT"
+          },
+          "char_start": 0,
+          "char_end": 0
+        }
+      ],
+      "metadata": {
+        "docling_class": "_ItemProxy",
+        "content_layer": "body"
+      }
+    }
+  ]
+}

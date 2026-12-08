@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import sys
+from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import httpx
@@ -158,7 +160,7 @@ class TestHomrProvider:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         self._with_homr(monkeypatch, available=False)
-        provider = HomrProvider(descriptor(id="homr"))
+        provider = HomrProvider(descriptor(id="homr", version="0.1.0"))
         health = provider.health()
         assert health.healthy is False
         assert health.detail is not None
@@ -167,7 +169,7 @@ class TestHomrProvider:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         self._with_homr(monkeypatch, available=False)
-        provider = HomrProvider(descriptor(id="homr"))
+        provider = HomrProvider(descriptor(id="homr", version="0.1.0"))
         with pytest.raises(ProviderUnavailableError):
             provider.execute(
                 "music.omr",
@@ -184,16 +186,37 @@ class TestHomrProvider:
         self._with_homr(monkeypatch, available=True)
         stand_in = types.ModuleType("homr")
         monkeypatch.setitem(sys.modules, "homr", stand_in)
-        provider = HomrProvider(descriptor(id="homr"))
+        provider = HomrProvider(descriptor(id="homr", version="0.1.0"))
         health = provider.health()
         assert health.healthy is True
 
     def test_registry_creates_homr(self) -> None:
-        adapter = create_adapter(descriptor(id="homr"))
+        adapter = create_adapter(descriptor(id="homr", version="0.1.0"))
         assert isinstance(adapter, HomrProvider)
 
+    def test_execution_reports_the_adapter_identity(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        engine = ModuleType("homr.main")
+
+        def run(image_path: str) -> str:
+            image = Path(image_path)
+            assert image.read_bytes() == b"score-image"
+            score = image.with_suffix(".musicxml")
+            score.write_text(MUSICXML, encoding="utf-8")
+            return str(score)
+
+        monkeypatch.setattr(engine, "run", run, raising=False)
+        monkeypatch.setitem(sys.modules, "homr", ModuleType("homr"))
+        monkeypatch.setitem(sys.modules, "homr.main", engine)
+        provider = HomrProvider(descriptor(id="homr", version="0.1.0"))
+        result = provider.execute(
+            "music.omr", b"score-image", filename="score.png", media_type="image/png"
+        )
+
+        assert result.document["notation"] == MUSICXML
+        assert result.version == "0.1.0"
+
     def test_rejects_other_capability(self) -> None:
-        provider = HomrProvider(descriptor(id="homr"))
+        provider = HomrProvider(descriptor(id="homr", version="0.1.0"))
         with pytest.raises(ValueError):
             provider.execute(
                 "document.ocr",
@@ -201,6 +224,360 @@ class TestHomrProvider:
                 filename="s.png",
                 media_type="image/png",
             )
+
+    def test_tracks_engine_and_model_identity_without_importing_homr(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        import importlib.metadata
+        from importlib.machinery import ModuleSpec
+
+        # Ensure probing never imports homr or downloads weights.
+        self._with_homr(monkeypatch, available=False)
+        monkeypatch.delitem(sys.modules, "homr", raising=False)
+        monkeypatch.setattr(
+            "acessilia_toolbox.providers.music_omr.importlib.util.find_spec",
+            lambda _name: None,
+        )
+
+        def missing(_name: str) -> str:
+            raise importlib.metadata.PackageNotFoundError("homr")
+
+        monkeypatch.setattr(
+            "acessilia_toolbox.providers.music_omr.importlib.metadata.version",
+            missing,
+        )
+        absent = HomrProvider(descriptor(id="homr", version="0.1.0"))
+        assert absent.versions() == {
+            "provider": "0.1.0",
+            "homr.engine": "unavailable",
+            "homr.model": "unavailable",
+        }
+
+        # An unbound descriptor config checkpoint_dir must not fabricate a model digest.
+        fake_dir = tmp_path / "unbound-ckpts"
+        fake_dir.mkdir()
+        (fake_dir / "fake.onnx").write_bytes(b"unused")
+        monkeypatch.setattr(
+            "acessilia_toolbox.providers.music_omr.importlib.metadata.version",
+            lambda name: "0.7.0" if name == "homr" else missing(name),
+        )
+        unbound = HomrProvider(
+            descriptor(id="homr", version="0.1.0", config={"checkpoint_dir": str(fake_dir)})
+        )
+        assert unbound.versions() == {
+            "provider": "0.1.0",
+            "homr.engine": "0.7.0",
+            "homr.model": "unknown",
+        }
+
+        # Real installed homr package root with checkpoints yields a memoized sha256 digest.
+        pkg_root = tmp_path / "homr_pkg"
+        pkg_root.mkdir()
+        weight_file = pkg_root / "transformer.onnx"
+        weight_file.write_bytes(b"weights-v1")
+        spec = ModuleSpec(
+            "homr",
+            loader=None,
+            origin=str(pkg_root / "__init__.py"),
+            is_package=True,
+        )
+        spec.submodule_search_locations = [str(pkg_root)]
+        monkeypatch.setattr(
+            "acessilia_toolbox.providers.music_omr.importlib.util.find_spec",
+            lambda name: spec if name == "homr" else None,
+        )
+        hash_calls = 0
+        from acessilia_toolbox.providers import music_omr as mod
+
+        real_fingerprint_stream = mod.fingerprint_stream
+
+        def counting_stream(handle: Any) -> str:
+            nonlocal hash_calls
+            hash_calls += 1
+            return real_fingerprint_stream(handle)
+
+        monkeypatch.setattr(mod, "fingerprint_stream", counting_stream)
+        with_ckpt = HomrProvider(descriptor(id="homr", version="0.1.0"))
+        probed_first = with_ckpt.versions()
+        probed_second = with_ckpt.versions()
+        assert probed_first == probed_second
+        assert probed_first["provider"] == "0.1.0"
+        assert probed_first["homr.engine"] == "0.7.0"
+        assert probed_first["homr.model"].startswith("sha256:")
+        assert hash_calls == 1
+        assert "homr" not in sys.modules
+
+        # Symlinked checkpoint aborts honestly to unknown rather than emitting a partial digest.
+        target = tmp_path / "external.onnx"
+        target.write_bytes(b"external-weights")
+        symlink = pkg_root / "linked.onnx"
+        symlink.symlink_to(target)
+        assert with_ckpt.versions()["homr.model"] == "unknown"
+        symlink.unlink()
+
+        # Unreadable checkpoint file aborts honestly to unknown (never partial digest).
+        def fail_hash(_path: Path) -> str:
+            raise OSError("permission denied")
+
+        monkeypatch.setattr(mod, "_memoized_file_fingerprint", fail_hash)
+        assert with_ckpt.versions()["homr.model"] == "unknown"
+
+    def test_homr_engine_and_model_identities_govern_cache_key_reuse_and_drift(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        from importlib.machinery import ModuleSpec
+
+        from acessilia_toolbox.core.capability import CapabilityRegistry
+        from acessilia_toolbox.core.executor import CapabilityExecutor
+        from acessilia_toolbox.core.provider import ProviderRegistry
+
+        root = Path(__file__).resolve().parents[2]
+        caps = CapabilityRegistry.from_directory(root / "capabilities")
+
+        pkg_root = tmp_path / "homr_pkg"
+        pkg_root.mkdir()
+        weight_file = pkg_root / "encoder.onnx"
+        weight_file.write_bytes(b"checkpoint-a")
+        spec = ModuleSpec(
+            "homr",
+            loader=None,
+            origin=str(pkg_root / "__init__.py"),
+            is_package=True,
+        )
+        spec.submodule_search_locations = [str(pkg_root)]
+
+        calls = 0
+        mutate_weights_mid_run = False
+        engine_mod = ModuleType("homr.main")
+
+        def run(image_path: str) -> str:
+            nonlocal calls
+            calls += 1
+            if mutate_weights_mid_run:
+                weight_file.write_bytes(b"checkpoint-downloaded-mid-run")
+            image = Path(image_path)
+            score = image.with_suffix(".musicxml")
+            score.write_text(MUSICXML, encoding="utf-8")
+            return str(score)
+
+        monkeypatch.setattr(engine_mod, "run", run, raising=False)
+        monkeypatch.setitem(sys.modules, "homr", ModuleType("homr"))
+        monkeypatch.setitem(sys.modules, "homr.main", engine_mod)
+        monkeypatch.setattr(
+            "acessilia_toolbox.providers.music_omr.importlib.util.find_spec",
+            lambda name: spec if name == "homr" else None,
+        )
+
+        state = {"version": "0.7.0"}
+        monkeypatch.setattr(
+            "acessilia_toolbox.providers.music_omr.importlib.metadata.version",
+            lambda _name: state["version"],
+        )
+
+        class MemCache:
+            def __init__(self) -> None:
+                self.data: dict[str, Any] = {}
+                self.gets: list[str] = []
+                self.puts: list[str] = []
+
+            def get(self, key: str) -> Any | None:
+                self.gets.append(key)
+                return self.data.get(key)
+
+            def put(self, key: str, value: Any) -> None:
+                self.puts.append(key)
+                self.data[key] = value
+
+        desc = descriptor(
+            id="homr",
+            version="0.1.0",
+            transport="in_process",
+            endpoint=None,
+        )
+        cache = MemCache()
+        executor = CapabilityExecutor(
+            caps,
+            ProviderRegistry([desc]),
+            lambda d: HomrProvider(d),
+            cache=cache,  # type: ignore[arg-type]
+        )
+
+        first = executor.execute(
+            "music.omr", b"score-png", filename="score.png", media_type="image/png"
+        )
+        second = executor.execute(
+            "music.omr", b"score-png", filename="score.png", media_type="image/png"
+        )
+        assert first.provenance.provider_version == "0.1.0"
+        assert first.provenance.model_versions["homr.engine"] == "0.7.0"
+        assert first.provenance.model_versions["homr.model"].startswith("sha256:")
+        assert second.provenance.cache_hit is True
+        assert second.provenance.cache_key == first.provenance.cache_key
+        assert calls == 1
+
+        # Engine upgrade yields a new cache key.
+        state["version"] = "0.8.0"
+        after_engine_upgrade = executor.execute(
+            "music.omr", b"score-png", filename="score.png", media_type="image/png"
+        )
+        assert after_engine_upgrade.provenance.cache_hit is False
+        assert after_engine_upgrade.provenance.cache_key != first.provenance.cache_key
+        assert after_engine_upgrade.provenance.model_versions["homr.engine"] == "0.8.0"
+        assert calls == 2
+
+        # Mid-run checkpoint change skips cache write under old key and records new digest (P1-03).
+        puts_before = len(cache.puts)
+        mutate_weights_mid_run = True
+        state["version"] = "0.9.0"
+        mid_run_changed = executor.execute(
+            "music.omr", b"score-png", filename="score.png", media_type="image/png"
+        )
+        mutate_weights_mid_run = False
+        assert len(cache.puts) == puts_before
+        assert mid_run_changed.provenance.cache_key is None
+        assert (
+            mid_run_changed.provenance.model_versions["homr.model"]
+            != after_engine_upgrade.provenance.model_versions["homr.model"]
+        )
+        assert calls == 3
+
+        # Unverified model identity (no checkpoints) bypasses cache read and write (P1-04).
+        weight_file.unlink()
+        gets_before = len(cache.gets)
+        puts_before = len(cache.puts)
+        unverified_run = executor.execute(
+            "music.omr", b"score-png", filename="score.png", media_type="image/png"
+        )
+        assert len(cache.gets) == gets_before
+        assert len(cache.puts) == puts_before
+        assert unverified_run.provenance.cache_key is None
+        assert unverified_run.provenance.model_versions["homr.model"] == "unknown"
+
+    def test_homr_partial_discovery_and_symlinked_dirs_fail_conservatively_to_unknown(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """R3: os.walk error, inaccessible root, or symlinked subdir never emits partial digest."""
+        import os
+        from importlib.machinery import ModuleSpec
+
+        from acessilia_toolbox.core.capability import CapabilityRegistry
+        from acessilia_toolbox.core.executor import CapabilityExecutor
+        from acessilia_toolbox.core.provider import ProviderRegistry
+        from acessilia_toolbox.providers import music_omr as mod
+
+        pkg_root = tmp_path / "homr_pkg"
+        pkg_root.mkdir()
+        weight_file = pkg_root / "encoder.onnx"
+        weight_file.write_bytes(b"checkpoint-a")
+
+        def make_spec(locations: list[str]) -> ModuleSpec:
+            spec = ModuleSpec(
+                "homr",
+                loader=None,
+                origin=str(pkg_root / "__init__.py"),
+                is_package=True,
+            )
+            spec.submodule_search_locations = locations
+            return spec
+
+        monkeypatch.setattr(
+            "acessilia_toolbox.providers.music_omr.importlib.metadata.version",
+            lambda _name: "0.7.0",
+        )
+        adapter = HomrProvider(
+            descriptor(id="homr", version="0.1.0", transport="in_process", endpoint=None)
+        )
+
+        # 1. Symlinked subdirectory alongside regular checkpoint -> unknown (not partial hash).
+        ext_dir = tmp_path / "external_weights"
+        ext_dir.mkdir()
+        (ext_dir / "decoder.onnx").write_bytes(b"checkpoint-b")
+        linked_dir = pkg_root / "linked_sub"
+        linked_dir.symlink_to(ext_dir, target_is_directory=True)
+        monkeypatch.setattr(
+            "acessilia_toolbox.providers.music_omr.importlib.util.find_spec",
+            lambda name: make_spec([str(pkg_root)]) if name == "homr" else None,
+        )
+        assert adapter.versions()["homr.model"] == "unknown"
+        linked_dir.unlink()
+
+        # 2. Inaccessible / missing second package root -> unknown (not partial hash of first).
+        missing_root = tmp_path / "missing_root"
+        monkeypatch.setattr(
+            "acessilia_toolbox.providers.music_omr.importlib.util.find_spec",
+            lambda name: make_spec([str(pkg_root), str(missing_root)]) if name == "homr" else None,
+        )
+        assert adapter.versions()["homr.model"] == "unknown"
+
+        # 3. os.walk enumeration error (via onerror) -> unknown and executor bypasses cache.
+        monkeypatch.setattr(
+            "acessilia_toolbox.providers.music_omr.importlib.util.find_spec",
+            lambda name: make_spec([str(pkg_root)]) if name == "homr" else None,
+        )
+        real_walk = os.walk
+
+        def failing_walk(top: Any, *args: Any, **kwargs: Any):
+            onerror = kwargs.get("onerror")
+            yield from real_walk(top, *args, **kwargs)
+            if onerror is not None:
+                onerror(PermissionError("unreadable subdirectory"))
+
+        monkeypatch.setattr(mod.os, "walk", failing_walk)
+        assert adapter.versions()["homr.model"] == "unknown"
+
+        engine_mod = ModuleType("homr.main")
+
+        def run(image_path: str) -> str:
+            score = Path(image_path).with_suffix(".musicxml")
+            score.write_text(MUSICXML, encoding="utf-8")
+            return str(score)
+
+        monkeypatch.setattr(engine_mod, "run", run, raising=False)
+        monkeypatch.setitem(sys.modules, "homr", ModuleType("homr"))
+        monkeypatch.setitem(sys.modules, "homr.main", engine_mod)
+
+        class MemCache:
+            def __init__(self) -> None:
+                self.gets: list[str] = []
+                self.puts: list[str] = []
+
+            def get(self, key: str) -> Any | None:
+                self.gets.append(key)
+                return None
+
+            def put(self, key: str, value: Any) -> None:
+                self.puts.append(key)
+
+        root = Path(__file__).resolve().parents[2]
+        cache = MemCache()
+        executor = CapabilityExecutor(
+            CapabilityRegistry.from_directory(root / "capabilities"),
+            ProviderRegistry([adapter.descriptor]),
+            lambda _: adapter,
+            cache=cache,  # type: ignore[arg-type]
+        )
+        res = executor.execute(
+            "music.omr", b"score-png", filename="score.png", media_type="image/png"
+        )
+        assert cache.gets == []
+        assert cache.puts == []
+        assert res.provenance.cache_key is None
+        assert res.provenance.model_versions["homr.model"] == "unknown"
+
+        # 4. Atomic replacement preserving size & mtime_ns invalidates memoized hash via inode.
+        monkeypatch.setattr(mod.os, "walk", real_walk)
+        mod._HOMR_HASH_CACHE.clear()
+        orig_stat = weight_file.stat()
+        digest_before = adapter.versions()["homr.model"]
+        assert digest_before.startswith("sha256:")
+
+        replacement = pkg_root / "encoder.onnx.tmp"
+        replacement.write_bytes(b"checkpoint-z")  # exact same byte length (12 bytes)
+        os.utime(replacement, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+        replacement.replace(weight_file)
+        digest_after = adapter.versions()["homr.model"]
+        assert digest_after.startswith("sha256:")
+        assert digest_after != digest_before
 
 
 class TestMusicScoreCheck:
@@ -254,7 +631,7 @@ class TestNormalizeMhchem:
 
 class TestPureChemProvider:
     def test_execute_formula(self) -> None:
-        provider = PureChemProvider(descriptor(id="pure-chem"))
+        provider = PureChemProvider(descriptor(id="pure-chem", version="1.0.0"))
         result = provider.execute(
             "chem.convert",
             br"\ce{CO2}",
@@ -264,9 +641,10 @@ class TestPureChemProvider:
         assert result.document["kind"] == "formula"
         assert result.document["formula"] == "CO2"
         assert result.backend == "pure-python"
+        assert result.version == "1.0.0"
 
     def test_execute_reaction(self) -> None:
-        provider = PureChemProvider(descriptor(id="pure-chem"))
+        provider = PureChemProvider(descriptor(id="pure-chem", version="1.0.0"))
         result = provider.execute(
             "chem.convert",
             br"\ce{CH4 + 2O2 -> CO2 + 2H2O}",
@@ -280,7 +658,7 @@ class TestPureChemProvider:
         """`artifact/latex@1` is a JSON object, so the field must be read."""
         import json
 
-        provider = PureChemProvider(descriptor(id="pure-chem"))
+        provider = PureChemProvider(descriptor(id="pure-chem", version="1.0.0"))
         result = provider.execute(
             "chem.convert",
             json.dumps({"latex": r"\ce{CO2}"}).encode("utf-8"),
@@ -293,7 +671,7 @@ class TestPureChemProvider:
     def test_json_payload_without_latex_is_rejected(self) -> None:
         import json
 
-        provider = PureChemProvider(descriptor(id="pure-chem"))
+        provider = PureChemProvider(descriptor(id="pure-chem", version="1.0.0"))
         with pytest.raises(InvalidInputError, match="latex"):
             provider.execute(
                 "chem.convert",
@@ -303,7 +681,7 @@ class TestPureChemProvider:
             )
 
     def test_rejects_unknown_capability(self) -> None:
-        provider = PureChemProvider(descriptor(id="pure-chem"))
+        provider = PureChemProvider(descriptor(id="pure-chem", version="1.0.0"))
         with pytest.raises(ValueError):
             provider.execute(
                 "math.verbalize",
@@ -313,7 +691,7 @@ class TestPureChemProvider:
             )
 
     def test_registry_creates_pure_chem(self) -> None:
-        adapter = create_adapter(descriptor(id="pure-chem"))
+        adapter = create_adapter(descriptor(id="pure-chem", version="1.0.0"))
         assert isinstance(adapter, PureChemProvider)
 
 

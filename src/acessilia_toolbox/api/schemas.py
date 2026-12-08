@@ -33,9 +33,46 @@ class ReadinessChecks(BaseModel):
     storage: bool
 
 
+class StorageReadinessDetails(BaseModel):
+    """Write-policy diagnosis from the same cached evaluation as checks.storage."""
+
+    write_backend: str | None = Field(
+        default=None, description="Backend able to serve writes, or null when unavailable."
+    )
+    fallback_mode: Literal["disabled", "local", "shared"] | None = Field(
+        default=None, description="Policy of the effective failover store; null for a single store."
+    )
+    unavailability_code: (
+        Literal["not_configured", "write_unavailable", "probe_unsupported"] | None
+    ) = Field(default=None, description="Stable write-unavailability code; null when writable.")
+
+
 class ReadinessResponse(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [
+        {
+            "status": "ready",
+            "checks": {"catalog": True, "structure": True, "storage": True},
+            "storage": {
+                "write_backend": "s3", "fallback_mode": "disabled", "unavailability_code": None,
+            },
+        },
+        {
+            "status": "unavailable",
+            "checks": {"catalog": True, "structure": True, "storage": False},
+            "storage": {
+                "write_backend": None,
+                "fallback_mode": "disabled",
+                "unavailability_code": "write_unavailable",
+            },
+        },
+    ]})
+
     status: Literal["ready", "unavailable"]
     checks: ReadinessChecks
+    storage: StorageReadinessDetails | None = Field(
+        default=None,
+        description="Optional cached write-policy diagnosis; does not assert read availability.",
+    )
 
 
 class UploadLimitResponse(BaseModel):
@@ -146,12 +183,39 @@ class ExecutionResponse(BaseModel):
     provenance: ExecutionProvenance
 
 
+class OperationCancelResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    operation_id: str
+    state: Literal["running", "cancel_requested", "cancelled", "finished", "failed"]
+    cancel_requested: bool
+
+
 class ErrorResponse(BaseModel):
     """Machine-readable error; never carries provider credentials."""
 
     code: str
     message: str
     details: dict[str, Any] = Field(default_factory=dict)
+
+
+class OutputValidationPoint(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    capability: str
+    provider: str
+    schema_ref: str = Field(alias="schema")
+    source: Literal["fresh", "cache"]
+    outcome: Literal["valid", "invalid", "exempt", "schema_error"]
+    count: int = Field(ge=0)
+
+
+class OutputValidationSnapshot(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["observe", "enforce"]
+    metric: Literal["toolbox_output_validation_total"]
+    points: list[OutputValidationPoint]
 
 
 class OpenAiError(BaseModel):

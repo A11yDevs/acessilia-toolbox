@@ -50,6 +50,10 @@ and execution by artifact id use the filename. Records written before
 Public responses should avoid exposing storage credentials. Presigned URLs
 may be used when appropriate.
 
+Calls with an operation id also follow [operation request identity](operation-identity.md):
+upload retries must match bytes, filename and media type; execution retries by
+reference match the canonical artifact id without downloading it again.
+
 ## Content-addressable storage
 
 Where practical, derive immutable artifact identity from content:
@@ -87,13 +91,18 @@ artifact.presign
 The same contract could later be implemented by S3, Ceph, or local
 filesystem storage.
 
-If MinIO is unavailable during a write, `TOOLBOX_ARTIFACT_FALLBACK_MODE`
-decides what happens. With the default `disabled`, the write fails with
-provider unavailability (HTTP 503) instead of creating an object on one
-replica's private disk; inline-only results are still returned, without a
-persisted location. `local` (single instance) and `shared` (a filesystem
-mounted on every replica) store the artifact on the filesystem instead. Reads
-check both stores in every mode. If MinIO is unavailable and the artifact is
+If MinIO is unavailable during a write with an eligible availability failure
+(timeout, communication or recognized service outage),
+`TOOLBOX_ARTIFACT_FALLBACK_MODE` decides what happens. With the default
+`disabled`, the write fails with provider unavailability (HTTP 503) instead of
+creating an object on one replica's private disk; inline-only results are still
+returned, without a persisted location. `local` (single instance) and `shared`
+(a filesystem mounted on every replica) store the artifact on the filesystem
+instead. Reads search the backup for missing objects or classified availability
+failures in every mode. Credential, permission, configuration, service-rejection
+and internal failures stop instead of becoming successful fallback. See the
+[S3 failure policy](s3-failure-policy.md) for classification and consumer compatibility.
+If an eligible availability failure prevents the read and the artifact is
 absent from the filesystem, report provider unavailability. Artifacts stored
 on the filesystem are not copied back to MinIO automatically. Without a
 configured MinIO, the filesystem is the primary store in every mode. See

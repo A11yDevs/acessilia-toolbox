@@ -117,7 +117,7 @@ production, configure a password via `VALKEY_URL=redis://:password@host:6379`.
 | `MINIO_ACCESS_KEY` | `change-me` | **Replace** with a real key |
 | `MINIO_SECRET_KEY` | `change-me-too` | **Replace** with a real secret |
 | `ARTIFACT_FALLBACK_SOURCE` | `artifact-fallback` | Named volume or host path for filesystem failover; use a shared mount for replicas on different hosts |
-| `TOOLBOX_ARTIFACT_FALLBACK_MODE` | `disabled` | `disabled` propagates S3 write failures (inline-only results are still returned, without a persisted location); `local` permits single-instance fallback; `shared` declares a filesystem accessible by all replicas |
+| `TOOLBOX_ARTIFACT_FALLBACK_MODE` | `disabled` | `disabled` propagates classified S3 availability failures (inline-only results remain usable); `local` permits single-instance fallback; `shared` declares a filesystem accessible by all replicas. Configuration, request and internal failures stop in all modes. |
 | `VALKEY_URL` | `redis://localhost:6379` | Valkey cache endpoint |
 | `VALKEY_PORT` | `6379` | Valkey port |
 | `TOOLBOX_HOST` | `0.0.0.0` | uvicorn listen address |
@@ -127,11 +127,16 @@ production, configure a password via `VALKEY_URL=redis://:password@host:6379`.
 
 #### Artifact fallback and multiple replicas
 
-With the default `TOOLBOX_ARTIFACT_FALLBACK_MODE=disabled`, a failed S3 write
+With the default `TOOLBOX_ARTIFACT_FALLBACK_MODE=disabled`, an S3 availability failure
 returns HTTP 503 for uploads, by-reference results and binary outputs.
-Inline-only results are returned without a persisted location (see below). It
-never acknowledges an upload stored only on one replica's private disk. Existing backup objects remain readable when an S3
-store is configured. The mode controls S3 failover writes only. Without a
+Inline-only results are returned without a persisted location (see below).
+Credentials/permissions/configuration, rejected service requests and internal
+failures do not trigger backup writes, backup reads or inline success in any mode;
+see [S3 failure classification](s3-failure-policy.md). The write-readiness probe
+uses the same eligibility rule. The policy
+never acknowledges an upload stored only on one replica's private disk. Existing
+backup objects remain readable after missing-object or eligible availability
+failures. The mode controls S3 failover writes only. Without a
 configured S3 store, the filesystem remains the primary store in every mode,
 including `disabled`. Filesystem-only deployments on multiple hosts still need
 shared storage if requests can reach different replicas.
@@ -470,6 +475,15 @@ MinerU 4.0.12's seal-detection warp can receive OpenCV interpolation values
 large pages. `docker/patch-mineru-warp.py` rewrites that mapping at image build
 time and refuses to apply when the upstream source no longer matches.
 
+MinerU 4.0.12 also declares `docvortex<1`, a range wider than it supports:
+docvortex 0.6.8 renamed an argument MinerU 4.0.12 still passes in its old
+form, so every parse that reaches the native span text step fails with
+`parse_failed` (`argument 'private_ranges'`). Every MinerU image installs with
+`docker/mineru-constraints.txt`, which keeps docvortex below 0.6.8. The repair
+layer (`MINERU_REPAIR=1`) applies it too, so an image built before the
+constraints existed is fixed without a full rebuild. Raising `MINERU_VERSION`
+to 4.1 or later makes the install fail until that file is reviewed (#165).
+
 ### Recovering an extraction provider
 
 Both Compose files give `docling-serve` and `mineru-serve` the
@@ -566,9 +580,11 @@ docker stats --no-stream "$container"
 ```
 
 The Toolbox's `TOOLBOX_MAX_CONCURRENT_EXECUTIONS` is an admission limit per
-API process (default `4`), not a global MinerU concurrency limit across API
-replicas or direct sidecar callers. Size it along with every client's
-concurrency; start measurements with one extraction at a time. Request
+API process (default `4`) for the generic capability execution and artifact
+upload routes, not a global MinerU concurrency limit across API replicas or
+direct sidecar callers. Dedicated `/v1/datasets/*` routes are outside this
+admission limit. Size it along with every client's concurrency; start
+measurements with one extraction at a time. Request
 cancellation can leave remote extraction running, so a client timeout is not
 proof that MinerU capacity has been released. Core page preflight, dual-mode
 policy and user-visible degradation are tracked in Acessilia #349.
@@ -878,4 +894,4 @@ External providers/storage/cache
 
 ### Execution concurrency
 
-`TOOLBOX_MAX_CONCURRENT_EXECUTIONS` limits concurrent capability executions per API process (default: `4`, minimum: `1`). Excess executions receive HTTP 503; clients can retry after capacity becomes available. Size this limit for the memory and capacity of the connected providers.
+`TOOLBOX_MAX_CONCURRENT_EXECUTIONS` admits owner requests on `POST /v1/capabilities/{id}:execute` and `POST /v1/artifacts` per API process (default: `4`, minimum: `1`). Excess requests receive HTTP 503; clients can retry after capacity becomes available. Dedicated `/v1/datasets/*` routes, VLM chat, CLI and MCP are outside this admission limit; dedicated dataset routes also bypass the named-operation registry. Size this limit for the memory and capacity of the connected providers.

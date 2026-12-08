@@ -210,21 +210,45 @@ providers:
   - image/tiff
   - application/pdf
 - id: pure-code
-  version: '1.0'
+  version: 1.0.0
   transport: in_process
   capabilities:
   - code.normalize
   media_types:
   - text/plain
+- id: docstruct-repetition
+  version: 1.0.0
+  transport: in_process
+  timeout_seconds: 5
+  capabilities:
+  - document.text.guard_repetition
+  media_types:
+  - application/json
+- id: docstruct-text
+  version: 1.0.0
+  transport: in_process
+  timeout_seconds: 5
+  capabilities:
+  - document.text.normalize
+  media_types:
+  - application/json
+- id: docstruct-fusion
+  version: 1.0.0
+  transport: in_process
+  timeout_seconds: 60
+  capabilities:
+  - document.fusion.candidate
+  media_types:
+  - application/json
 - id: pure-text
-  version: '1.0'
+  version: 1.0.0
   transport: in_process
   capabilities:
   - text.postprocess
   media_types:
   - application/json
 - id: pure-media-inspect
-  version: '1.1'
+  version: 1.1.0
   transport: in_process
   capabilities:
   - media.inspect
@@ -237,7 +261,7 @@ providers:
   - application/pdf
   - text/html
 - id: pure-accessibility
-  version: '1.0'
+  version: 1.0.0
   transport: in_process
   capabilities:
   - accessibility.mark
@@ -255,8 +279,34 @@ providers:
   media_types:
   - application/json
   - text/plain
+- id: edge-tts
+  version: '6.1'
+  transport: in_process
+  timeout_seconds: 300
+  capabilities:
+  - audio.synthesize
+  media_types:
+  - text/plain
+  - text/markdown
+  config:
+    default_voice: pt-BR-FranciscaNeural
+    default_language: pt-BR
+- id: piper-tts
+  version: '1.2'
+  transport: http
+  endpoint: ${PIPER_TTS_URL:-http://piper-tts:5012}
+  health_path: /health
+  timeout_seconds: 300
+  capabilities:
+  - audio.synthesize
+  media_types:
+  - text/plain
+  - text/markdown
+  config:
+    default_voice: pt_BR-faber-medium
+    default_language: pt-BR
 - id: pure-chem
-  version: '1.0'
+  version: 1.0.0
   transport: in_process
   capabilities:
   - chem.convert
@@ -276,7 +326,7 @@ providers:
   - image/jpeg
   - image/tiff
 - id: homr
-  version: '0.1'
+  version: 0.1.0
   transport: in_process
   capabilities:
   - music.omr

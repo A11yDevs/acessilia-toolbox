@@ -12,7 +12,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from acessilia_toolbox.core.errors import InvalidInputError
+from acessilia_toolbox.core.errors import ConfigurationError, InvalidInputError
 from acessilia_toolbox.core.fingerprint import fingerprint_bytes
 
 
@@ -134,6 +134,13 @@ class NullCache:
 
     def put(self, key: str, value: dict[str, Any]) -> None:
         return None
+
+
+def require_store(store: ArtifactStore | None) -> ArtifactStore:
+    """Return the configured store or fail with the executor's stable message."""
+    if store is None:
+        raise ConfigurationError("no artifact storage provider is configured")
+    return store
 
 
 def shards(artifact_id: str) -> tuple[str, str, str]:

@@ -22,6 +22,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from tests.snapshot.comparator import compare  # noqa: E402
 
+from acessilia_toolbox.catalogue import check_catalogue  # noqa: E402
 from acessilia_toolbox.core.capability import CapabilityRegistry  # noqa: E402
 from acessilia_toolbox.core.executor import CapabilityExecutor  # noqa: E402
 from acessilia_toolbox.core.provider import (  # noqa: E402
@@ -54,11 +55,13 @@ def build_executor(endpoint: str) -> CapabilityExecutor:
     health = create_adapter(descriptor).health()
     if not health.healthy:
         raise SystemExit(f"docling-serve unreachable at {endpoint}: {health.detail}")
-    return CapabilityExecutor(
-        CapabilityRegistry.from_directory(PROJECT_ROOT / "capabilities"),
-        ProviderRegistry([descriptor]),
-        create_adapter,
-    )
+    # The live service's version is the descriptor's, checked like any
+    # configuration before recording (#190).
+    capabilities = CapabilityRegistry.from_directory(PROJECT_ROOT / "capabilities")
+    version = health.version or "unknown"
+    providers = ProviderRegistry([descriptor.model_copy(update={"version": version})])
+    check_catalogue(capabilities, providers)
+    return CapabilityExecutor(capabilities, providers, create_adapter)
 
 
 def documents(max_pages: int) -> list[Path]:

@@ -5,9 +5,10 @@ from threading import BoundedSemaphore
 
 import pytest
 import yaml
+from botocore.exceptions import ClientError
+from tests.fixtures.storage import FakeS3Client
 from tests.integration.test_artifacts_api import client as client_fixture
 from tests.integration.test_artifacts_api import store as store_fixture
-from tests.unit.test_artifact_storage import FakeS3Client
 
 from acessilia_toolbox.api.schemas import ReadinessResponse
 from acessilia_toolbox.core.fingerprint import fingerprint_bytes
@@ -36,9 +37,7 @@ def test_first_upload_metadata_is_immutable(store, backend):
         class ConditionalS3(FakeS3Client):
             def put_object(self, **kwargs):
                 if kwargs.get("IfNoneMatch") == "*" and kwargs["Key"] in self.objects:
-                    error = Exception("already exists")
-                    error.response = {"Error": {"Code": "PreconditionFailed"}}
-                    raise error
+                    raise ClientError({"Error": {"Code": "PreconditionFailed"}}, "PutObject")
                 return super().put_object(**kwargs)
 
         store = object.__new__(S3ArtifactStore)

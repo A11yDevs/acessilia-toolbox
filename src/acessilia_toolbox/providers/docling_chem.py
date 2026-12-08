@@ -12,7 +12,7 @@ import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from time import perf_counter
-from typing import Any
+from typing import Any, BinaryIO
 
 import httpx
 
@@ -29,8 +29,6 @@ from acessilia_toolbox.providers.pure_chem import normalize_mhchem
 CONVERT_PATH = "/v1/convert/file"
 VERSION_KEYS = ("docling-serve", "docling_serve_version", "version")
 
-VERSION = "0.1.0"
-
 # Prompt shipped alongside the picture so the VLM focuses on chemistry.
 CHEM_PROMPT = (
     "Describe any chemical reaction or chemical equation in this image. "
@@ -42,6 +40,7 @@ class DoclingChemProvider:
     """Chemistry recognition via docling-serve VLM pipeline."""
 
     supports_streaming_input = True
+    version_policy = "verified"
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
@@ -50,7 +49,7 @@ class DoclingChemProvider:
     def execute(
         self,
         capability_id: str,
-        payload: bytes,
+        payload: bytes | BinaryIO,
         *,
         filename: str,
         media_type: str,
@@ -102,6 +101,7 @@ class DoclingChemProvider:
                 provider=self.descriptor.id,
             )
 
+        reported_version = self._pick(versions)
         document = self._extract(body, prompt)
         completed_at = datetime.now(UTC)
         return ExtractionResult(
@@ -110,7 +110,8 @@ class DoclingChemProvider:
             started_at=started_at,
             completed_at=completed_at,
             duration_ms=round((perf_counter() - started_clock) * 1000),
-            version=self._pick(versions) or self.descriptor.version,
+            version=reported_version or self.descriptor.version,
+            version_verified=bool(reported_version),
             configuration={
                 "capability": capability_id,
                 "prompt": prompt,
@@ -136,10 +137,15 @@ class DoclingChemProvider:
             "prompt": prompt,
         }
 
-    def versions(self) -> dict[str, str]:
+    def reported_versions(self) -> dict[str, str] | None:
         with self._client(timeout=10.0) as client:
             versions = self._server_versions(client)
-        return {"provider": self._pick(versions) or self.descriptor.version}
+        picked = self._pick(versions)
+        return {"provider": picked} if picked else None
+
+    def versions(self) -> dict[str, str]:
+        reported = self.reported_versions()
+        return reported if reported is not None else {"provider": self.descriptor.version}
 
     def health(self) -> ProviderHealth:
         checked_at = datetime.now(UTC)
@@ -177,7 +183,11 @@ class DoclingChemProvider:
             return {}
         if not isinstance(data, dict):
             return {}
-        return {str(key): str(value) for key, value in data.items()}
+        return {
+            str(key): value.strip()
+            for key, value in data.items()
+            if isinstance(value, str) and value.strip()
+        }
 
     def _pick(self, versions: dict[str, str]) -> str | None:
         for key in VERSION_KEYS:

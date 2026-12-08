@@ -53,8 +53,15 @@ STYLES = ("ClearSpeak", "SimpleSpeak")
 VERBOSITIES = ("Terse", "Medium", "Verbose")
 
 
+# Local pure-Python mathml-to-latex mapper identity, independent of the
+# out-of-process math-speech sidecar (#210).
+MATHML_TO_LATEX_VERSION = "1.0.0"
+
+
 class MathSpeechProvider:
     """Calls the math-speech sidecar to convert and speak formulas."""
+
+    version_policy = "verified"
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
@@ -80,6 +87,9 @@ class MathSpeechProvider:
 
         started_at = datetime.now(UTC)
         started_clock = perf_counter()
+        version_verified = True
+        reported_components: dict[str, str] = {}
+        reported_version = ""
         if capability_id == "math.convert":
             direction = _choice(params, "direction", DIRECTIONS, "latex-to-mathml")
             configuration: dict[str, Any] = {"direction": direction}
@@ -93,11 +103,15 @@ class MathSpeechProvider:
                     "mathml": expression,
                     "direction": direction,
                 }
-                toolchain: dict[str, str] = {}
+                reported_version = MATHML_TO_LATEX_VERSION
+                reported_components = {"mathml_to_latex": MATHML_TO_LATEX_VERSION}
             else:
                 with self._client() as client:
                     answer = self._post(client, CONVERT_PATH, {"latex": expression})
                     toolchain = self._server_versions(client)
+                reported_version = toolchain.get("version", "")
+                version_verified = bool(reported_version)
+                reported_components = dict(toolchain) if version_verified else {}
                 document = {
                     "latex": expression,
                     "mathml": _field(answer, "mathml", self.descriptor.id),
@@ -116,6 +130,9 @@ class MathSpeechProvider:
                 }
                 answer = self._post(client, SPEAK_PATH, body)
                 toolchain = self._server_versions(client)
+            reported_version = toolchain.get("version", "")
+            version_verified = bool(reported_version)
+            reported_components = dict(toolchain) if version_verified else {}
             document = {
                 "latex": expression,
                 "verbalized": _field(answer, "speech", self.descriptor.id),
@@ -134,7 +151,9 @@ class MathSpeechProvider:
             started_at=started_at,
             completed_at=completed_at,
             duration_ms=int((perf_counter() - started_clock) * 1000),
-            version=toolchain.get("version") or self.descriptor.version,
+            version=reported_version or self.descriptor.version,
+            version_verified=version_verified,
+            reported_components=reported_components,
             configuration={
                 "provider": self.descriptor.id,
                 "capability": capability_id,
@@ -157,11 +176,20 @@ class MathSpeechProvider:
             ) from exc
 
         if response.status_code in (400, 413):
-            # The sidecar's detail names the error code, never the expression.
-            raise InvalidInputError(
-                f"math-speech rejected the expression: {_detail(response)}",
-                provider=self.descriptor.id,
-            )
+            # Only forward known safe sidecar error codes/identifiers in the
+            # public InvalidInputError message; unexpected upstream or proxy
+            # diagnostics are logged internally instead of reaching callers.
+            safe_detail = _safe_4xx_detail(response)
+            if safe_detail is None:
+                LOG.warning(
+                    "math-speech rejected expression with unexpected %s detail: %s",
+                    response.status_code,
+                    _detail(response),
+                )
+                message = "math-speech rejected the expression"
+            else:
+                message = f"math-speech rejected the expression: {safe_detail}"
+            raise InvalidInputError(message, provider=self.descriptor.id)
         if response.status_code == 503:
             raise ProviderUnavailableError(
                 f"math-speech is not ready: {_detail(response)}",
@@ -187,16 +215,35 @@ class MathSpeechProvider:
             )
         return data
 
-    def versions(self) -> dict[str, str]:
+    def reported_versions(
+        self,
+        *,
+        capability_id: str | None = None,
+        parameters: Mapping[str, Any] | None = None,
+    ) -> dict[str, str] | None:
+        if (
+            capability_id == "math.convert"
+            and (parameters or {}).get("direction") == "mathml-to-latex"
+        ):
+            # Local pure-Python mapper: does not depend on the remote sidecar.
+            return {
+                "provider": MATHML_TO_LATEX_VERSION,
+                "mathml_to_latex": MATHML_TO_LATEX_VERSION,
+            }
         try:
             with self._client(timeout=5.0) as client:
                 reported = self._server_versions(client)
         except Exception:
-            # The executor tolerates version failures; the declared version is
-            # then the only identity available for the cache key.
             LOG.debug("math-speech version probe failed", exc_info=True)
-            reported = {}
-        return {"provider": reported.get("version") or self.descriptor.version, **reported}
+            return None
+        version = reported.get("version")
+        if not version:
+            return None
+        return {"provider": version, **reported}
+
+    def versions(self) -> dict[str, str]:
+        reported = self.reported_versions()
+        return reported if reported is not None else {"provider": self.descriptor.version}
 
     def _server_versions(self, client: httpx.Client) -> dict[str, str]:
         """Version fields the sidecar reports, filtered to output identity."""
@@ -207,7 +254,11 @@ class MathSpeechProvider:
             return {}
         if not isinstance(data, dict):
             return {}
-        return {k: str(v) for k, v in data.items() if k in VERSION_KEYS}
+        return {
+            k: v.strip()
+            for k, v in data.items()
+            if k in VERSION_KEYS and isinstance(v, str) and v.strip()
+        }
 
     def health(self) -> ProviderHealth:
         checked_at = datetime.now(UTC)
@@ -246,6 +297,52 @@ def _field(answer: Mapping[str, Any], name: str, provider: str) -> str:
     if not isinstance(value, str):
         raise ProviderExecutionError(f"math-speech response lacks '{name}'", provider=provider)
     return value
+
+
+_KNOWN_4XX_CODES = frozenset(
+    {
+        "invalid_json",
+        "invalid_latex",
+        "invalid_mathml",
+        "invalid_parameter",
+        "invalid_preference",
+        "body_too_large",
+        "expression_too_large",
+    }
+)
+# Explicit allowlist of safe public reasons per 4xx code (no generic regex).
+# Any other suffix is logged internally and stripped down to the known code so
+# arbitrary upstream tokens, identifiers, or proxy text cannot reach callers.
+_SAFE_4XX_REASONS: Mapping[str, frozenset[str]] = {
+    "invalid_latex": frozenset({"MissingCloseBrace", "TeX error"}),
+}
+
+
+def _safe_4xx_detail(response: httpx.Response) -> str | None:
+    """Return a known safe 4xx error code/reason from math-speech, or None."""
+    try:
+        data = response.json()
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    raw = data.get("detail")
+    if not isinstance(raw, str):
+        return None
+    raw = raw.strip()
+    if raw in _KNOWN_4XX_CODES:
+        return raw
+    if ":" not in raw:
+        return None
+    code, reason = (part.strip() for part in raw.split(":", 1))
+    if code not in _KNOWN_4XX_CODES:
+        return None
+    if reason in _SAFE_4XX_REASONS.get(code, frozenset()):
+        return f"{code}: {reason}"
+    # Known error code with an unapproved reason suffix: log the raw detail
+    # internally and expose only the safe error code.
+    LOG.warning("math-speech %s rejected with unsanitized reason: %s", code, raw[:500])
+    return code
 
 
 def _detail(response: httpx.Response) -> str:
