@@ -1384,8 +1384,16 @@ def test_cached_entry_with_mismatched_provider_or_document_extractor_is_rejected
 
 
 def test_versioned_reported_versions_internal_type_error_fails_closed_without_retry() -> None:
-    """#282: an internal TypeError must not be mistaken for a signature mismatch."""
-    from acessilia_toolbox.core.dispatch import query_provider_versions
+    """#282: an internal TypeError must not be mistaken for a signature mismatch.
+
+    RV-01 (PR #286 review 6250674463): the fail-closed probe assertions below
+    would also pass an implementation that caught the TypeError inside
+    ``_invoke_reported_versions`` and returned a sentinel such as ``None`` or
+    ``{}``, since ``query_provider_versions`` maps both outcomes to the same
+    unavailable probe. The direct ``pytest.raises`` call pins the actual
+    acceptance criterion: the TypeError itself must escape the helper.
+    """
+    from acessilia_toolbox.core.dispatch import _invoke_reported_versions, query_provider_versions
 
     calls: list[dict[str, object]] = []
 
@@ -1404,12 +1412,21 @@ def test_versioned_reported_versions_internal_type_error_fails_closed_without_re
             )
             raise TypeError("boom from inside reported_versions")
 
+    adapter = VersionedAdapter()
+
+    with pytest.raises(TypeError, match="boom from inside reported_versions"):
+        _invoke_reported_versions(adapter.reported_versions, "math.convert", {}, 2)
+    assert calls == [
+        {"capability_id": "math.convert", "parameters": {}, "capability_version": 2}
+    ]
+
     probe = query_provider_versions(
-        VersionedAdapter(), capability_id="math.convert", parameters={}, capability_version=2
+        adapter, capability_id="math.convert", parameters={}, capability_version=2
     )  # type: ignore[arg-type]
 
     assert calls == [
-        {"capability_id": "math.convert", "parameters": {}, "capability_version": 2}
+        {"capability_id": "math.convert", "parameters": {}, "capability_version": 2},
+        {"capability_id": "math.convert", "parameters": {}, "capability_version": 2},
     ]
     assert probe.trust == "unavailable"
     assert probe.queried_version is None
