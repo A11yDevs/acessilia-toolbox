@@ -16,6 +16,7 @@ import copy
 import importlib.util
 import json
 from pathlib import Path
+from typing import Any
 
 import jsonschema
 import pytest
@@ -162,22 +163,176 @@ def test_published_schemas_have_no_dangling_refs_and_validate_mono_provenance():
         jsonschema.validate(bad, result_schema)
 
 
-def test_output_schema_leaves_no_room_for_an_adoption_field():
-    """A protective, not just descriptive, test: the published schema's
-    ``additionalProperties: false`` means an adoption-shaped field could never
-    pass validation, so it could never ship unnoticed."""
-    result_schema = json.loads((ROOT / "schemas/fusion-candidate-result@1.json").read_text())
+EXPECTED_RESULT_DOCUMENT_KEYS: frozenset[str] = frozenset(
+    {"contract", "binding", "mode", "sources", "candidate"}
+)
+EXPECTED_CANDIDATE_KEYS: frozenset[str] = frozenset(
+    {"status", "document", "fusion_stats", "fusion_evidence"}
+)
+OPEN_RESULT_OBJECT_PATHS: frozenset[tuple[str, ...]] = frozenset(
+    {
+        ("ManifestElement", "properties", "metadata"),
+        ("EvidencePage", "properties", "stats"),
+        ("DualCandidate", "properties", "fusion_stats"),
+    }
+)
+ADOPTION_PROPERTY_TOKENS: tuple[str, ...] = (
+    "adopt",
+    "appli",
+    "apply",
+    "promot",
+    "accept",
+    "commit",
+    "substitut",
+    "replac",
+    "activat",
+    "authoritative",
+    "selected",
+)
+
+
+def _assert_no_adoption_result_schema(result_schema: dict[str, Any]) -> None:
+    assert "properties" not in result_schema
+    assert result_schema.get("oneOf") == [
+        {"$ref": "#/$defs/MonoResult"},
+        {"$ref": "#/$defs/DualResult"},
+    ]
+
+    defs = result_schema["$defs"]
     for name in ("MonoResult", "DualResult"):
-        definition = result_schema["$defs"][name]
+        definition = defs[name]
         assert definition["additionalProperties"] is False
-        assert set(definition["required"]) == {
-            "contract", "binding", "mode", "sources", "candidate",
-        }
+        assert set(definition["required"]) == EXPECTED_RESULT_DOCUMENT_KEYS
+        assert set(definition["properties"]) == EXPECTED_RESULT_DOCUMENT_KEYS
     for name in ("MonoCandidate", "DualCandidate"):
-        definition = result_schema["$defs"][name]
+        definition = defs[name]
         assert definition["additionalProperties"] is False
-        assert "adopted" not in definition["properties"]
-        assert "applied" not in definition["properties"]
+        assert set(definition["required"]) == EXPECTED_CANDIDATE_KEYS
+        assert set(definition["properties"]) == EXPECTED_CANDIDATE_KEYS
+
+    seen_open_paths: set[tuple[str, ...]] = set()
+    checked_closed_objects = 0
+
+    def _is_adoption_shaped(prop_name: str) -> bool:
+        lowered = prop_name.lower()
+        return any(token in lowered for token in ADOPTION_PROPERTY_TOKENS)
+
+    def _walk(node: object, path: tuple[str, ...]) -> None:
+        nonlocal checked_closed_objects
+        if isinstance(node, dict):
+            node_type = node.get("type")
+            is_object = node_type == "object" or (
+                isinstance(node_type, list) and "object" in node_type
+            )
+            if is_object:
+                if path in OPEN_RESULT_OBJECT_PATHS:
+                    seen_open_paths.add(path)
+                else:
+                    assert node.get("additionalProperties") is False, (
+                        f"{'.'.join(path)} must set additionalProperties: false"
+                    )
+                    assert "patternProperties" not in node, (
+                        f"{'.'.join(path)} must not declare patternProperties"
+                    )
+                    assert node.get("unevaluatedProperties") is not True, (
+                        f"{'.'.join(path)} must not open unevaluatedProperties"
+                    )
+                    checked_closed_objects += 1
+
+            properties = node.get("properties")
+            if isinstance(properties, dict):
+                for prop_name, prop_schema in properties.items():
+                    assert not _is_adoption_shaped(prop_name), (
+                        f"adoption-shaped property {prop_name!r} at {'.'.join(path)}"
+                    )
+                    _walk(prop_schema, (*path, "properties", prop_name))
+
+            required = node.get("required")
+            if isinstance(required, list):
+                for prop_name in required:
+                    if isinstance(prop_name, str):
+                        assert not _is_adoption_shaped(prop_name), (
+                            f"adoption-shaped required property {prop_name!r} at {'.'.join(path)}"
+                        )
+
+            for keyword in ("allOf", "anyOf", "oneOf"):
+                branches = node.get(keyword)
+                if isinstance(branches, list):
+                    for index, branch in enumerate(branches):
+                        _walk(branch, (*path, f"{keyword}[{index}]"))
+
+            for keyword in ("items", "additionalProperties", "not", "if", "then", "else"):
+                sub = node.get(keyword)
+                if isinstance(sub, dict):
+                    _walk(sub, (*path, keyword))
+        elif isinstance(node, list):
+            for index, item in enumerate(node):
+                _walk(item, (*path, f"[{index}]"))
+
+    for def_name, definition in defs.items():
+        _walk(definition, (def_name,))
+
+    assert seen_open_paths == OPEN_RESULT_OBJECT_PATHS
+    assert checked_closed_objects >= len(defs)
+
+
+def test_output_schema_leaves_no_room_for_an_adoption_field():
+    """A protective, not just descriptive, test: every closed ``$defs`` object
+    schema sets ``additionalProperties: false`` and declares no optional or
+    required adoption-shaped property, so an adoption field could never pass
+    validation or ship unnoticed."""
+    result_schema = json.loads((ROOT / "schemas/fusion-candidate-result@1.json").read_text())
+    _assert_no_adoption_result_schema(result_schema)
+
+    for case_name in ("mono-single-source", "dual-two-page-auto-pick"):
+        case = next(c for c in POSITIVE if c["name"] == case_name)
+        valid = json.loads(fcand.compose_fusion_candidate(payload_for(case)))
+        jsonschema.validate(valid, result_schema)
+        for target_path in (
+            (),
+            ("binding",),
+            ("sources",),
+            ("candidate",),
+            ("candidate", "document"),
+        ):
+            mutated = copy.deepcopy(valid)
+            cursor = mutated
+            for segment in target_path:
+                cursor = cursor[segment]
+            cursor["adopted"] = True
+            with pytest.raises(jsonschema.ValidationError):
+                jsonschema.validate(mutated, result_schema)
+
+
+@pytest.mark.parametrize(
+    "def_name",
+    ["MonoResult", "DualResult", "Binding", "Sources", "MonoDocument", "FusedDocument"],
+)
+def test_no_adoption_schema_guard_rejects_optional_adoption_properties(def_name: str):
+    result_schema = json.loads((ROOT / "schemas/fusion-candidate-result@1.json").read_text())
+    mutated = copy.deepcopy(result_schema)
+    mutated["$defs"][def_name]["properties"]["adopted"] = {"type": "boolean"}
+    with pytest.raises(AssertionError):
+        _assert_no_adoption_result_schema(mutated)
+
+
+def test_no_adoption_schema_guard_rejects_required_adoption_and_opened_objects():
+    result_schema = json.loads((ROOT / "schemas/fusion-candidate-result@1.json").read_text())
+
+    with_required_adoption = copy.deepcopy(result_schema)
+    with_required_adoption["$defs"]["Binding"]["required"].append("applied")
+    with pytest.raises(AssertionError):
+        _assert_no_adoption_result_schema(with_required_adoption)
+
+    with_open_binding = copy.deepcopy(result_schema)
+    with_open_binding["$defs"]["Binding"]["additionalProperties"] = True
+    with pytest.raises(AssertionError):
+        _assert_no_adoption_result_schema(with_open_binding)
+
+    with_open_nested = copy.deepcopy(result_schema)
+    with_open_nested["$defs"]["Binding"]["properties"]["versions"]["additionalProperties"] = True
+    with pytest.raises(AssertionError):
+        _assert_no_adoption_result_schema(with_open_nested)
 
 
 # --- Discovery and registration -----------------------------------------
@@ -217,10 +372,20 @@ def test_executor_composition_matches_the_underlying_operation(case):
     assert result.document["candidate"] == case["expected_candidate"]
 
 
-def test_rest_execution_round_trips_a_mono_candidate_and_reports_no_adoption(monkeypatch):
+@pytest.mark.parametrize(
+    ("case_name", "expected_mode", "expected_status"),
+    [
+        ("mono-single-source", "mono", "single-source"),
+        ("dual-two-page-auto-pick", "dual", "fused"),
+    ],
+)
+def test_rest_execution_round_trips_candidates_and_reports_no_adoption(
+    monkeypatch, case_name: str, expected_mode: str, expected_status: str
+):
     monkeypatch.setattr("acessilia_toolbox.api.auth.TOOLBOX_API_KEY", "fusion-capability-test-key")
-    case = next(c for c in POSITIVE if c["name"] == "mono-single-source")
+    case = next(c for c in POSITIVE if c["name"] == case_name)
     payload = fcand.encode(request_for(case))
+    direct = json.loads(fcand.compose_fusion_candidate(payload))
     with TestClient(
         create_app(
             CapabilityRegistry.from_directory(ROOT / "capabilities"),
@@ -238,8 +403,11 @@ def test_rest_execution_round_trips_a_mono_candidate_and_reports_no_adoption(mon
         assert response.status_code == 200, response.text
         body = response.json()
         assert body["capability"] == f"{CAPABILITY}@1"
-        assert body["document"]["mode"] == "mono"
-        assert body["document"]["candidate"]["status"] == "single-source"
+        assert set(body["document"]) == EXPECTED_RESULT_DOCUMENT_KEYS
+        assert set(body["document"]["candidate"]) == EXPECTED_CANDIDATE_KEYS
+        assert body["document"]["mode"] == expected_mode
+        assert body["document"]["candidate"]["status"] == expected_status
+        assert body["document"] == direct
 
 
 # --- Typed errors propagate unwrapped ------------------------------------
