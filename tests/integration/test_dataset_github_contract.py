@@ -27,10 +27,11 @@ from acessilia_toolbox.api.rest import (
     get_dataset_item,
     list_dataset_items,
     list_dataset_splits,
+    sync_dataset,
 )
 from acessilia_toolbox.core.artifact import ExecutionCache
 from acessilia_toolbox.core.capability import CapabilityRegistry
-from acessilia_toolbox.core.errors import DatasetProviderError
+from acessilia_toolbox.core.errors import DatasetNotFoundError, DatasetProviderError
 from acessilia_toolbox.core.executor import CapabilityExecutor
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
 from acessilia_toolbox.providers.dataset import DatasetAdapter
@@ -42,6 +43,7 @@ from acessilia_toolbox.providers.dataset_github import (
     REFERENCE_MANIFEST_SCHEMA_PATH,
     GitHubDatasetProvider,
 )
+from acessilia_toolbox.providers.dataset_huggingface import HuggingFaceDatasetProvider
 from acessilia_toolbox.providers.storage import FilesystemArtifactStore
 
 REPO = Path(__file__).resolve().parents[2]
@@ -791,6 +793,72 @@ def test_rest_routes_use_the_requested_legacy_revision_when_default_is_unavailab
         assert item["id"] == "001"
         assert item["revision"] == LEGACY_DATASET_REVISION
         assert {revision for _, revision, _ in requests} == {LEGACY_DATASET_REVISION}
+
+
+def test_rest_resolves_a_moving_dataset_alias_once_per_request(real_contract):
+    paths = ("input/manifest.csv", "input/formula-images/ground_truth.csv", "input/001.pdf")
+    files = {
+        path: subprocess.check_output(
+            ["git", "-C", str(DATASET_FIXTURE), "show", f"{LEGACY_DATASET_REVISION}:{path}"]
+        )
+        for path in paths
+    }
+    legacy, requests = _mock_github(files, root=None)
+    alias = "release"
+    resolutions = []
+
+    def moving_branch(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.github.com":
+            revision = LEGACY_DATASET_REVISION if not resolutions else "a" * 40
+            resolutions.append(revision)
+            return httpx.Response(200, json={"sha": revision}, request=request)
+        return legacy.send(request)
+
+    provider = real_contract["provider"]
+    provider._http.close()
+    with legacy, httpx.Client(transport=httpx.MockTransport(moving_branch)) as client:
+        provider._http = client
+        item = get_dataset_item(
+            DATASET_ID, "input", "001",
+            real_contract["executor"], real_contract["providers"],
+            revision=alias,
+        )
+
+    assert resolutions == [LEGACY_DATASET_REVISION]
+    assert {revision for _, revision, _ in requests} == {LEGACY_DATASET_REVISION}
+    assert item["metadata"]["dataset_contract"]["revision"] == {
+        "requested": alias, "effective": LEGACY_DATASET_REVISION,
+    }
+
+
+def test_rest_sync_checks_dataset_ownership_with_mirroring_disabled(real_contract):
+    github = real_contract["provider"]
+    hf_descriptor = ProviderDescriptor(
+        id="dataset-a-huggingface",
+        version="2.0",
+        transport="in_process",
+        capabilities=DATASET_CAPABILITIES,
+    )
+    hf = HuggingFaceDatasetProvider(hf_descriptor)
+    providers = ProviderRegistry([hf_descriptor, github.descriptor])
+    adapters = {
+        hf_descriptor.id: DatasetAdapter(hf_descriptor, hf),
+        github.descriptor.id: DatasetAdapter(github.descriptor, github),
+    }
+    executor = CapabilityExecutor(
+        CapabilityRegistry.from_directory(REPO / "capabilities"),
+        providers, lambda descriptor: adapters[descriptor.id],
+    )
+    try:
+        result = sync_dataset(DATASET_ID, executor, providers, revision="release", split="input")
+        assert result == [{
+            "status": "skipped", "reason": "mirroring is disabled",
+            "requested_revision": "release", "revision": DATASET_REFERENCE_REVISION,
+        }]
+        with pytest.raises(DatasetNotFoundError, match="unregistered"):
+            sync_dataset("unregistered", executor, providers, revision="release", split="input")
+    finally:
+        hf._http.close()
 
 
 def test_published_legacy_revision_requires_formula_reference_manifest(real_contract):

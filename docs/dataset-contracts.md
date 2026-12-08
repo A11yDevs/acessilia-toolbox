@@ -24,9 +24,8 @@ The generic object/array OpenAPI response models remain in place to preserve
 serialization and validation behavior. The extension and exported route map
 provide the normative schema binding, rather than introducing typed response
 serialization that could add defaults, remove fields or change nulls. Dataset
-routes execute the version in that binding, currently version 1, including
-the describe query used to resolve the provider. A future capability version
-does not implicitly replace the dedicated route's contract.
+routes execute the capability version in the binding. Adopting a later
+version requires updating the dedicated route's contract.
 
 ## Published responses
 
@@ -46,20 +45,18 @@ There is no `document` or pagination envelope around the REST response.
 | `GET /{dataset_id}/splits/{split}/sample` | `dataset.sample` | `dataset-sample@1`: array of full `DatasetItem` |
 | `POST /{dataset_id}/sync` | `dataset.sync` | `dataset-sync-report@1`: array of sync events |
 
-`revision` retains its existing optional Git/HuggingFace revision semantics.
-Item listings use `limit` (1–1000, default 100) and `offset` (at least 0,
-default 0). Sample uses `n` (1–100, default 5) and may return fewer items
-than requested. Sync optionally restricts a `split`. Query constraints remain
-published in OpenAPI. During item listing, exceptions raised by a provider remain
-errors (represented as `Error:` text in MCP); they are not converted into
-successful empty lists.
-A missing required GitHub manifest is a provider error. A valid,
-header-only manifest is an empty collection. Hugging Face returns an empty
-listing when the upstream directory is missing or empty. The GitHub provider
-resolves a branch or tag to an immutable commit before listing. Its
-`default_revision` stays configured and `revisions` includes the effective
-commit used to describe the requested snapshot. Unknown datasets and missing
-items remain errors.
+Use `revision` to select a Git or Hugging Face revision. For GitHub,
+`default_revision` reflects the provider configuration and `revisions`
+includes the effective SHA. See [provider layouts and settings](api.md#dataset-provider-revisions-and-references).
+
+Item listings accept `limit` from 1 to 1000 (default 100) and `offset` from
+0 (default 0). Samples accept `n` from 1 to 100 (default 5) and can return
+fewer items. Sync accepts an optional `split`.
+
+A required GitHub manifest that is missing or invalid raises a provider error.
+A valid header-only manifest represents an empty collection. Hugging Face
+listings return `[]` for missing or empty directories. Unknown datasets and
+missing items raise errors. MCP reports provider errors as `Error:` text.
 
 ### Summaries and full items
 
@@ -68,6 +65,19 @@ items remain errors.
 `artifacts` and `annotations` instead. Each reference describes a dataset
 `path`, media type and optional content metadata; it is not the separate
 content-addressed `artifact/reference@1` contract.
+
+For GitHub items and summaries, `revision` is the effective SHA, and
+`metadata.dataset_contract.revision` records the requested and effective
+values. Downloads expose the values in `X-Dataset-Requested-Revision` and
+`X-Dataset-Revision`.
+
+`metadata.dataset_contract.references` lists each applicable task's coverage,
+provenance, content schema, path and record selector. It preserves separate
+selectors for references in the same file. `annotations` includes each
+physical path once, and `artifact_count` counts unique paths across artifacts
+and annotations. `has_annotations` signals at least one applicable reference
+file. An unknown `eligible_count` is `null`. An `unannotated` task appears
+only in metadata. An annotated negative has an annotation artifact.
 
 The existing execute manifests of `dataset.list_items@1` and
 `dataset.sample@1` both name `artifact/dataset-item-list@1`. That shared family
@@ -140,7 +150,4 @@ This resolves the publication gap tracked in [#158](https://github.com/A11yDevs/
 for the SDK's [binding-generation work](https://github.com/A11yDevs/acessilia/issues/213).
 The SDK capture/generation step must retain `dataset_routes` and refresh the
 selected schemas from the same immutable Toolbox commit. Its existing
-allowlist, provider and retry decisions remain SDK-owned. The provider/reference
-changes in [PR #155](https://github.com/A11yDevs/acessilia-toolbox/pull/155) must
-preserve these wire examples or update their contracts explicitly; after any
-schema change, regenerate the collections and run the same conformance suite.
+allowlist, provider and retry decisions remain SDK-owned.

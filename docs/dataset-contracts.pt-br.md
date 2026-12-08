@@ -24,9 +24,8 @@ Os modelos genéricos de objeto/array do OpenAPI permanecem para preservar
 o comportamento de serialização e validação. A extensão e o mapa de rotas
 exportado fornecem o vínculo normativo de schema, em vez de introduzir uma
 serialização tipada que poderia acrescentar defaults, remover campos ou
-alterar nulos. As rotas executam a versão do vínculo, atualmente 1, incluindo
-a consulta de descrição que resolve o provider. Uma versão futura da capacidade
-não substitui implicitamente o contrato da rota dedicada.
+alterar nulos. Cada rota executa a versão da capacidade indicada no vínculo.
+A adoção de outra versão exige atualizar o contrato da rota.
 
 ## Respostas publicadas
 
@@ -45,19 +44,19 @@ vazias `[]`. A resposta REST não tem envelope `document` nem de paginação.
 | `GET /{dataset_id}/splits/{split}/sample` | `dataset.sample` | `dataset-sample@1`: array de `DatasetItem` completos |
 | `POST /{dataset_id}/sync` | `dataset.sync` | `dataset-sync-report@1`: array de eventos de sincronização |
 
-`revision` mantém sua semântica opcional de revisão Git/HuggingFace.
-A listagem de itens usa `limit` (1–1000, default 100) e `offset` (ao menos 0,
-default 0). A amostragem usa `n` (1–100, default 5) e pode devolver menos
-itens do que o solicitado. Sync permite restringir um `split`. As restrições
-de consulta continuam publicadas no OpenAPI. Durante a listagem de itens, exceções
-lançadas por um provider continuam sendo erros (representados como texto `Error:`
-no MCP); elas não são convertidas em listas vazias bem-sucedidas.
-As listagens têm uma exceção existente:
-um manifesto GitHub ou diretório HuggingFace ausente (HTTP 404 externo) retorna
-`[]`, assim como um split legitimamente vazio. Portanto, uma listagem vazia por
-si só não comprova que o conteúdo externo existe. Datasets desconhecidos e itens
-ausentes continuam gerando erros. Esta publicação de contratos preserva esses
-comportamentos dos providers.
+Use `revision` para selecionar uma revisão do Git ou do Hugging Face. No
+GitHub, `default_revision` reflete a configuração do provider e `revisions`
+inclui o SHA efetivo. Veja os [layouts e as opções do provider](api.md#dataset-provider-revisions-and-references).
+
+A listagem aceita `limit` de 1 a 1000 (padrão 100) e `offset` a partir de 0
+(padrão 0). A amostra aceita `n` de 1 a 100 (padrão 5) e pode retornar menos
+itens. A sincronização aceita um `split` opcional.
+
+Um manifesto obrigatório do GitHub ausente ou inválido gera erro do provider.
+Um manifesto válido apenas com o cabeçalho representa uma coleção vazia. No
+Hugging Face, a listagem retorna `[]` para diretórios ausentes ou vazios.
+Datasets desconhecidos e itens ausentes geram erros. O MCP apresenta erros
+do provider como texto `Error:`.
 
 ### Resumos e itens completos
 
@@ -66,6 +65,20 @@ comportamentos dos providers.
 contêm `artifacts` e `annotations` em seu lugar. Cada referência descreve
 um `path` no dataset, tipo de mídia e metadados opcionais de conteúdo; não é
 o contrato separado `artifact/reference@1`, endereçado por conteúdo.
+
+Nos itens e resumos do GitHub, `revision` contém o SHA efetivo.
+`metadata.dataset_contract.revision` registra os valores solicitado e efetivo.
+Os downloads expõem esses valores em `X-Dataset-Requested-Revision` e
+`X-Dataset-Revision`.
+
+`metadata.dataset_contract.references` lista a cobertura, a proveniência, o
+schema, o caminho e o seletor de cada tarefa aplicável. Referências no mesmo
+arquivo mantêm seletores separados. `annotations` inclui cada caminho físico
+uma vez, e `artifact_count` conta os caminhos únicos entre artefatos e
+anotações. `has_annotations` indica que há pelo menos um arquivo de
+referência aplicável. Quando o total elegível é desconhecido, `eligible_count`
+é `null`. Uma tarefa `unannotated` aparece só nos metadados. Um negativo
+anotado tem um artefato de anotação.
 
 Os manifestos execute existentes de `dataset.list_items@1` e
 `dataset.sample@1` nomeiam `artifact/dataset-item-list@1`. Essa família
@@ -141,6 +154,3 @@ para o trabalho de [geração de bindings do SDK](https://github.com/A11yDevs/ac
 A etapa de captura/geração no SDK deve manter `dataset_routes` e atualizar
 os schemas selecionados a partir do mesmo commit imutável da Toolbox.
 Decisões de allowlist, providers e retries continuam pertencendo ao SDK.
-As mudanças de providers/referências do [PR #155](https://github.com/A11yDevs/acessilia-toolbox/pull/155)
-devem preservar esses exemplos de comunicação ou atualizar seus contratos
-explicitamente; após alterar schemas, regenerar coleções e executar a mesma suíte.
