@@ -1,0 +1,40 @@
+id: document.text.repair_unicode
+version: 1
+description: >-
+  Detect or repair legacy TeX-extraction Unicode artifacts (NFD runs,
+  dotless i, spacing diacritics, the crase and split ligatures) in a
+  bounded, page-aware batch of prose, heading and table elements, and
+  reattach a detached negation-overlay slash (``≠``-style) to the relation
+  it negates, purely from element boxes. mode="detect" only aggregates
+  document-level evidence: no overlay is resolved and no element changes.
+  mode="repair" resolves overlays first, then rewrites eligible targets in
+  place; a formula host whose text already carries LaTeX markup is left
+  untouched, and an element flagged overlay_already_resolved is skipped, so
+  a retry with the same batch is idempotent. The caller owns workflow
+  decisions (A11yDevs/acessilia#1118).
+
+input:
+  schema: artifact/unicode-repair-request@1
+  media_types:
+    - application/json
+
+output:
+  schema: artifact/unicode-repair-result@1
+  media_types:
+    - application/json
+
+execution:
+  deterministic: true
+  idempotent: true
+  cacheable: true
+  timeout_hint_seconds: 5
+
+semantics:
+  requires:
+    - text_available
+  produces:
+    - text_unicode_repaired
+
+providers:
+  - id: docstruct-text
+    version: "1.1.0+"

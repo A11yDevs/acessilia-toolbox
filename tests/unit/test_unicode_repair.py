@@ -1,0 +1,513 @@
+"""Bounded Unicode repair through its published contract and real executor.
+
+A11yDevs/acessilia#1118 (C-03 of the accepted F2/F3 design for #804).
+"""
+
+from __future__ import annotations
+
+import importlib.metadata
+import importlib.util
+import json
+from pathlib import Path
+from unittest.mock import Mock
+
+import jsonschema
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from acessilia_toolbox.api.app import create_app
+from acessilia_toolbox.core.capability import CapabilityRegistry
+from acessilia_toolbox.core.errors import (
+    InvalidInputError,
+    ProviderExecutionError,
+    ProviderTimeoutError,
+    UnsupportedMediaTypeError,
+    UploadTooLargeError,
+)
+from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
+from acessilia_toolbox.operations.unicode_repair import (
+    MAX_ELEMENTS,
+    MAX_REQUEST_BYTES,
+    UnicodeRepairRequest,
+    UnicodeRepairResult,
+    repair_unicode,
+)
+from acessilia_toolbox.providers import create_adapter, docstruct_text
+from acessilia_toolbox.providers.docstruct_text import (
+    UNICODE_REPAIR_CAPABILITY as CAPABILITY,
+)
+from acessilia_toolbox.providers.docstruct_text import DocstructTextProvider
+
+ROOT = Path(__file__).resolve().parents[2]
+
+DEFAULT_POLICY = {
+    "standalone_spacing_min": 5,
+    "allow_standalone_override": None,
+    "overlay_host_tolerance": 1.5,
+}
+
+
+def descriptor() -> ProviderDescriptor:
+    return ProviderRegistry.from_file(ROOT / "providers-config.yaml").resolve(
+        CAPABILITY, "docstruct-text"
+    )
+
+
+def box(left: float, top: float, right: float, bottom: float) -> dict:
+    return {"left": left, "top": top, "right": right, "bottom": bottom, "coord_origin": "TOPLEFT"}
+
+
+def request_body(elements: list[dict], *, mode: str = "repair", policy: dict | None = None) -> dict:
+    return {
+        "contract": "unicode-repair@1",
+        "mode": mode,
+        "language": "pt-BR",
+        "policy": policy or DEFAULT_POLICY,
+        "elements": elements,
+    }
+
+
+def payload(elements: list[dict], **kwargs) -> bytes:
+    return json.dumps(request_body(elements, **kwargs), ensure_ascii=False).encode()
+
+
+def execute(data: bytes, **kwargs):
+    return DocstructTextProvider(descriptor()).execute(
+        CAPABILITY, data, filename="batch.json", media_type="application/json", **kwargs
+    )
+
+
+def prose(element_id: str, text: str | None, **extra) -> dict:
+    return {"id": element_id, "block_type": "prose", "page_number": 1, "text": text, **extra}
+
+
+# --- detect mode: no delta, document-level evidence only ------------------
+
+
+def test_detect_mode_reports_evidence_without_editing_anything():
+    result = execute(payload([prose("e1", "café é bom")], mode="detect")).document
+    assert result["overlays"] == []
+    [item] = result["results"]
+    assert item["edited"] is False
+    assert item["text"] == "café é bom"
+    assert item["rules"] == []
+    assert item["edits"] == 0
+    assert item["needs_review"] is False
+    assert result["document_evidence"]["combining_runs"] == 2
+    assert result["document_evidence"]["elements_with_signal"] == 1
+
+
+# --- repair mode: direct text repair ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("source", "expected", "rules"),
+    [
+        ("café", "café", ["nfc"]),
+        ("ı̀stambul", "ìstambul", ["dotless-base"]),  # noqa: RUF001
+        ("", "", []),
+        (None, None, []),
+        ("$ á b $", "$ á b $", []),  # protected span: untouched
+    ],
+)
+def test_prose_repair_matches_the_library_decision(source, expected, rules):
+    result = execute(payload([prose("e1", source)])).document
+    [item] = result["results"]
+    assert item["text"] == expected
+    assert item["rules"] == rules
+    assert item["edited"] == (expected != source)
+
+
+def test_formula_and_other_block_types_are_never_direct_repair_targets():
+    elements = [
+        {"id": "f1", "block_type": "formula", "page_number": 1, "text": "café"},
+        {"id": "o1", "block_type": "other", "page_number": 1, "text": "café"},
+    ]
+    result = execute(payload(elements)).document
+    for item in result["results"]:
+        assert item["edited"] is False
+        assert item["text"] == "café"
+    # Still excluded from document_evidence, like the core's own collection.
+    assert result["document_evidence"]["elements_with_signal"] == 0
+
+
+# --- table repair: caption + cells, never mutating the request ------------
+
+
+def test_table_repair_rewrites_cells_and_caption_without_mutating_the_input():
+    table_ast = {
+        "caption": "Tı̇tulo",  # noqa: RUF001
+        "header": [],
+        "body": [{"cells": [{"text": "café", "rowspan": 1, "colspan": 1}]}],
+        "footer": [],
+    }
+    element = {"id": "t1", "block_type": "table", "page_number": 1, "table_ast": table_ast}
+    before = json.loads(json.dumps(table_ast))
+
+    result = execute(payload([element])).document
+    [item] = result["results"]
+    assert item["table_ast"]["body"][0]["cells"][0]["text"] == "café"
+    assert item["edited"] is True
+    assert table_ast == before, "the request's table_ast must not be mutated"
+
+
+def test_a_table_without_a_table_ast_is_a_no_op():
+    element = {"id": "t1", "block_type": "table", "page_number": 1}
+    result = execute(payload([element])).document
+    [item] = result["results"]
+    assert item == {
+        "id": "t1",
+        "input_fingerprint": item["input_fingerprint"],
+        "edited": False,
+        "text": None,
+        "table_ast": None,
+        "rules": [],
+        "edits": 0,
+        "needs_review": False,
+        "confidence": None,
+        "negation_overlays_composed": 0,
+    }
+
+
+# --- negation-overlay resolution --------------------------------------------
+
+
+def test_a_detached_slash_is_composed_into_its_unique_host():
+    elements = [
+        prose("host", "h = 0", bbox=box(0, 0, 100, 20)),
+        {
+            "id": "slash",
+            "block_type": "other",
+            "page_number": 1,
+            "bbox": box(48, 2, 52, 18),
+            "text": "̸",
+        },
+    ]
+    result = execute(payload(elements)).document
+    assert result["overlays"] == [{"overlay_id": "slash", "outcome": "composed", "host_id": "host"}]
+    by_id = {item["id"]: item for item in result["results"]}
+    assert by_id["host"]["text"] == "h ≠ 0"
+    assert by_id["host"]["negation_overlays_composed"] == 1
+    assert by_id["slash"]["edited"] is False
+
+
+def test_overlay_without_a_bbox_is_no_host():
+    elements = [
+        prose("host", "h = 0", bbox=box(0, 0, 100, 20)),
+        {"id": "slash", "block_type": "other", "page_number": 1, "text": "̸"},
+    ]
+    result = execute(payload(elements)).document
+    assert result["overlays"] == [{"overlay_id": "slash", "outcome": "no-host", "host_id": None}]
+
+
+def test_two_equidistant_candidates_are_ambiguous():
+    elements = [
+        prose("left", "h = 0", bbox=box(0, 0, 40, 20)),
+        prose("right", "k = 0", bbox=box(60, 0, 100, 20)),
+        {
+            "id": "slash",
+            "block_type": "other",
+            "page_number": 1,
+            "bbox": box(48, 2, 52, 18),
+            "text": "̸",
+        },
+    ]
+    result = execute(
+        payload(elements, policy={**DEFAULT_POLICY, "overlay_host_tolerance": 20.0})
+    ).document
+    assert result["overlays"] == [
+        {"overlay_id": "slash", "outcome": "ambiguous-host", "host_id": None}
+    ]
+
+
+def test_formula_host_with_latex_markup_is_left_untouched():
+    elements = [
+        {
+            "id": "host",
+            "block_type": "formula",
+            "page_number": 1,
+            "bbox": box(0, 0, 100, 20),
+            "text": "$x = 1$",
+        },
+        {
+            "id": "slash",
+            "block_type": "other",
+            "page_number": 1,
+            "bbox": box(48, 2, 52, 18),
+            "text": "̸",
+        },
+    ]
+    result = execute(payload(elements)).document
+    assert result["overlays"] == [
+        {"overlay_id": "slash", "outcome": "host-is-latex", "host_id": "host"}
+    ]
+    by_id = {item["id"]: item for item in result["results"]}
+    assert by_id["host"]["text"] == "$x = 1$"
+    assert by_id["host"]["edited"] is False
+
+
+def test_negation_composes_into_a_table_cell():
+    table_ast = {
+        "caption": None,
+        "header": [],
+        "body": [{"cells": [{"text": "h = 0", "rowspan": 1, "colspan": 1}]}],
+        "footer": [],
+    }
+    elements = [
+        {
+            "id": "host",
+            "block_type": "table",
+            "page_number": 1,
+            "bbox": box(0, 0, 100, 20),
+            "table_ast": table_ast,
+        },
+        {
+            "id": "slash",
+            "block_type": "other",
+            "page_number": 1,
+            "bbox": box(48, 2, 52, 18),
+            "text": "̸",
+        },
+    ]
+    result = execute(payload(elements)).document
+    by_id = {item["id"]: item for item in result["results"]}
+    assert by_id["host"]["table_ast"]["body"][0]["cells"][0]["text"] == "h ≠ 0"
+    assert table_ast["body"][0]["cells"][0]["text"] == "h = 0", "input must not be mutated"
+
+
+def test_overlay_already_resolved_is_idempotent_on_retry():
+    elements = [
+        prose("host", "h ≠ 0", bbox=box(0, 0, 100, 20)),
+        {
+            "id": "slash",
+            "block_type": "other",
+            "page_number": 1,
+            "bbox": box(48, 2, 52, 18),
+            "text": "̸",
+            "overlay_already_resolved": True,
+        },
+    ]
+    result = execute(payload(elements)).document
+    assert result["overlays"] == []
+    by_id = {item["id"]: item for item in result["results"]}
+    assert by_id["host"]["negation_overlays_composed"] == 0
+    assert by_id["host"]["text"] == "h ≠ 0"
+
+
+# --- standalone-spacing policy ----------------------------------------------
+
+
+def test_allow_standalone_override_bypasses_the_threshold():
+    elements = [prose("e1", "café")]
+    forced_true = execute(
+        payload(elements, policy={**DEFAULT_POLICY, "allow_standalone_override": True})
+    ).document
+    forced_false = execute(
+        payload(elements, policy={**DEFAULT_POLICY, "allow_standalone_override": False})
+    ).document
+    assert forced_true["document_evidence"]["allow_standalone_applied"] is True
+    assert forced_false["document_evidence"]["allow_standalone_applied"] is False
+
+
+def test_the_standalone_threshold_is_evaluated_document_wide():
+    # Five word-internal spacing diacritics meet a standalone_spacing_min of 5.
+    elements = [prose(f"e{i}", "C´alculo bom") for i in range(5)]  # noqa: RUF001
+    result = execute(payload(elements)).document
+    assert result["document_evidence"]["spacing_word_internal"] == 5
+    assert result["document_evidence"]["allow_standalone_applied"] is True
+
+
+# --- DTO invariants and validated collections -------------------------------
+
+
+def test_results_are_ordered_like_the_input_and_input_is_never_mutated():
+    request = UnicodeRepairRequest.model_validate(
+        request_body([prose("b", "café"), prose("a", "café")])
+    )
+    before = request.model_dump()
+    result = repair_unicode(request)
+    assert request.model_dump() == before
+    assert [item.id for item in result.results] == ["b", "a"]
+    assert UnicodeRepairResult.model_validate_json(result.model_dump_json()) == result
+
+
+def test_duplicate_element_ids_are_rejected():
+    with pytest.raises(ValidationError):
+        UnicodeRepairRequest.model_validate(
+            request_body([prose("a", "x"), prose("a", "y")])
+        )
+
+
+# --- invalid input, limits and errors --------------------------------------
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"{}",
+        b"[]",
+        b'{"elements":null}',
+        b'{"elements":',
+        b"\xff",
+        b'{"contract":"unicode-repair@1","mode":"repair","language":"pt-BR",'
+        b'"policy":{"standalone_spacing_min":5,"allow_standalone_override":null,'
+        b'"overlay_host_tolerance":1.5},"elements":[{"id":"a","id":"b",'
+        b'"block_type":"prose","page_number":1,"text":"x"}]}',
+        b'{"contract":"unicode-repair@1","mode":"detect","language":"pt-BR",'
+        b'"policy":{"standalone_spacing_min":5,"allow_standalone_override":null,'
+        b'"overlay_host_tolerance":1.5},"elements":[{"id":"a","block_type":"prose",'
+        b'"page_number":1,"text":NaN}]}',
+        b'{"contract":"unicode-repair@2","mode":"detect","language":"pt-BR",'
+        b'"policy":{"standalone_spacing_min":5,"allow_standalone_override":null,'
+        b'"overlay_host_tolerance":1.5},"elements":[]}',
+        b'{"contract":"unicode-repair@1","mode":"off","language":"pt-BR",'
+        b'"policy":{"standalone_spacing_min":5,"allow_standalone_override":null,'
+        b'"overlay_host_tolerance":1.5},"elements":[]}',
+    ],
+)
+def test_invalid_requests_fail_before_the_algorithm(monkeypatch, data):
+    algorithm = Mock()
+    monkeypatch.setattr(docstruct_text, "repair_unicode", algorithm)
+    with pytest.raises(InvalidInputError):
+        execute(data)
+    algorithm.assert_not_called()
+
+
+def test_item_and_byte_limits_are_enforced():
+    elements = [prose(str(i), "x") for i in range(MAX_ELEMENTS)]
+    assert len(execute(payload(elements)).document["results"]) == MAX_ELEMENTS
+    elements.append(prose("overflow", "x"))
+    with pytest.raises(InvalidInputError):
+        execute(payload(elements))
+    with pytest.raises(UploadTooLargeError):
+        execute(payload([prose("e1", "é" * MAX_REQUEST_BYTES)]))
+
+
+def test_parameters_and_unsupported_capability_versions_are_explicit_errors():
+    with pytest.raises(InvalidInputError):
+        execute(payload([prose("e1", "x")]), parameters={"again": True})
+    with pytest.raises(ProviderExecutionError):
+        execute(payload([prose("e1", "x")]), capability_version=2)
+    provider = DocstructTextProvider(descriptor())
+    with pytest.raises(ProviderExecutionError):
+        provider.execute(
+            "text.postprocess", payload([prose("e1", "x")]),
+            filename="x.json", media_type="application/json",
+        )
+    with pytest.raises(UnsupportedMediaTypeError):
+        provider.execute(
+            CAPABILITY, payload([prose("e1", "x")]), filename="x.txt", media_type="text/plain"
+        )
+
+
+def test_algorithm_failure_and_expired_budget_publish_no_partial_result(monkeypatch):
+    original = docstruct_text.repair_unicode
+    monkeypatch.setattr(docstruct_text, "repair_unicode", Mock(side_effect=RuntimeError("boom")))
+    with pytest.raises(ProviderExecutionError):
+        execute(payload([prose("e1", "x")]))
+    monkeypatch.setattr(docstruct_text, "repair_unicode", original)
+    clock = iter([0.0, 6.0])
+    monkeypatch.setattr(docstruct_text, "perf_counter", lambda: next(clock))
+    with pytest.raises(ProviderTimeoutError):
+        execute(payload([prose("e1", "x")]))
+
+
+# --- schema export, versions, provenance and cache identity -----------------
+
+
+def test_schemas_are_generated_from_the_operational_dtos():
+    script = ROOT / "scripts/export_unicode_repair_schemas.py"
+    spec = importlib.util.spec_from_file_location("export_unicode_repair", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    for path, content in module.outputs().items():
+        assert path.read_text(encoding="utf-8") == content
+
+
+def test_result_validates_against_its_published_schema():
+    schema = json.loads((ROOT / "schemas/unicode-repair-result@1.json").read_text())
+    result = execute(
+        payload(
+            [
+                prose("host", "h = 0", bbox=box(0, 0, 100, 20)),
+                {
+                    "id": "slash",
+                    "block_type": "other",
+                    "page_number": 1,
+                    "bbox": box(48, 2, 52, 18),
+                    "text": "̸",
+                },
+            ]
+        )
+    ).document
+    jsonschema.validate(result, schema)
+
+
+def executor(*, provider=None, **kwargs):
+    from acessilia_toolbox.core.executor import CapabilityExecutor
+
+    return CapabilityExecutor(
+        CapabilityRegistry.from_directory(ROOT / "capabilities"),
+        ProviderRegistry([provider or descriptor()]),
+        create_adapter,
+        **kwargs,
+    )
+
+
+def test_cache_key_is_invalidated_by_a_docstruct_version_change(monkeypatch):
+    from tests.unit.test_executor import DictCache
+
+    runtime = executor(cache=DictCache())
+    data = payload([prose("e1", "café")])
+    first = runtime.execute(CAPABILITY, data, filename="batch.json", media_type="application/json")
+    repeated = runtime.execute(
+        CAPABILITY, data, filename="batch.json", media_type="application/json"
+    )
+    assert repeated.provenance.cache_hit
+    assert repeated.provenance.cache_key == first.provenance.cache_key
+    assert first.provenance.model_versions["docstruct"] == importlib.metadata.version(
+        "acessilia-docstruct"
+    )
+    assert first.provenance.provider_version == docstruct_text.VERSION
+
+    from acessilia_toolbox.operations import unicode_repair as unicode_repair_module
+
+    monkeypatch.setattr(docstruct_text, "DOCSTRUCT_VERSION", "9.9.9")
+    monkeypatch.setattr(unicode_repair_module, "DOCSTRUCT_VERSION", "9.9.9")
+    upgraded = runtime.execute(
+        CAPABILITY, data, filename="batch.json", media_type="application/json"
+    )
+    assert upgraded.provenance.cache_hit is False
+    assert upgraded.provenance.cache_key != first.provenance.cache_key
+    assert upgraded.provenance.model_versions["docstruct"] == "9.9.9"
+    assert upgraded.document["binding"]["versions"]["docstruct"] == "9.9.9"
+
+
+def test_authenticated_rest_uses_real_dispatch_and_returns_typed_validation_errors(monkeypatch):
+    monkeypatch.setattr("acessilia_toolbox.api.auth.TOOLBOX_API_KEY", "unicode-repair-test-key")
+    with TestClient(
+        create_app(
+            CapabilityRegistry.from_directory(ROOT / "capabilities"),
+            ProviderRegistry([descriptor()]),
+        )
+    ) as client:
+        endpoint = f"/v1/capabilities/{CAPABILITY}:execute"
+        data = payload([prose("e1", "café")])
+        files = {"file": ("batch.json", data, "application/json")}
+        assert client.post(endpoint, files=files).status_code == 401
+        headers = {"Authorization": "Bearer unicode-repair-test-key"}
+        response = client.post(
+            endpoint,
+            files=files,
+            headers=headers,
+            data={"version": "1", "provider": "docstruct-text"},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["document"]["results"][0]["text"] == "café"
+        assert response.json()["capability"] == f"{CAPABILITY}@1"
+        response = client.post(
+            endpoint, headers=headers, files={"file": ("bad.json", b"{}", "application/json")}
+        )
+        assert response.status_code == 400
+        assert response.json()["code"] == "invalid_input"

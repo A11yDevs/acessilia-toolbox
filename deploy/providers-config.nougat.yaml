@@ -235,11 +235,12 @@ providers:
   media_types:
   - application/json
 - id: docstruct-text
-  version: 1.0.0
+  version: 1.1.0
   transport: in_process
   timeout_seconds: 5
   capabilities:
   - document.text.normalize
+  - document.text.repair_unicode
   media_types:
   - application/json
 - id: docstruct-fusion

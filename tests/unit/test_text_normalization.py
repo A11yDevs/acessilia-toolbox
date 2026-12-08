@@ -348,7 +348,7 @@ def test_provenance_and_cache_bind_input_versions_and_repeat_the_same_observatio
         "acessilia-docstruct"
     )
     assert first.provenance.model_versions["runtime"]
-    assert first.provenance.provider_version == "1.0.0"
+    assert first.provenance.provider_version == docstruct_text.VERSION
     changed = runtime.execute(
         CAPABILITY, payload("new"), filename="batch.json", media_type="application/json"
     )

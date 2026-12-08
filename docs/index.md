@@ -37,6 +37,7 @@ toolbox.
 | [text-spans.md](text-spans.md)                       | Text layer with fonts and geometry: `document.text.spans`           |
 | [text-normalization.md](text-normalization.md)       | Bounded one-pass text normalization: `document.text.normalize@1`    |
 | [text-normalization.pt-br.md](text-normalization.pt-br.md) | Text normalization contract (Brazilian Portuguese)             |
+| [unicode-repair.md](unicode-repair.md)               | Bounded Unicode repair and negation-overlay reattachment: `document.text.repair_unicode@1` |
 | [text-repetition-guard.md](text-repetition-guard.md) | Bounded one-pass repetition guard: `document.text.guard_repetition@1` (deprecated, #194) |
 | [text-repetition-guard.pt-br.md](text-repetition-guard.pt-br.md) | Repetition guard contract (Brazilian Portuguese; deprecated, #194) |
 | [fusion-candidate-f1b.md](fusion-candidate-f1b.md) | Mono/dual fusion candidate composition and capability: `document.fusion.candidate@1` |
