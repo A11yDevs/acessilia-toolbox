@@ -54,10 +54,10 @@ class TextTarget(TextFields):
         return fingerprint_parameters({"id": self.id, "text": self.text})
 
 
-def bounded_array(value: object) -> object:
+def bounded_array(value: object, limit: int = MAX_TARGETS) -> object:
     """Freeze a decoded JSON array without coercing its strictly validated items."""
     if isinstance(value, list):
-        if len(value) > MAX_TARGETS:
+        if len(value) > limit:
             raise ValueError("too many targets/results")
         return tuple(value)
     return value

@@ -1,16 +1,18 @@
 """Thin adapters for the bounded Docstruct text-batch contracts.
 
-``docstruct-text`` serves ``document.text.normalize@1`` (``norm_fix``) and
-``docstruct-repetition`` serves ``document.text.guard_repetition@1``
-(``guard_page``). They are separate providers so that each keeps its own
-version: a consumer pins a provider version exactly.
+``docstruct-text`` serves ``document.text.normalize@1`` (``norm_fix``) and,
+since 1.1.0, ``document.text.repair_unicode@1`` (``unicode_repair`` +
+``negation_overlay``); ``docstruct-repetition`` serves
+``document.text.guard_repetition@1`` (``guard_page``) under its own,
+independently versioned provider id: a consumer pins a provider version
+exactly.
 """
 
 from __future__ import annotations
 
 import json
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from importlib.metadata import version
 from time import perf_counter
@@ -35,7 +37,6 @@ from acessilia_toolbox.core.provider import (
 from acessilia_toolbox.operations.text_batch import MAX_EXECUTION_SECONDS, MAX_PAYLOAD_BYTES
 from acessilia_toolbox.operations.text_normalization import (
     NormalizationRequest,
-    NormalizationResult,
     normalize_text,
 )
 from acessilia_toolbox.operations.text_repetition import (
@@ -43,9 +44,20 @@ from acessilia_toolbox.operations.text_repetition import (
     RepetitionGuardResult,
     guard_repetition,
 )
+from acessilia_toolbox.operations.unicode_repair import (
+    MAX_REQUEST_BYTES as UNICODE_REPAIR_MAX_BYTES,
+)
+from acessilia_toolbox.operations.unicode_repair import (
+    UnicodeRepairRequest,
+    repair_unicode,
+)
 
 CAPABILITY = "document.text.normalize"
-VERSION = "1.0.0"
+UNICODE_REPAIR_CAPABILITY = "document.text.repair_unicode"
+#: ``docstruct-text`` has served ``document.text.normalize`` since 1.0.0;
+#: 1.1.0 adds ``document.text.repair_unicode`` alongside it, so a consumer
+#: pinned to ``1.0.0+`` for normalize keeps working unchanged.
+VERSION = "1.1.0"
 REPETITION_CAPABILITY = "document.text.guard_repetition"
 REPETITION_VERSION = "1.0.0"
 
@@ -68,11 +80,13 @@ def _reject_constant(value: str) -> None:
     raise ValueError("non-finite JSON constant")
 
 
-def _parse_batch(payload: bytes, model: type[Batch], noun: str, slug: str) -> Batch:
-    if len(payload) > MAX_PAYLOAD_BYTES:
+def _parse_batch(
+    payload: bytes, model: type[Batch], noun: str, slug: str, *, max_bytes: int = MAX_PAYLOAD_BYTES
+) -> Batch:
+    if len(payload) > max_bytes:
         raise UploadTooLargeError(
-            f"{noun} input exceeds {MAX_PAYLOAD_BYTES} bytes",
-            max_bytes=MAX_PAYLOAD_BYTES,
+            f"{noun} input exceeds {max_bytes} bytes",
+            max_bytes=max_bytes,
         )
     try:
         raw = json.loads(
@@ -87,6 +101,16 @@ def _parse_batch(payload: bytes, model: type[Batch], noun: str, slug: str) -> Ba
 
 def parse_request(payload: bytes) -> NormalizationRequest:
     return _parse_batch(payload, NormalizationRequest, "normalization", "text-normalization")
+
+
+def parse_unicode_repair_request(payload: bytes) -> UnicodeRepairRequest:
+    return _parse_batch(
+        payload,
+        UnicodeRepairRequest,
+        "unicode repair",
+        "unicode-repair",
+        max_bytes=UNICODE_REPAIR_MAX_BYTES,
+    )
 
 
 class _TextBatchProvider(ABC, Generic[RequestT, ResultT]):
@@ -169,21 +193,112 @@ class _TextBatchProvider(ABC, Generic[RequestT, ResultT]):
         )
 
 
-class DocstructTextProvider(_TextBatchProvider[NormalizationRequest, NormalizationResult]):
-    capability = CAPABILITY
+class DocstructTextProvider:
+    """``docstruct-text``: ``document.text.normalize`` and, since 1.1.0,
+    ``document.text.repair_unicode``, under one provider id.
+
+    Unlike :class:`_TextBatchProvider`'s single-capability adapters, this
+    provider dispatches on ``capability_id`` itself: the two capabilities
+    have different request/result DTOs, so they cannot share one generic
+    ``_parse``/``_run`` pair, but they do share version reporting and the
+    timing/timeout wrapper, factored into ``_run_capability``.
+    """
+
     version = VERSION
     implemented_version = VERSION
-    label = "text normalization"
-    slug = "text-normalization"
 
-    def _parse(self, payload: bytes) -> NormalizationRequest:
-        return parse_request(payload)
+    def __init__(self, descriptor: ProviderDescriptor) -> None:
+        require_implemented_version(descriptor, self.implemented_version)
+        self.descriptor = descriptor
 
-    def _run(self, request: NormalizationRequest) -> NormalizationResult:
-        return normalize_text(request)
+    def _run_capability(
+        self,
+        capability_id: str,
+        payload: bytes,
+        *,
+        media_type: str,
+        parameters: Mapping[str, Any] | None,
+        capability_version: int,
+        label: str,
+        parse: Callable[[bytes], BaseModel],
+        run: Callable[[Any], BaseModel],
+    ) -> ExtractionResult:
+        if capability_version != 1:
+            raise ProviderExecutionError(f"unsupported {label} capability/version")
+        if media_type != "application/json":
+            raise UnsupportedMediaTypeError(f"{label} requires application/json")
+        if parameters:
+            raise InvalidInputError(f"{label} accepts no execution parameters")
+        started_at, started = datetime.now(UTC), perf_counter()
+        request = parse(payload)
+        try:
+            result = run(request)
+        except Exception as exc:
+            raise ProviderExecutionError(f"{label} failed", provider=self.descriptor.id) from exc
+        duration = perf_counter() - started
+        if duration > min(MAX_EXECUTION_SECONDS, self.descriptor.timeout_seconds):
+            raise ProviderTimeoutError(f"{label} exceeded its execution budget")
+        return ExtractionResult(
+            document=result.model_dump(mode="json"),
+            backend=self.descriptor.id,
+            started_at=started_at,
+            completed_at=datetime.now(UTC),
+            duration_ms=round(duration * 1000),
+            version=self.version,
+            configuration={"capability": capability_id},
+        )
 
-    def _algorithms(self) -> dict[str, str]:
-        return {"norm_fix": DOCSTRUCT_VERSION}
+    def execute(
+        self,
+        capability_id: str,
+        payload: bytes,
+        *,
+        filename: str,
+        media_type: str,
+        parameters: Mapping[str, Any] | None = None,
+        capability_version: int = 1,
+    ) -> ExtractionResult:
+        if capability_id == CAPABILITY:
+            return self._run_capability(
+                capability_id,
+                payload,
+                media_type=media_type,
+                parameters=parameters,
+                capability_version=capability_version,
+                label="text normalization",
+                parse=parse_request,
+                run=normalize_text,
+            )
+        if capability_id == UNICODE_REPAIR_CAPABILITY:
+            return self._run_capability(
+                capability_id,
+                payload,
+                media_type=media_type,
+                parameters=parameters,
+                capability_version=capability_version,
+                label="unicode repair",
+                parse=parse_unicode_repair_request,
+                run=repair_unicode,
+            )
+        raise ProviderExecutionError(f"unsupported docstruct-text capability: {capability_id!r}")
+
+    def versions(self) -> dict[str, str]:
+        return {
+            "provider": self.version,
+            "runtime": toolbox_version,
+            "docstruct": DOCSTRUCT_VERSION,
+            "norm_fix": DOCSTRUCT_VERSION,
+            "unicode_repair": DOCSTRUCT_VERSION,
+            "negation_overlay": DOCSTRUCT_VERSION,
+        }
+
+    def health(self) -> ProviderHealth:
+        return ProviderHealth(
+            provider=self.descriptor.id,
+            healthy=True,
+            version=self.version,
+            checked_at=datetime.now(UTC),
+        )
 
 
 class DocstructRepetitionProvider(
