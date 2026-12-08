@@ -188,7 +188,52 @@ ADOPTION_PROPERTY_TOKENS: tuple[str, ...] = (
     "activat",
     "authoritative",
     "selected",
+    "decid",
+    "decision",
+    "choos",
+    "chosen",
+    "winner",
+    "prefer",
+    "canonical",
 )
+EXPECTED_CLOSED_OBJECT_PROPERTIES: dict[tuple[str, ...], frozenset[str]] = {
+    ("BoundingBox",): frozenset({"left", "top", "right", "bottom", "coord_origin"}),
+    ("Provenance",): frozenset({"page_number", "bbox", "char_start", "char_end"}),
+    ("PageDescriptor",): frozenset({"page_number", "width", "height", "element_ids"}),
+    ("ManifestElement",): frozenset(
+        {
+            "id",
+            "type",
+            "raw_label",
+            "reading_order",
+            "hierarchy_level",
+            "text",
+            "source_ref",
+            "parent_ref",
+            "parent_id",
+            "page_number",
+            "confidence",
+            "provenance",
+            "metadata",
+        }
+    ),
+    ("SourceRef",): frozenset({"provider", "digest"}),
+    ("Binding",): frozenset(
+        {"request_fingerprint", "sources_digest", "candidate_digest", "versions"}
+    ),
+    ("Binding", "properties", "versions"): frozenset({"composition", "docstruct"}),
+    ("Sources",): frozenset({"primary", "secondary"}),
+    ("MonoDocument",): frozenset({"pages", "elements"}),
+    ("FusedElement",): frozenset({"type", "text", "reading_order", "page", "page_number"}),
+    ("FusedDocument",): frozenset({"elements"}),
+    ("EvidencePage",): frozenset({"page_number", "stats"}),
+    ("MonoCandidate",): EXPECTED_CANDIDATE_KEYS,
+    ("MonoCandidate", "properties", "fusion_evidence"): frozenset({"pages"}),
+    ("DualCandidate",): EXPECTED_CANDIDATE_KEYS,
+    ("DualCandidate", "properties", "fusion_evidence"): frozenset({"pages"}),
+    ("MonoResult",): EXPECTED_RESULT_DOCUMENT_KEYS,
+    ("DualResult",): EXPECTED_RESULT_DOCUMENT_KEYS,
+}
 
 
 def _assert_no_adoption_result_schema(result_schema: dict[str, Any]) -> None:
@@ -211,14 +256,13 @@ def _assert_no_adoption_result_schema(result_schema: dict[str, Any]) -> None:
         assert set(definition["properties"]) == EXPECTED_CANDIDATE_KEYS
 
     seen_open_paths: set[tuple[str, ...]] = set()
-    checked_closed_objects = 0
+    seen_closed_paths: set[tuple[str, ...]] = set()
 
     def _is_adoption_shaped(prop_name: str) -> bool:
         lowered = prop_name.lower()
         return any(token in lowered for token in ADOPTION_PROPERTY_TOKENS)
 
     def _walk(node: object, path: tuple[str, ...]) -> None:
-        nonlocal checked_closed_objects
         if isinstance(node, dict):
             node_type = node.get("type")
             is_object = node_type == "object" or (
@@ -237,7 +281,17 @@ def _assert_no_adoption_result_schema(result_schema: dict[str, Any]) -> None:
                     assert node.get("unevaluatedProperties") is not True, (
                         f"{'.'.join(path)} must not open unevaluatedProperties"
                     )
-                    checked_closed_objects += 1
+                    assert path in EXPECTED_CLOSED_OBJECT_PROPERTIES, (
+                        f"unexpected closed object schema at {'.'.join(path)}"
+                    )
+                    props = node.get("properties")
+                    assert isinstance(props, dict), (
+                        f"{'.'.join(path)} must declare explicit properties"
+                    )
+                    assert set(props) == EXPECTED_CLOSED_OBJECT_PROPERTIES[path], (
+                        f"{'.'.join(path)} properties drifted from allowlist"
+                    )
+                    seen_closed_paths.add(path)
 
             properties = node.get("properties")
             if isinstance(properties, dict):
@@ -273,7 +327,7 @@ def _assert_no_adoption_result_schema(result_schema: dict[str, Any]) -> None:
         _walk(definition, (def_name,))
 
     assert seen_open_paths == OPEN_RESULT_OBJECT_PATHS
-    assert checked_closed_objects >= len(defs)
+    assert seen_closed_paths == set(EXPECTED_CLOSED_OBJECT_PROPERTIES)
 
 
 def test_output_schema_leaves_no_room_for_an_adoption_field():
@@ -312,6 +366,18 @@ def test_no_adoption_schema_guard_rejects_optional_adoption_properties(def_name:
     result_schema = json.loads((ROOT / "schemas/fusion-candidate-result@1.json").read_text())
     mutated = copy.deepcopy(result_schema)
     mutated["$defs"][def_name]["properties"]["adopted"] = {"type": "boolean"}
+    with pytest.raises(AssertionError):
+        _assert_no_adoption_result_schema(mutated)
+
+
+@pytest.mark.parametrize(
+    "prop_name",
+    ["decision", "chosen", "winner", "preferred", "canonical", "unlisted_extra"],
+)
+def test_no_adoption_schema_guard_rejects_adoption_synonyms_and_unlisted_fields(prop_name: str):
+    result_schema = json.loads((ROOT / "schemas/fusion-candidate-result@1.json").read_text())
+    mutated = copy.deepcopy(result_schema)
+    mutated["$defs"]["Binding"]["properties"][prop_name] = {"type": "string"}
     with pytest.raises(AssertionError):
         _assert_no_adoption_result_schema(mutated)
 

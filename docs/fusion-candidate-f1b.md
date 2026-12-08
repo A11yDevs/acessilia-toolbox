@@ -156,16 +156,22 @@ cancellation behind a generic `ToolboxError` catch (Core #1003).
 | `FusionSourceIncompatibleError` | `fusion_candidate_source_incompatible` | 422 | Same provider on both sides, or primary/secondary share no page to pair |
 | `FusionStrategyUnsupportedError` | `fusion_candidate_strategy_unsupported` | 422 | An unapproved strategy name |
 | `FusionBindingError` | `fusion_candidate_binding_mismatch` | 409 | Stale/forged cache linkage only |
-| `UploadTooLargeError` *(REST transport)* | `upload_too_large` | 413 | REST multipart upload exceeding `MAX_UPLOAD_BYTES` (200 MiB), rejected at the REST layer before reaching the provider |
+| `UploadTooLargeError` *(REST / executor)* | `upload_too_large` | 413 | REST multipart upload exceeding `MAX_UPLOAD_BYTES` (200 MiB) or non-streaming payload exceeding the executor in-memory limit (`TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES`, 64 MiB by default), rejected before reaching the provider (raw HTTP bodies above the 201 MiB `UploadLimitMiddleware` cap return bare `413` without a typed error code) |
 
-Over-limit handling differs deliberately between the REST transport gate and
-the composition boundary: multipart uploads exceeding REST's `MAX_UPLOAD_BYTES`
-(200 MiB) fail at the REST boundary with `upload_too_large` (`413`), whereas
-uploads larger than 8 MiB (`MAX_BYTES`) and up to 200 MiB pass the REST gate
-and are rejected by `compose_fusion_candidate` with `fusion_candidate_invalid`
-(`422`). Serialized responses (and retained results passed to
-`verify_fusion_candidate`) larger than 16 MiB (`MAX_RESULT_BYTES`) likewise
-raise `fusion_candidate_invalid` (`422`). This contrasts with the text
+Over-limit handling differs deliberately across the transport, executor, and
+composition boundaries: raw HTTP bodies above `UploadLimitMiddleware`'s
+201 MiB cap (`MAX_UPLOAD_BYTES + 1 MiB`) return bare HTTP `413`; multipart
+uploads exceeding REST's `MAX_UPLOAD_BYTES` (200 MiB) or payloads exceeding
+the executor's in-memory provider limit (`TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES`,
+64 MiB by default, because `docstruct-fusion` does not declare
+`supports_streaming_input`) fail before provider invocation with
+`upload_too_large` (`413`). Through REST and `CapabilityExecutor`, payloads
+larger than 8 MiB (`MAX_BYTES`) and up to that in-memory limit (64 MiB by
+default; or directly via `compose_fusion_candidate` for any payload above
+8 MiB) are rejected by `compose_fusion_candidate` with
+`fusion_candidate_invalid` (`422`). Serialized responses (and retained results
+passed to `verify_fusion_candidate`) larger than 16 MiB (`MAX_RESULT_BYTES`)
+likewise raise `fusion_candidate_invalid` (`422`). This contrasts with the text
 capabilities (`docstruct-text`), which return `upload_too_large` (`413`) when
 their own payload cap is exceeded.
 
