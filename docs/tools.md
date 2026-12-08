@@ -28,6 +28,7 @@ release removes (issue #N).
 | Text          | `text.postprocess`                                      | pure-python (in-process)                   | [implemented] |
 | Normalization | [`document.text.normalize@1`](text-normalization.md)    | docstruct-text (bounded batch, in-process) | [implemented] |
 | Repetition    | [`document.text.guard_repetition@1`](text-repetition-guard.md) | docstruct-repetition (bounded batch, in-process) | [deprecated, #194] |
+| Fusion        | [`document.fusion.candidate@1`](fusion-candidate-f1b.md) | docstruct-fusion (bounded mono/dual composition, in-process Docstruct) | [implemented] |
 | Datasets      | `dataset.list`, `dataset.get_item`, `dataset.sync`, ... | GitHub, HuggingFace (in-process, optional) | [implemented] |
 | Artifacts     | `artifact.store`, `artifact.retrieve`                   | MinIO, S3                                  | [implemented] |
 | Cache         | `cache.get`, `cache.put`                                | Valkey, Redis                              | [implemented] |
