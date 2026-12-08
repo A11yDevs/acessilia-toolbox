@@ -345,3 +345,94 @@ def test_unsupported_parameters_are_rejected_before_composition(monkeypatch):
     with pytest.raises(InvalidInputError):
         execute(payload_for(case), parameters={"strategy_override": "aggressive"})
     assert not algorithm_called
+
+
+# --- Provider versions, provenance and cache identity (#275 / AR-01) -----
+
+
+def test_versions_include_docstruct_and_runtime_and_invalidate_executor_cache(monkeypatch):
+    from importlib.metadata import version as package_version
+
+    from tests.unit.test_executor import DictCache
+
+    from acessilia_toolbox import __version__ as toolbox_version
+    from acessilia_toolbox.providers import docstruct_fusion
+
+    installed_docstruct = package_version("acessilia-docstruct")
+    adapter = DocstructFusionProvider(descriptor())
+    assert adapter.versions() == {
+        "provider": docstruct_fusion.VERSION,
+        "runtime": toolbox_version,
+        "docstruct": installed_docstruct,
+        "composition": fcand.REVISION,
+    }
+
+    case = next(c for c in POSITIVE if c["name"] == "dual-two-page-auto-pick")
+    payload = payload_for(case)
+    runtime = executor(cache=DictCache())
+
+    first = runtime.execute(
+        CAPABILITY, payload, filename="fusion.json", media_type="application/json"
+    )
+    repeated = runtime.execute(
+        CAPABILITY, payload, filename="fusion.json", media_type="application/json"
+    )
+    assert first.provenance.cache_hit is False
+    assert repeated.provenance.cache_hit is True
+    assert repeated.provenance.cache_key == first.provenance.cache_key
+    assert first.provenance.provider_version == docstruct_fusion.VERSION
+    assert first.provenance.model_versions == {
+        "runtime": toolbox_version,
+        "docstruct": installed_docstruct,
+        "composition": fcand.REVISION,
+    }
+
+    upgraded_docstruct = "9.9.9"
+    monkeypatch.setattr(docstruct_fusion, "DOCSTRUCT_VERSION", upgraded_docstruct)
+    monkeypatch.setattr(fcand, "DOCSTRUCT_VERSION", upgraded_docstruct)
+    monkeypatch.setattr(fcand, "version", lambda _: upgraded_docstruct)
+
+    upgraded = runtime.execute(
+        CAPABILITY, payload, filename="fusion.json", media_type="application/json"
+    )
+    assert upgraded.provenance.cache_hit is False
+    assert upgraded.provenance.cache_key != first.provenance.cache_key
+    assert upgraded.provenance.model_versions == {
+        "runtime": toolbox_version,
+        "docstruct": upgraded_docstruct,
+        "composition": fcand.REVISION,
+    }
+    assert upgraded.document["binding"]["versions"]["docstruct"] == upgraded_docstruct
+
+    bumped_runtime = "9.9.9-runtime"
+    monkeypatch.setattr(docstruct_fusion, "toolbox_version", bumped_runtime)
+    after_runtime = runtime.execute(
+        CAPABILITY, payload, filename="fusion.json", media_type="application/json"
+    )
+    assert after_runtime.provenance.cache_hit is False
+    assert after_runtime.provenance.cache_key != upgraded.provenance.cache_key
+    assert after_runtime.provenance.model_versions["runtime"] == bumped_runtime
+
+
+def test_docstruct_upgrade_without_composition_bump_bypasses_warm_cache_and_fails_closed(
+    monkeypatch,
+):
+    from tests.unit.test_executor import DictCache
+
+    from acessilia_toolbox.providers import docstruct_fusion
+
+    case = next(c for c in POSITIVE if c["name"] == "mono-single-source")
+    payload = payload_for(case)
+    runtime = executor(cache=DictCache())
+
+    warmed = runtime.execute(
+        CAPABILITY, payload, filename="fusion.json", media_type="application/json"
+    )
+    assert warmed.provenance.cache_hit is False
+
+    monkeypatch.setattr(docstruct_fusion, "DOCSTRUCT_VERSION", "9.9.9")
+    monkeypatch.setattr(fcand, "version", lambda _: "9.9.9")
+    with pytest.raises(fcand.FusionError, match="runtime"):
+        runtime.execute(
+            CAPABILITY, payload, filename="fusion.json", media_type="application/json"
+        )

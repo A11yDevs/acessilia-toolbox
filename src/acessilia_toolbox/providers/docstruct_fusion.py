@@ -18,9 +18,11 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from importlib.metadata import version
 from time import perf_counter
 from typing import Any
 
+from acessilia_toolbox import __version__ as toolbox_version
 from acessilia_toolbox.core.errors import (
     InvalidInputError,
     ProviderExecutionError,
@@ -36,6 +38,7 @@ from acessilia_toolbox.operations.fusion_candidate import REVISION, compose_fusi
 
 CAPABILITY = "document.fusion.candidate"
 VERSION = "1.0.0"
+DOCSTRUCT_VERSION = version("acessilia-docstruct")
 
 
 class DocstructFusionProvider:
@@ -81,7 +84,12 @@ class DocstructFusionProvider:
         )
 
     def versions(self) -> dict[str, str]:
-        return {"provider": VERSION, "composition": REVISION}
+        return {
+            "provider": VERSION,
+            "runtime": toolbox_version,
+            "docstruct": DOCSTRUCT_VERSION,
+            "composition": REVISION,
+        }
 
     def health(self) -> ProviderHealth:
         return ProviderHealth(
