@@ -52,6 +52,28 @@ def main() -> None:
     assert receipt["artifact"]["artifact_id"] == manifest["artifact_digest"]
     assert manifest["artifact_digest"] == "sha256:" + hashlib.sha256(artifact).hexdigest()
     assert receipt["artifact"]["size_bytes"] == len(artifact)
+
+    varied_source = json.loads((BASE / "positive/varied-request.json").read_bytes())
+    varied_receipt_bytes = (BASE / "positive/varied-receipt.json").read_bytes()
+    varied_receipt = json.loads(varied_receipt_bytes)
+    varied_normalized = read(BASE / "positive/varied-normalized.json")
+    varied_artifact = (BASE / "positive/varied-artifact.txt").read_bytes()
+    jsonschema.validate(varied_source, request_schema)
+    jsonschema.validate(varied_receipt, receipt_schema)
+    jsonschema.validate(varied_normalized, canonical_schema)
+    assert varied_source["source"]["digest"] == fingerprint(varied_source["document"])
+    assert varied_receipt["source"] == varied_source["source"]
+    assert varied_receipt["normalized_document"] == varied_normalized
+    assert varied_receipt["normalized_digest"] == fingerprint(varied_normalized)
+    assert manifest["varied_evidence_digest"] == "sha256:" + hashlib.sha256(
+        varied_receipt_bytes
+    ).hexdigest()
+    assert varied_receipt["artifact"]["artifact_id"] == manifest["varied_artifact_digest"]
+    assert manifest["varied_artifact_digest"] == "sha256:" + hashlib.sha256(
+        varied_artifact
+    ).hexdigest()
+    assert varied_receipt["artifact"]["size_bytes"] == len(varied_artifact)
+
     for path in sorted((BASE / "negative").glob("*.json")):
         case = json.loads(path.read_bytes())
         jsonschema.validate(case["request"], request_schema)

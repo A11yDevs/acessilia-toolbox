@@ -1,0 +1,125 @@
+{
+  "audience": [
+    "reader"
+  ],
+  "id": "doc-varied-1",
+  "language": "en",
+  "metadata": {
+    "fixture": "issue-256-v1-varied"
+  },
+  "schema_version": "1.0.0",
+  "sections": [
+    {
+      "blocks": [
+        {
+          "id": "h1",
+          "level": 2,
+          "text": "Intro heading",
+          "type": "heading"
+        },
+        {
+          "id": "p1",
+          "text": "Hello world.",
+          "type": "paragraph"
+        },
+        {
+          "id": "l1",
+          "items": [
+            "First",
+            "Second",
+            "Third"
+          ],
+          "type": "list"
+        },
+        {
+          "id": "t1",
+          "rows": [
+            [
+              "Name",
+              "Count"
+            ],
+            [
+              "Apples",
+              "3"
+            ],
+            [
+              "Pears",
+              "5"
+            ]
+          ],
+          "table_ast": {
+            "body": [
+              {
+                "cells": [
+                  {
+                    "text": "Name"
+                  },
+                  {
+                    "text": "Count"
+                  }
+                ]
+              },
+              {
+                "cells": [
+                  {
+                    "text": "Apples"
+                  },
+                  {
+                    "text": "3"
+                  }
+                ]
+              },
+              {
+                "cells": [
+                  {
+                    "text": "Pears"
+                  },
+                  {
+                    "text": "5"
+                  }
+                ]
+              }
+            ]
+          },
+          "type": "table"
+        },
+        {
+          "alt_text": "A chart",
+          "id": "img1",
+          "type": "image"
+        },
+        {
+          "id": "img2",
+          "type": "image"
+        },
+        {
+          "id": "c1",
+          "language": "python",
+          "text": "print('hi')",
+          "type": "code"
+        },
+        {
+          "id": "m1",
+          "text": "E = mc^2",
+          "type": "math"
+        },
+        {
+          "id": "q1",
+          "text": "To be or not to be.",
+          "type": "quote"
+        },
+        {
+          "id": "n1",
+          "text": "See the appendix.",
+          "type": "note"
+        }
+      ],
+      "children": [],
+      "id": "s1",
+      "level": 1,
+      "title": "Varied canonical sample"
+    }
+  ],
+  "title": "Varied canonical sample",
+  "verbosity": "detailed"
+}

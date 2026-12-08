@@ -32,6 +32,15 @@ def request(output_format="txt"):
     return value
 
 
+def varied_request(output_format="txt"):
+    # Covers every docstruct block type: heading, list, table, image
+    # with/without alt-text, code, math, quote and note.
+    value = load("positive/varied-request.json")
+    value["format"] = output_format
+    value["authorization"]["profile"] = output_format
+    return value
+
+
 def payload(value):
     value = deepcopy(value)
     value["source"]["digest"] = export.digest(value["document"])
@@ -555,6 +564,103 @@ def test_reuses_existing_pandoc_adapter_contract(
     assert json.loads(result.receipt)["renderer"]["provider"] == "test-pandoc"
 
 
+def test_varied_block_type_corpus_matches_pinned_txt_oracle():
+    source = (FIXTURES / "positive/varied-request.json").read_bytes()
+    result = export.compose(source)
+    receipt = json.loads(result.receipt)
+    assert receipt["normalized_document"] == load("positive/varied-normalized.json")
+    assert result.artifact == (FIXTURES / "positive/varied-artifact.txt").read_bytes()
+    assert receipt["warnings"] == [
+        {
+            "message_id": "Table {table_id} has no explicit header; review header inference.",
+            "parameters": {"table_id": "t1"},
+        },
+        {"message_id": "Image {block_id} has no alt-text.", "parameters": {"block_id": "img2"}},
+    ]
+    export.verify_composition(
+        source, result.receipt, result.artifact, expected_evidence_digest=result.evidence_digest
+    )
+
+
+def test_varied_block_type_corpus_renders_as_html_with_expected_structure():
+    result = export.compose(payload(varied_request("html")))
+    html = result.artifact.decode("utf-8")
+    assert "<h2 id=\"h1\">Intro heading</h2>" in html
+    assert "<li>First</li><li>Second</li><li>Third</li>" in html
+    assert "<th scope=\"col\">Name</th>" in html
+    assert 'alt="A chart"' in html and 'alt=""' in html
+    assert "<pre id=\"c1\">" in html and "print(&#x27;hi&#x27;)" in html
+    assert "To be or not to be." in html and "See the appendix." in html
+
+
+@pytest.mark.parametrize(
+    "provider_class,output_format,path",
+    [
+        (PandocDocxProvider, "docx", "/render/docx"),
+        (PandocPdfUaProvider, "pdf_ua", "/render"),
+    ],
+)
+def test_varied_block_type_corpus_reuses_real_pandoc_adapters(
+    provider_class, output_format, path, monkeypatch
+):
+    # Only the sidecar's HTTP transport is mocked, the same convention PRs
+    # #262/#263 use; the AST construction and provider class are production.
+    from acessilia_toolbox.core.provider import ProviderDescriptor
+
+    adapter = provider_class(
+        ProviderDescriptor(
+            id="test-pandoc",
+            version="test",
+            endpoint="http://renderer.test",
+            capabilities=[f"document.export.{output_format}@1"],
+        )
+    )
+    magic = b"PK\x03\x04" if output_format == "docx" else b"%PDF-"
+    captured = {}
+
+    def handle(req):
+        if req.url.path == path:
+            marker = b"Content-Type: application/json\r\n\r\n"
+            start = req.content.index(marker) + len(marker)
+            end = req.content.index(b"\r\n--", start)
+            captured["ast"] = json.loads(req.content[start:end])
+            return httpx.Response(200, content=magic + b"controlled-binary")
+        return httpx.Response(200, json=dict.fromkeys(adapter.VERSION_KEYS, "test"))
+
+    monkeypatch.setattr(
+        adapter,
+        "_client",
+        lambda: httpx.Client(base_url=adapter.base_url, transport=httpx.MockTransport(handle)),
+    )
+    source = payload(varied_request(output_format))
+    result = export.compose(source, renderer=export.pandoc_renderer(adapter))
+    export.verify_composition(
+        source, result.receipt, result.artifact, expected_evidence_digest=result.evidence_digest
+    )
+    assert [b["t"] for b in captured["ast"]["blocks"]] == [
+        "Header",
+        "Header",
+        "Para",
+        "BulletList",
+        "Table",
+        "Para",
+        "Para",
+        "CodeBlock",
+        "Para",
+        "BlockQuote",
+        "BlockQuote",
+    ]
+    receipt = json.loads(result.receipt)
+    assert receipt["warnings"] == [
+        {
+            "message_id": "Table {table_id} has no explicit header; review header inference.",
+            "parameters": {"table_id": "t1"},
+        },
+        {"message_id": "Image {block_id} has no alt-text.", "parameters": {"block_id": "img2"}},
+    ]
+    assert receipt["renderer"]["provider"] == "test-pandoc"
+
+
 def test_fixtures_are_consumable_as_json_and_bytes_without_toolbox_or_docstruct():
     # This oracle uses only published JSON/bytes and generic schema/hash operations.
     import hashlib
@@ -571,6 +677,10 @@ def test_fixtures_are_consumable_as_json_and_bytes_without_toolbox_or_docstruct(
     jsonschema.validate(value, request_schema)
     jsonschema.validate(load("positive/receipt.json"), receipt_schema)
     jsonschema.validate(load("positive/normalized.json"), canonical_schema)
+    varied = load("positive/varied-request.json")
+    jsonschema.validate(varied, request_schema)
+    jsonschema.validate(load("positive/varied-receipt.json"), receipt_schema)
+    jsonschema.validate(load("positive/varied-normalized.json"), canonical_schema)
     for negative in (FIXTURES / "negative").glob("*.json"):
         case = json.loads(negative.read_text())
         jsonschema.validate(case["request"], request_schema)
