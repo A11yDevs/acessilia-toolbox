@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import shutil
 from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
@@ -19,6 +21,13 @@ from acessilia_toolbox.providers.pandoc_pdf_ua import PandocPdfUaProvider
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "canonical_export" / "v1"
 ROOT = Path(__file__).parents[2]
+EXPECTED_VARIED_WARNINGS = [
+    {
+        "message_id": "Table {table_id} has no explicit header; review header inference.",
+        "parameters": {"table_id": "t1"},
+    },
+    {"message_id": "Image {block_id} has no alt-text.", "parameters": {"block_id": "img2"}},
+]
 
 
 def load(name):
@@ -572,27 +581,27 @@ def test_varied_block_type_corpus_matches_pinned_txt_oracle():
     receipt = json.loads(result.receipt)
     assert receipt["normalized_document"] == load("positive/varied-normalized.json")
     assert result.artifact == (FIXTURES / "positive/varied-artifact.txt").read_bytes()
-    assert receipt["warnings"] == [
-        {
-            "message_id": "Table {table_id} has no explicit header; review header inference.",
-            "parameters": {"table_id": "t1"},
-        },
-        {"message_id": "Image {block_id} has no alt-text.", "parameters": {"block_id": "img2"}},
-    ]
+    assert receipt["warnings"] == EXPECTED_VARIED_WARNINGS
     export.verify_composition(
         source, result.receipt, result.artifact, expected_evidence_digest=result.evidence_digest
     )
 
 
 def test_varied_block_type_corpus_renders_as_html_with_expected_structure():
-    result = export.compose(payload(varied_request("html")))
+    source = payload(varied_request("html"))
+    result = export.compose(source)
     html = result.artifact.decode("utf-8")
-    assert "<h2 id=\"h1\">Intro heading</h2>" in html
+    assert '<h2 id="h1">Intro heading</h2>' in html
     assert "<li>First</li><li>Second</li><li>Third</li>" in html
-    assert "<th scope=\"col\">Name</th>" in html
+    assert '<th scope="col">Name</th>' in html
     assert 'alt="A chart"' in html and 'alt=""' in html
-    assert "<pre id=\"c1\">" in html and "print(&#x27;hi&#x27;)" in html
+    assert '<pre id="c1">' in html and "print(&#x27;hi&#x27;)" in html
     assert "To be or not to be." in html and "See the appendix." in html
+    receipt = json.loads(result.receipt)
+    assert receipt["warnings"] == EXPECTED_VARIED_WARNINGS
+    export.verify_composition(
+        source, result.receipt, result.artifact, expected_evidence_digest=result.evidence_digest
+    )
 
 
 @pytest.mark.parametrize(
@@ -639,7 +648,8 @@ def test_varied_block_type_corpus_reuses_real_pandoc_adapters(
     export.verify_composition(
         source, result.receipt, result.artifact, expected_evidence_digest=result.evidence_digest
     )
-    assert [b["t"] for b in captured["ast"]["blocks"]] == [
+    blocks = captured["ast"]["blocks"]
+    assert [b["t"] for b in blocks] == [
         "Header",
         "Header",
         "Para",
@@ -652,14 +662,20 @@ def test_varied_block_type_corpus_reuses_real_pandoc_adapters(
         "BlockQuote",
         "BlockQuote",
     ]
+    # Representative AST content per provider: table cells (including numeric
+    # normalization), image alt-text (present vs absent), CodeBlock id/language/text,
+    # and DisplayMath LaTeX.
+    table_head_cells = blocks[4]["c"][3][1][0][1]
+    assert table_head_cells[0][4][0]["c"] == [{"t": "Str", "c": "Name"}]
+    table_body_rows = blocks[4]["c"][4][0][3]
+    assert table_body_rows[0][1][0][4][0]["c"] == [{"t": "Str", "c": "Apples"}]
+    assert table_body_rows[0][1][1][4][0]["c"] == [{"t": "Str", "c": "3"}]
+    assert blocks[5]["c"] == [{"t": "Str", "c": "A"}, {"t": "Space"}, {"t": "Str", "c": "chart"}]
+    assert blocks[6]["c"] == []
+    assert blocks[7]["c"] == [["c1", ["python"], []], "print('hi')"]
+    assert blocks[8]["c"] == [{"t": "Math", "c": [{"t": "DisplayMath"}, "E = mc^2"]}]
     receipt = json.loads(result.receipt)
-    assert receipt["warnings"] == [
-        {
-            "message_id": "Table {table_id} has no explicit header; review header inference.",
-            "parameters": {"table_id": "t1"},
-        },
-        {"message_id": "Image {block_id} has no alt-text.", "parameters": {"block_id": "img2"}},
-    ]
+    assert receipt["warnings"] == EXPECTED_VARIED_WARNINGS
     assert receipt["renderer"]["provider"] == "test-pandoc"
 
 
@@ -689,3 +705,37 @@ def test_fixtures_are_consumable_as_json_and_bytes_without_toolbox_or_docstruct(
         if case["error"]["code"] == "canonical_schema_invalid":
             with pytest.raises(jsonschema.ValidationError):
                 jsonschema.validate(case["request"]["document"], canonical_schema)
+
+
+@pytest.mark.parametrize("drift", ["schema_digest", "authorization"])
+def test_standalone_checker_rejects_varied_schema_or_authorization_drift(
+    tmp_path, monkeypatch, drift
+):
+    checker_path = ROOT / "scripts" / "check_canonical_export_fixtures.py"
+    spec = importlib.util.spec_from_file_location("check_canonical_export_fixtures", checker_path)
+    assert spec is not None and spec.loader is not None
+    checker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checker)
+
+    fixtures_copy = tmp_path / "v1"
+    shutil.copytree(FIXTURES, fixtures_copy)
+    receipt_path = fixtures_copy / "positive" / "varied-receipt.json"
+    receipt = json.loads(receipt_path.read_text())
+    if drift == "schema_digest":
+        receipt["schema"]["digest"] = "sha256:" + "0" * 64
+    else:
+        receipt["authorization"]["profile"] = "html"
+    receipt_bytes = (json.dumps(receipt, indent=2) + "\n").encode("utf-8")
+    receipt_path.write_bytes(receipt_bytes)
+
+    # Re-pin manifest hashes to the mutated receipt so only the varied parity checks fire.
+    manifest_path = fixtures_copy / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    receipt_sha = sha256(receipt_bytes).hexdigest()
+    manifest["files"]["positive/varied-receipt.json"] = receipt_sha
+    manifest["varied_evidence_digest"] = "sha256:" + receipt_sha
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+
+    monkeypatch.setattr(checker, "BASE", fixtures_copy)
+    with pytest.raises(AssertionError):
+        checker.main()

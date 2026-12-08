@@ -217,14 +217,16 @@ their owners. Issue #255 and PR #261 are outside this increment.
 **PDF/UA authorized bounded recovery is explicitly deferred, not implemented, by
 this increment.** `authorization.recovery` stays `const: "none"` in both
 `canonical-export@1` schemas and the receipt's `transformations` array stays
-`maxItems: 2`; binding Core's existing math-degradation retry (see
-`backend/export/pandoc_exporter.py::_render_pdf_ua` in Core, which retries once
-with `degrade_math_to_text` on a renderer input rejection) into this gate's
-evidence needs a backward-compatible `canonical-export@1` revision bump (a new
-`recovery` enum value and a wider `transformations` bound) and maintainer
-authorization, since it changes a contract already consumed by #262/#263's
-fixtures. Real renderer/accessibility qualification against the actual
-`pdf-ua-render` sidecar (built only via `docker/pdf-ua-render.Dockerfile`, a
-heavy local operation) is likewise deferred to a separately authorized
-increment; this PR's evidence uses the same mocked-transport convention as
-PRs #262 and #263, not a running sidecar.
+`maxItems: 2`; binding Core's existing math-degradation recovery (see Core
+[`libs/core/src/acessilia_core/export/pandoc_exporter.py`](https://github.com/A11yDevs/acessilia/blob/235f9caf378d59a8d528b0a68e59f1f55cb739bc/libs/core/src/acessilia_core/export/pandoc_exporter.py)
+at `235f9caf378d59a8d528b0a68e59f1f55cb739bc`, where `_render_pdf_ua` delegates
+on `ToolboxInvalidInput` to `_recover_pdf_ua_math`, a bounded bisection using
+`degrade_math_to_text` with default budget `_MAX_MATH_BISECT_ATTEMPTS = 8`)
+into this gate's evidence needs a backward-compatible `canonical-export@1`
+revision bump (a new `recovery` enum value and a wider `transformations` bound)
+and maintainer authorization, since it changes a contract already consumed by
+#262/#263's fixtures. Real renderer/accessibility qualification against the
+actual `pdf-ua-render` sidecar (built only via
+`docker/pdf-ua-render.Dockerfile`, a heavy local operation) is likewise
+deferred to a separately authorized increment; this PR's evidence uses the same
+mocked-transport convention as PRs #262 and #263, not a running sidecar.

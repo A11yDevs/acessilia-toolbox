@@ -65,6 +65,8 @@ def main() -> None:
     assert varied_receipt["source"] == varied_source["source"]
     assert varied_receipt["normalized_document"] == varied_normalized
     assert varied_receipt["normalized_digest"] == fingerprint(varied_normalized)
+    assert varied_receipt["schema"]["digest"] == fingerprint(canonical_schema)
+    assert varied_receipt["authorization"] == varied_source["authorization"]
     assert manifest["varied_evidence_digest"] == "sha256:" + hashlib.sha256(
         varied_receipt_bytes
     ).hexdigest()
