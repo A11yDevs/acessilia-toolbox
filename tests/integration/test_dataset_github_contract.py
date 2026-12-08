@@ -37,6 +37,7 @@ from acessilia_toolbox.providers.dataset import DatasetAdapter
 from acessilia_toolbox.providers.dataset_github import (
     DATASET_METADATA_SCHEMA,
     DATASET_REFERENCE_REVISION,
+    LEGACY_DATASET_REVISION,
     REFERENCE_MANIFEST_COLUMNS,
     REFERENCE_MANIFEST_SCHEMA_PATH,
     GitHubDatasetProvider,
@@ -761,6 +762,35 @@ def test_legacy_revision_preserves_numbered_paths_and_formula_references(real_co
     for input_id in ("009", "033"):
         item = provider.get_item(DATASET_ID, input_id, "input", revision)
         assert [annotation.path for annotation in item.annotations] == [manifests[1]]
+
+
+def test_rest_routes_use_the_requested_legacy_revision_when_default_is_unavailable(real_contract):
+    paths = ("input/manifest.csv", "input/formula-images/ground_truth.csv", "input/001.pdf")
+    files = {
+        path: subprocess.check_output(
+            ["git", "-C", str(DATASET_FIXTURE), "show", f"{LEGACY_DATASET_REVISION}:{path}"]
+        )
+        for path in paths
+    }
+    legacy, requests = _mock_github(files, root=None)
+
+    def legacy_only(request: httpx.Request) -> httpx.Response:
+        if f"/{LEGACY_DATASET_REVISION}/" not in request.url.path:
+            return httpx.Response(404, request=request)
+        return legacy.send(request)
+
+    provider = real_contract["provider"]
+    provider._http.close()
+    with legacy, httpx.Client(transport=httpx.MockTransport(legacy_only)) as client:
+        provider._http = client
+        item = get_dataset_item(
+            DATASET_ID, "input", "001",
+            real_contract["executor"], real_contract["providers"],
+            revision=LEGACY_DATASET_REVISION,
+        )
+        assert item["id"] == "001"
+        assert item["revision"] == LEGACY_DATASET_REVISION
+        assert {revision for _, revision, _ in requests} == {LEGACY_DATASET_REVISION}
 
 
 def test_published_legacy_revision_requires_formula_reference_manifest(real_contract):

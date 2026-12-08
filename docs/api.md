@@ -186,7 +186,7 @@ preserving non-traversal literal names containing `%` sequences.
 ## Dataset provider revisions and references
 
 The GitHub provider defaults to the immutable Acessilia Dataset revision
-eae6165834fc89b02dae833c22a24a0300bcd771. Set `config.default_revision`
+a4b242239ff4a997c78819db3e0a76fc9c5c72ff. Set `config.default_revision`
 on the `dataset-github` provider descriptor to use another full commit SHA,
 including a pinned legacy revision. A caller may still request a Git
 branch, tag, or commit with the revision parameter. Branches and tags are

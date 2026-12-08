@@ -43,7 +43,7 @@ from acessilia_toolbox.core.errors import (
 from acessilia_toolbox.core.provider import ProviderDescriptor
 from acessilia_toolbox.providers.dataset_paths import validate_repo_path
 
-DATASET_REFERENCE_REVISION = "eae6165834fc89b02dae833c22a24a0300bcd771"
+DATASET_REFERENCE_REVISION = "a4b242239ff4a997c78819db3e0a76fc9c5c72ff"
 LEGACY_DATASET_REVISION = "9ed07b28aeddb69721228f2dd66de6f9794c0001"
 REFERENCE_MANIFEST_SCHEMA_VERSION = "1.2.0"
 DATASET_METADATA_SCHEMA = "acessilia-dataset-item-metadata@1"

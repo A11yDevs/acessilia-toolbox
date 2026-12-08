@@ -1095,12 +1095,9 @@ def _resolve_dataset_provider(
     runner: CapabilityExecutor,
     providers: ProviderRegistry,
     dataset_id: str,
+    revision: str | None,
 ) -> str:
-    """Pick the dataset provider that actually knows ``dataset_id``.
-
-    Each dataset belongs to exactly one provider (github or huggingface).
-    Tries each candidate and falls back to the first one on unknown datasets.
-    """
+    """Find the provider that can describe the requested dataset revision."""
 
     candidates = [d.id for d in providers.for_capability("dataset.describe")]
     for provider_id in candidates:
@@ -1112,7 +1109,7 @@ def _resolve_dataset_provider(
                 filename="query.json",
                 media_type="application/json",
                 provider_id=provider_id,
-                parameters={"dataset_id": dataset_id},
+                parameters={"dataset_id": dataset_id, "revision": revision},
             )
             return provider_id
         except Exception as exc:
@@ -1161,7 +1158,7 @@ def describe_dataset(
     revision: str | None = Query(None, description="Git/HF revision to pin"),
 ) -> dict[str, Any]:
     """Get detailed metadata about a specific dataset."""
-    provider_id = _resolve_dataset_provider(runner, providers, dataset_id)
+    provider_id = _resolve_dataset_provider(runner, providers, dataset_id, revision)
     result = runner.execute(
         "dataset.describe",
         b"{}",
@@ -1186,7 +1183,7 @@ def list_dataset_splits(
     revision: str | None = Query(None, description="Git/HF revision to pin"),
 ) -> list[dict[str, Any]]:
     """List available splits for a dataset."""
-    provider_id = _resolve_dataset_provider(runner, providers, dataset_id)
+    provider_id = _resolve_dataset_provider(runner, providers, dataset_id, revision)
     result = runner.execute(
         "dataset.list_splits",
         b"{}",
@@ -1214,7 +1211,7 @@ def list_dataset_items(
     offset: int = Query(0, ge=0),
 ) -> list[dict[str, Any]]:
     """List items in a dataset split with pagination."""
-    provider_id = _resolve_dataset_provider(runner, providers, dataset_id)
+    provider_id = _resolve_dataset_provider(runner, providers, dataset_id, revision)
     result = runner.execute(
         "dataset.list_items",
         b"{}",
@@ -1247,7 +1244,7 @@ def get_dataset_item(
     revision: str | None = Query(None, description="Git/HF revision to pin"),
 ) -> dict[str, Any]:
     """Get a full item with artifact references and annotations."""
-    provider_id = _resolve_dataset_provider(runner, providers, dataset_id)
+    provider_id = _resolve_dataset_provider(runner, providers, dataset_id, revision)
     result = runner.execute(
         "dataset.get_item",
         b"{}",
@@ -1298,7 +1295,7 @@ def get_dataset_artifact(
     revision: str | None = Query(None, description="Git/HF revision to pin"),
 ) -> Response:
     """Retrieve the raw bytes of a dataset artifact."""
-    provider_id = _resolve_dataset_provider(runner, providers, dataset_id)
+    provider_id = _resolve_dataset_provider(runner, providers, dataset_id, revision)
     result = runner.execute(
         "dataset.get_artifact",
         b"{}",
@@ -1339,7 +1336,7 @@ def sample_dataset(
     n: int = Query(5, ge=1, le=100),
 ) -> list[dict[str, Any]]:
     """Get a random sample of items from a dataset split."""
-    provider_id = _resolve_dataset_provider(runner, providers, dataset_id)
+    provider_id = _resolve_dataset_provider(runner, providers, dataset_id, revision)
     result = runner.execute(
         "dataset.sample",
         b"{}",
@@ -1368,7 +1365,7 @@ def sync_dataset(
 
     Requires mirroring to be enabled in the provider configuration.
     """
-    provider_id = _resolve_dataset_provider(runner, providers, dataset_id)
+    provider_id = _resolve_dataset_provider(runner, providers, dataset_id, revision)
     result = runner.execute(
         "dataset.sync",
         b"{}",
