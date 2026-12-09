@@ -132,6 +132,7 @@ EXPECTED_EXECUTION_FLAGS: dict[tuple[str, int], tuple[bool, bool, bool]] = {
     ("document.ocr", 1): (False, True, True),
     ("document.ocr.page", 1): (False, True, True),
     ("document.structure.extract", 1): (True, True, True),
+    ("document.structure.repair", 1): (True, True, True),
     ("document.text.guard_repetition", 1): (True, False, True),
     ("document.text.normalize", 1): (True, True, True),
     ("document.text.repair_unicode", 1): (True, True, True),

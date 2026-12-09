@@ -1,0 +1,525 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:a11y-devs:schema:structure-repair-request:1.0.0",
+  "type": "object",
+  "$defs": {
+    "BlockItem": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "type": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Type",
+          "type": "string"
+        },
+        "role": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Role"
+        },
+        "text": {
+          "maxLength": 8388608,
+          "title": "Text",
+          "type": "string"
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StructureBoundingBox"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "text"
+      ],
+      "title": "BlockItem",
+      "type": "object"
+    },
+    "ChunkVerseRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "structure-repair@1",
+          "title": "Contract",
+          "type": "string"
+        },
+        "dry_run": {
+          "title": "Dry Run",
+          "type": "boolean"
+        },
+        "operation": {
+          "const": "chunk_verse",
+          "title": "Operation",
+          "type": "string"
+        },
+        "blocks": {
+          "items": {
+            "$ref": "#/$defs/BlockItem"
+          },
+          "maxItems": 5000,
+          "title": "Blocks",
+          "type": "array"
+        },
+        "max_chars": {
+          "default": 300,
+          "maximum": 5000,
+          "minimum": 100,
+          "title": "Max Chars",
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "records",
+            "all"
+          ],
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "contract",
+        "dry_run",
+        "operation",
+        "blocks",
+        "kind"
+      ],
+      "title": "ChunkVerseRequest",
+      "type": "object"
+    },
+    "DetectHeadingGapsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "structure-repair@1",
+          "title": "Contract",
+          "type": "string"
+        },
+        "dry_run": {
+          "title": "Dry Run",
+          "type": "boolean"
+        },
+        "operation": {
+          "const": "detect_heading_gaps",
+          "title": "Operation",
+          "type": "string"
+        },
+        "headings": {
+          "items": {
+            "$ref": "#/$defs/HeadingItem"
+          },
+          "maxItems": 5000,
+          "title": "Headings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "contract",
+        "dry_run",
+        "operation",
+        "headings"
+      ],
+      "title": "DetectHeadingGapsRequest",
+      "type": "object"
+    },
+    "ExtractLineNumbersRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "structure-repair@1",
+          "title": "Contract",
+          "type": "string"
+        },
+        "dry_run": {
+          "title": "Dry Run",
+          "type": "boolean"
+        },
+        "operation": {
+          "const": "extract_line_numbers",
+          "title": "Operation",
+          "type": "string"
+        },
+        "blocks": {
+          "items": {
+            "$ref": "#/$defs/BlockItem"
+          },
+          "maxItems": 5000,
+          "title": "Blocks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "contract",
+        "dry_run",
+        "operation",
+        "blocks"
+      ],
+      "title": "ExtractLineNumbersRequest",
+      "type": "object"
+    },
+    "HeadingItem": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "title",
+            "heading"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "hierarchy_level": {
+          "minimum": 0,
+          "title": "Hierarchy Level",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "hierarchy_level"
+      ],
+      "title": "HeadingItem",
+      "type": "object"
+    },
+    "JoinTailRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "structure-repair@1",
+          "title": "Contract",
+          "type": "string"
+        },
+        "dry_run": {
+          "title": "Dry Run",
+          "type": "boolean"
+        },
+        "operation": {
+          "const": "join_tail",
+          "title": "Operation",
+          "type": "string"
+        },
+        "pages": {
+          "items": {
+            "$ref": "#/$defs/PageBlocks"
+          },
+          "maxItems": 5000,
+          "title": "Pages",
+          "type": "array"
+        },
+        "position_mode": {
+          "enum": [
+            "auto",
+            "none"
+          ],
+          "title": "Position Mode",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "end",
+            "num",
+            "any"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "max_len": {
+          "default": 50,
+          "maximum": 200,
+          "minimum": 10,
+          "title": "Max Len",
+          "type": "integer"
+        },
+        "k": {
+          "default": 3,
+          "maximum": 10,
+          "minimum": 1,
+          "title": "K",
+          "type": "integer"
+        },
+        "bot": {
+          "enum": [
+            "keep",
+            "hdr"
+          ],
+          "title": "Bot",
+          "type": "string"
+        }
+      },
+      "required": [
+        "contract",
+        "dry_run",
+        "operation",
+        "pages",
+        "position_mode",
+        "mode",
+        "bot"
+      ],
+      "title": "JoinTailRequest",
+      "type": "object"
+    },
+    "PageBlocks": {
+      "additionalProperties": false,
+      "properties": {
+        "page_number": {
+          "minimum": 1,
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "target_ids": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 5000,
+          "title": "Target Ids",
+          "type": "array"
+        },
+        "blocks": {
+          "items": {
+            "$ref": "#/$defs/BlockItem"
+          },
+          "maxItems": 5000,
+          "title": "Blocks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "page_number",
+        "target_ids",
+        "blocks"
+      ],
+      "title": "PageBlocks",
+      "type": "object"
+    },
+    "PageItems": {
+      "additionalProperties": false,
+      "properties": {
+        "page_number": {
+          "minimum": 1,
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/XycutItem"
+          },
+          "maxItems": 5000,
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "page_number",
+        "items"
+      ],
+      "title": "PageItems",
+      "type": "object"
+    },
+    "RepairHeadingsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "structure-repair@1",
+          "title": "Contract",
+          "type": "string"
+        },
+        "dry_run": {
+          "title": "Dry Run",
+          "type": "boolean"
+        },
+        "operation": {
+          "const": "repair_headings",
+          "title": "Operation",
+          "type": "string"
+        },
+        "headings": {
+          "items": {
+            "$ref": "#/$defs/HeadingItem"
+          },
+          "maxItems": 5000,
+          "title": "Headings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "contract",
+        "dry_run",
+        "operation",
+        "headings"
+      ],
+      "title": "RepairHeadingsRequest",
+      "type": "object"
+    },
+    "StructureBoundingBox": {
+      "additionalProperties": false,
+      "properties": {
+        "left": {
+          "title": "Left",
+          "type": "number"
+        },
+        "top": {
+          "title": "Top",
+          "type": "number"
+        },
+        "right": {
+          "title": "Right",
+          "type": "number"
+        },
+        "bottom": {
+          "title": "Bottom",
+          "type": "number"
+        },
+        "coord_origin": {
+          "default": "TOPLEFT",
+          "enum": [
+            "TOPLEFT",
+            "BOTTOMLEFT",
+            "UNKNOWN"
+          ],
+          "title": "Coord Origin",
+          "type": "string"
+        }
+      },
+      "required": [
+        "left",
+        "top",
+        "right",
+        "bottom"
+      ],
+      "title": "StructureBoundingBox",
+      "type": "object"
+    },
+    "XycutItem": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "bbox": {
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Bbox",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "bbox"
+      ],
+      "title": "XycutItem",
+      "type": "object"
+    },
+    "XycutOrderRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "structure-repair@1",
+          "title": "Contract",
+          "type": "string"
+        },
+        "dry_run": {
+          "title": "Dry Run",
+          "type": "boolean"
+        },
+        "operation": {
+          "const": "xycut_order",
+          "title": "Operation",
+          "type": "string"
+        },
+        "pages": {
+          "items": {
+            "$ref": "#/$defs/PageItems"
+          },
+          "maxItems": 5000,
+          "title": "Pages",
+          "type": "array"
+        }
+      },
+      "required": [
+        "contract",
+        "dry_run",
+        "operation",
+        "pages"
+      ],
+      "title": "XycutOrderRequest",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "chunk_verse": "#/$defs/ChunkVerseRequest",
+      "detect_heading_gaps": "#/$defs/DetectHeadingGapsRequest",
+      "extract_line_numbers": "#/$defs/ExtractLineNumbersRequest",
+      "join_tail": "#/$defs/JoinTailRequest",
+      "repair_headings": "#/$defs/RepairHeadingsRequest",
+      "xycut_order": "#/$defs/XycutOrderRequest"
+    },
+    "propertyName": "operation"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/RepairHeadingsRequest"
+    },
+    {
+      "$ref": "#/$defs/ExtractLineNumbersRequest"
+    },
+    {
+      "$ref": "#/$defs/ChunkVerseRequest"
+    },
+    {
+      "$ref": "#/$defs/JoinTailRequest"
+    },
+    {
+      "$ref": "#/$defs/XycutOrderRequest"
+    },
+    {
+      "$ref": "#/$defs/DetectHeadingGapsRequest"
+    }
+  ]
+}

@@ -314,6 +314,15 @@ providers:
     media_types:
       - application/json
 
+  - id: docstruct-structure
+    version: "1.0.0"
+    transport: in_process
+    timeout_seconds: 30
+    capabilities:
+      - document.structure.repair
+    media_types:
+      - application/json
+
   - id: pure-text
     version: "1.0.0"
     transport: in_process
