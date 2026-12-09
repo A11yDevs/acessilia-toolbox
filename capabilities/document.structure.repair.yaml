@@ -1,0 +1,42 @@
+id: document.structure.repair
+version: 1
+description: >-
+  Execute one deterministic structural detection or repair operation over a
+  bounded batch of document headings, text blocks or page bounding boxes,
+  discriminated by the ``operation`` field: ``repair_headings`` (sequential
+  heading-level repair and title demotion), ``extract_line_numbers`` (marginal
+  verse line numbers), ``chunk_verse`` (verse/record splitting with
+  proportional bounding boxes via ``split_box_rows``), ``join_tail`` (per-page
+  trailing short-block join with atomic target validation), ``xycut_order``
+  (per-page XY-cut reading-order permutation) and ``detect_heading_gaps``
+  (standalone heading-gap detection for post-layout/post-splice fallback paths
+  not covered by F1a facts). All operations are pure and stateless:
+  ``dry_run=true`` runs the exact same engine as ``dry_run=false`` without side
+  effects. The caller owns workflow decisions, manifest mutations and adoption
+  (A11yDevs/acessilia#1119).
+
+input:
+  schema: artifact/structure-repair-request@1
+  media_types:
+    - application/json
+
+output:
+  schema: artifact/structure-repair-result@1
+  media_types:
+    - application/json
+
+execution:
+  deterministic: true
+  idempotent: true
+  cacheable: true
+  timeout_hint_seconds: 30
+
+semantics:
+  requires:
+    - structured
+  produces:
+    - structure_repaired
+
+providers:
+  - id: docstruct-structure
+    version: "1.0.0+"
