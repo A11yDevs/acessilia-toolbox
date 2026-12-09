@@ -35,6 +35,7 @@ def outputs() -> dict[Path, str]:
         schema = {
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "$id": f"urn:a11y-devs:schema:{name}:1.0.0",
+            "type": "object",
             **adapter.json_schema(),
         }
         files[ROOT / "schemas" / f"{name}@1.json"] = (
