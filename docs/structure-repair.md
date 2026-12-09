@@ -82,16 +82,18 @@ python scripts/export_contract.py --check
 - **Exact permutation (`xycut_order`):** every page's `ordered_ids` is verified
   to be an exact permutation of the received item ids; any violation fails with
   `provider_output_invalid` (502).
-- **Atomic target validation (`join_tail`):** every `removed_ids` entry on
-  every page must belong to that page's `target_ids`. If any page violates this
+- **Atomic target validation (`join_tail`):** the `survivor_id` and every
+  `removed_ids` entry on every page must belong to that page's `target_ids`. If any page violates this
   invariant, the entire request fails atomically with `invalid_input` (400,
   `details.reason = "tailjoin_target_mismatch"`) and produces no partial plan.
 - **`dry_run` parity:** `dry_run=true` and `dry_run=false` execute the exact
   same pure engine without side effects; `dry_run` is echoed in the response
   envelope and included in `binding.request_fingerprint`.
 - **Provenance and cache invalidation (ADR-0032 item 6):**
-  `reported_versions()` and `ExtractionResult.reported_components` include
-  `provider`, `runtime`, `docstruct`, and `composition`, so upgrading
+  `reported_versions()` includes `provider`, `runtime`, `docstruct`, and
+  `composition`; `ExtractionResult.reported_components` carries `runtime`,
+  `docstruct`, and `composition` only (the provider version is reported
+  separately as `ExtractionResult.version`), so upgrading
   `docstruct` or the provider invalidates cached entries and is recorded in
   execution provenance and `binding.versions`.
 - **Error taxonomy:** reuses the existing Toolbox error taxonomy exclusively —

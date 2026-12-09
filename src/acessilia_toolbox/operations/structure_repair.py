@@ -15,7 +15,8 @@ detection/repair operations under one discriminated contract (A11yDevs/acessilia
 - ``join_tail`` (:func:`docstruct.fusion.tailjoin.page_number_position`,
   :func:`docstruct.fusion.tailjoin.tailjoin3`,
   :func:`docstruct.fusion.tailjoin.join_tail`): plan trailing short-block joins
-  per page with atomic validation that every removed id belongs to ``target_ids``.
+  per page with atomic validation that the survivor id and every removed id
+  belong to ``target_ids``.
 - ``xycut_order`` (:func:`docstruct.fusion.xycut.xycut_order`): compute per-page
   XY-cut reading order over normalized bounding boxes, verifying that
   ``ordered_ids`` is an exact permutation of the received ids per page.
@@ -771,14 +772,21 @@ def _run_join_tail(request: JoinTailRequest) -> JoinTailResult:
         removed_ids = tuple(block.id for block in removed)
         target_set = set(page.target_ids)
         unexpected = sorted(set(removed_ids) - target_set)
-        if unexpected:
+        survivor_outside = survivor.id not in target_set
+        if unexpected or survivor_outside:
+            mismatch_details: dict[str, object] = {
+                "page_number": page.page_number,
+                "survivor_id": survivor.id,
+                "removed_ids": list(removed_ids),
+                "unexpected_removed_ids": unexpected,
+            }
+            if survivor_outside:
+                mismatch_details["unexpected_survivor_id"] = survivor.id
             raise InvalidInputError(
-                f"join_tail removed ids on page {page.page_number} are outside target_ids",
+                f"join_tail survivor and removed ids on page {page.page_number} "
+                "must all belong to target_ids",
                 reason="tailjoin_target_mismatch",
-                page_number=page.page_number,
-                survivor_id=survivor.id,
-                removed_ids=list(removed_ids),
-                unexpected_removed_ids=unexpected,
+                **mismatch_details,
             )
 
         page_plans.append(

@@ -426,6 +426,54 @@ def test_join_tail_atomic_target_mismatch_fails_without_partial_effect():
     }
 
 
+def test_join_tail_atomic_survivor_outside_target_ids_fails_without_partial_effect():
+    # Page 1 is valid. On page 2 every removed id ("p2-n") is in target_ids, but the
+    # survivor ("p2-h") is not: the whole call must fail atomically with the same
+    # typed mismatch and no partial plan (parity with Core's _plan_page_tailjoin).
+    req = {
+        "contract": "structure-repair@1",
+        "operation": "join_tail",
+        "dry_run": False,
+        "position_mode": "none",
+        "mode": "end",
+        "max_len": 50,
+        "k": 3,
+        "bot": "keep",
+        "pages": [
+            {
+                "page_number": 1,
+                "target_ids": ["p1-h", "p1-n"],
+                "blocks": [
+                    block("p1-body", "Long body paragraph on page one well beyond max_len." * 2),
+                    block("p1-h", "Header One"),
+                    block("p1-n", "1"),
+                ],
+            },
+            {
+                "page_number": 2,
+                "target_ids": ["p2-n"],
+                "blocks": [
+                    block("p2-body", "Long body paragraph on page two well beyond max_len." * 2),
+                    block("p2-h", "Header Two"),
+                    block("p2-n", "2"),
+                ],
+            },
+        ],
+    }
+    with pytest.raises(InvalidInputError) as exc_info:
+        execute(payload(req))
+    assert exc_info.value.http_status == 400
+    assert exc_info.value.code == "invalid_input"
+    assert exc_info.value.details == {
+        "reason": "tailjoin_target_mismatch",
+        "page_number": 2,
+        "survivor_id": "p2-h",
+        "removed_ids": ["p2-n"],
+        "unexpected_removed_ids": [],
+        "unexpected_survivor_id": "p2-h",
+    }
+
+
 # --- xycut_order and permutation invariant ----------------------------------
 
 

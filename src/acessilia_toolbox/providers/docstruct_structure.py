@@ -5,9 +5,10 @@ catalogue and provider registry under a dedicated ``docstruct-structure``
 provider id (A11yDevs/acessilia#1119, C-04; ADR-0032 item 6).
 
 Reports ``provider``, ``runtime``, ``docstruct`` and ``composition`` via
-``reported_versions()`` and ``ExtractionResult.reported_components`` so any
-version bump in the provider, runtime, composition or pinned Docstruct package
-enters the execution cache key and provenance.
+``reported_versions()``; ``ExtractionResult.reported_components`` carries
+``runtime``, ``docstruct`` and ``composition`` while the provider version is
+reported as ``ExtractionResult.version``, so any version bump in the provider,
+runtime, composition or pinned Docstruct package enters the execution cache key and provenance.
 """
 
 from __future__ import annotations
