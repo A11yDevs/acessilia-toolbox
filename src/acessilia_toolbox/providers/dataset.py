@@ -280,7 +280,10 @@ class DatasetAdapter:
             )
 
         requested_revision = kw.get("revision")
-        effective_revision = self._resolve_effective_revision(kw)
+        # Descriptions expose the requested revision without fetching upstream.
+        effective_revision = (
+            None if method_name == "describe" else self._resolve_effective_revision(kw)
+        )
         if effective_revision is not None:
             # All nested provider calls in one adapter operation now use the
             # same immutable revision, including pagination and sync.
@@ -528,9 +531,9 @@ class DatasetAdapter:
         if not self._mirror or self._store is None:
             return [{"status": "skipped", "reason": "mirroring is disabled"}]
 
-        splits = [split] if split else list(
-            getattr(self._provider.describe(dataset_id, revision), "splits", [])
-        )
+        splits = [split] if split else [
+            info.id for info in self._provider.list_splits(dataset_id, revision)
+        ]
 
         synced: list[dict[str, Any]] = []
         refreshed: set[str] = set()

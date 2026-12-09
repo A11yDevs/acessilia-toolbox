@@ -47,7 +47,7 @@ DATASET_REFERENCE_REVISION = "ee6059a592f4a4dabfa8745f7ec536e250db3aa4"
 LEGACY_DATASET_REVISION = "9ed07b28aeddb69721228f2dd66de6f9794c0001"
 REFERENCE_MANIFEST_SCHEMA_VERSION = "1.2.0"
 DATASET_METADATA_SCHEMA = "acessilia-dataset-item-metadata@1"
-DATASET_PROVIDER_CONTRACT_VERSION = "10"
+DATASET_PROVIDER_CONTRACT_VERSION = "11"
 REFERENCE_MANIFEST_PATH = "references/manifest.csv"
 REFERENCE_MANIFEST_SCHEMA_PATH = "references/manifest.schema.json"
 LEGACY_FORMULA_REFERENCES = "input/formula-images/ground_truth.csv"
@@ -262,18 +262,13 @@ class GitHubDatasetProvider:
         return commit.lower()
 
     def list_datasets(self) -> Sequence[DatasetInfo]:
-        return [self.describe(dataset_id) for dataset_id in self._defs]
+        return [self._build_info(dataset_id, ddef) for dataset_id, ddef in self._defs.items()]
 
     def describe(self, dataset_id: str, revision: str | None = None) -> DatasetInfo:
-        context = self._load_context(dataset_id, revision)
         info = self._build_info(dataset_id, self._resolve_def(dataset_id))
-        info.revisions = sorted(
-            {
-                info.default_revision,
-                context.effective_revision,
-            }
-        )
-        info.splits = self._available_splits(context)
+        if revision is not None:
+            requested = validate_repo_path(revision, "revision")
+            info.revisions = sorted({info.default_revision, requested})
         return info
 
     def list_splits(
@@ -584,7 +579,7 @@ class GitHubDatasetProvider:
             source_type=ddef["source_type"],
             default_revision=ddef["default_revision"],
             revisions=[ddef["default_revision"]],
-            splits=["input"],
+            splits=list(ddef["legacy_splits"]),
         )
 
     def _load_context(

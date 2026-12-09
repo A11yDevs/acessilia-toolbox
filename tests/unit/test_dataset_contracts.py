@@ -175,7 +175,7 @@ def test_each_provider_rest_and_mcp_result_conforms(
         assert value["item_count"] is value["license"] is value["citation"] is None
         if gateway.kind == "github":
             assert value["default_revision"] == GITHUB_FIXTURE_DEFAULT
-            assert GITHUB_FIXTURE_REVISION in value["revisions"]
+            assert value["revisions"] == sorted({GITHUB_FIXTURE_DEFAULT, "rev"})
         else:
             assert value["default_revision"] == "rev"
     elif capability == "dataset.list_items":

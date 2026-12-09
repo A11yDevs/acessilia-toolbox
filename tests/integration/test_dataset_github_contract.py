@@ -506,6 +506,31 @@ def test_adapter_warm_cache_and_sync_keep_sha_and_shared_selectors(real_contract
     assert len(shared_downloads) == 1
 
 
+def test_sync_discovers_only_splits_present_in_the_requested_revision(tmp_path: Path):
+    revision = "c" * 40
+    files = {
+        "input/manifest.csv": b"id,original_filename,format\n001,001.pdf,pdf\n",
+        "input/001.pdf": b"pdf",
+    }
+    client, _ = _mock_github(files, root=None, resolved_sha=revision)
+    descriptor = ProviderDescriptor(
+        id="dataset-github", capabilities=DATASET_CAPABILITIES, config={"mirror": True},
+    )
+    provider = GitHubDatasetProvider(descriptor)
+    provider._http.close()
+    with client:
+        provider._http = client
+        adapter = DatasetAdapter(descriptor, provider, store=FilesystemArtifactStore(tmp_path))
+        report = adapter.execute(
+            "dataset.sync", b"{}", parameters={"dataset_id": DATASET_ID, "revision": "main"},
+        ).document
+
+    assert report == [{
+        "item": "001", "split": "input", "artifact": "input/001.pdf", "status": "mirrored",
+        "requested_revision": "main", "revision": revision,
+    }]
+
+
 def test_sync_deduplicates_bytes_without_losing_logical_bindings(tmp_path: Path):
     from acessilia_toolbox.core.dataset import (
         DatasetArtifactRef,

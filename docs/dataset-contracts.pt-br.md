@@ -44,9 +44,11 @@ vazias `[]`. A resposta REST não tem envelope `document` nem de paginação.
 | `GET /{dataset_id}/splits/{split}/sample` | `dataset.sample` | `dataset-sample@1`: array de `DatasetItem` completos |
 | `POST /{dataset_id}/sync` | `dataset.sync` | `dataset-sync-report@1`: array de eventos de sincronização |
 
-Use `revision` para selecionar uma revisão do Git ou do Hugging Face. No
-GitHub, `default_revision` reflete a configuração do provider e `revisions`
-inclui o SHA efetivo. Veja os [layouts e as opções do provider](api.md#dataset-provider-revisions-and-references).
+Use `revision` para selecionar uma revisão do Git ou do Hugging Face. A
+descrição do GitHub informa a `default_revision` configurada e inclui em
+`revisions` o valor solicitado. Consulte o endpoint de splits para conferir
+a disponibilidade naquela revisão. Veja os
+[layouts e as opções do provider](api.md#dataset-provider-revisions-and-references).
 
 A listagem aceita `limit` de 1 a 1000 (padrão 100) e `offset` a partir de 0
 (padrão 0). A amostra aceita `n` de 1 a 100 (padrão 5) e pode retornar menos

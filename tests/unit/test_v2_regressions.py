@@ -407,13 +407,12 @@ def test_dataset_sample_forwards_path_split():
             return SimpleNamespace(document=[])
 
     providers = ProviderRegistry(
-        [ProviderDescriptor(id="dataset", capabilities=["dataset.describe"])]
+        [ProviderDescriptor(id="dataset", capabilities=["dataset.sample"])]
     )
     sample_dataset("example", "test", Runner(), providers, revision=None, n=3)
-    assert calls[-1] == (
-        "dataset.sample",
-        {"dataset_id": "example", "split": "test", "revision": None, "n": 3},
-    )
+    assert calls == [
+        ("dataset.sample", {"dataset_id": "example", "split": "test", "revision": None, "n": 3}),
+    ]
 
 
 def test_chunked_ingress_limit_cannot_be_bypassed():

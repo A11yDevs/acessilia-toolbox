@@ -45,9 +45,11 @@ There is no `document` or pagination envelope around the REST response.
 | `GET /{dataset_id}/splits/{split}/sample` | `dataset.sample` | `dataset-sample@1`: array of full `DatasetItem` |
 | `POST /{dataset_id}/sync` | `dataset.sync` | `dataset-sync-report@1`: array of sync events |
 
-Use `revision` to select a Git or Hugging Face revision. For GitHub,
-`default_revision` reflects the provider configuration and `revisions`
-includes the effective SHA. See [provider layouts and settings](api.md#dataset-provider-revisions-and-references).
+Use `revision` to select a Git or Hugging Face revision. The GitHub
+description reports the configured `default_revision` and includes any
+explicitly requested value in `revisions`. Use the splits endpoint to
+verify availability on that revision. See
+[provider layouts and settings](api.md#dataset-provider-revisions-and-references).
 
 Item listings accept `limit` from 1 to 1000 (default 100) and `offset` from
 0 (default 0). Samples accept `n` from 1 to 100 (default 5) and can return

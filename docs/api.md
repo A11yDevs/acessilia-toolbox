@@ -187,9 +187,11 @@ preserving non-traversal literal names containing `%` sequences.
 
 The GitHub provider defaults to a pinned Acessilia Dataset commit. Set
 `config.default_revision` on the `dataset-github` descriptor to use another
-full SHA. Callers can pass a SHA, branch or tag in `revision`. The provider
-resolves that value once per request and uses the resulting commit for all
-reads. See the [provider default](../src/acessilia_toolbox/providers/dataset_github.py).
+full SHA. Use `revision` to pass a SHA, branch or tag. For requests that read
+Dataset contents, the provider resolves the revision once and uses that
+commit for all reads. The catalog and description use local configuration.
+Use the splits endpoint to check which splits exist at a revision. See the
+[provider default](../src/acessilia_toolbox/providers/dataset_github.py).
 
 | Layout | Advertised splits and references |
 |---|---|
