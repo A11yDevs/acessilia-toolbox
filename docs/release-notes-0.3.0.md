@@ -32,3 +32,36 @@ Migration: a client that read `uri`, `storage_backend` or `filename` from the
 upload response reads them from the metadata route instead, or uses `store`.
 The Acessilia SDK's `upload` reads only `artifact_id` and works with both
 versions.
+
+## `math.convert@2` and `math.verbalize@2`
+
+Both capabilities gain version 2 (`capabilities/math.convert.v2.yaml`,
+`capabilities/math.verbalize.v2.yaml`). Version 1 stays published and
+unchanged, and the output schemas `artifact/mathml@1` (`schemas/mathml@1.json`)
+and `artifact/verbalized@1` (`schemas/verbalized@1.json`) are the same for both
+versions.
+
+**A request that names no version, including every MCP call, now runs version 2
+rather than version 1.** MCP tools take no version argument, so MCP clients
+always get version 2. REST (`POST /v1/capabilities/{capability_id}:execute` with
+`version=1`) and CLI (`acessilia-toolbox execute --capability-version 1`)
+clients can still name version 1 explicitly to get the previous behavior.
+
+In version 2 (`math.convert` with `direction=latex-to-mathml`, the default, and
+`math.verbalize`):
+
+- one outer delimiter pair is stripped and whitespace is collapsed before
+  conversion;
+- recognized `\operatorname` names get their canonical spelling;
+- an expression left empty after stripping delimiters is rejected with
+  `invalid_input` (HTTP 400);
+- the response `latex` field is this prepared form, not the raw input as in
+  version 1;
+- `math.verbalize` (in `pt-BR`) additionally rewrites recognized operators into
+  their speech form before synthesis; this rewrite never appears in `latex`.
+
+Unchanged:
+
+- `mathml-to-latex` in `math.convert` is unchanged from version 1.
+- Version 1 remains published and callable by explicit version (`version=1` or
+  `--capability-version 1`).
