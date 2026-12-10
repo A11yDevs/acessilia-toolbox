@@ -306,11 +306,12 @@ providers:
       - application/json
 
   - id: docstruct-fusion
-    version: "1.0.0"
+    version: "1.1.0"
     transport: in_process
     timeout_seconds: 60
     capabilities:
       - document.fusion.candidate
+      - document.fusion.compare
     media_types:
       - application/json
 

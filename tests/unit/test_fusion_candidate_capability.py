@@ -594,11 +594,17 @@ def test_versions_include_docstruct_and_runtime_and_invalidate_executor_cache(mo
 
     installed_docstruct = package_version("acessilia-docstruct")
     adapter = DocstructFusionProvider(descriptor())
+    # One provider now serves both capabilities, so the report also carries the
+    # compare composition and its strategy revision (C-05, corrected contract
+    # section 6). The candidate's schema and binding are unchanged; its cache is
+    # invalidated once by the extra keys.
     assert adapter.versions() == {
         "provider": docstruct_fusion.VERSION,
         "runtime": toolbox_version,
         "docstruct": installed_docstruct,
         "composition": fcand.REVISION,
+        "fusion_compare_composition": "fusion-compare/1.0.0",
+        "fusion_compare_strategy": "default/1",
     }
 
     case = next(c for c in POSITIVE if c["name"] == "dual-two-page-auto-pick")
@@ -619,6 +625,8 @@ def test_versions_include_docstruct_and_runtime_and_invalidate_executor_cache(mo
         "runtime": toolbox_version,
         "docstruct": installed_docstruct,
         "composition": fcand.REVISION,
+        "fusion_compare_composition": "fusion-compare/1.0.0",
+        "fusion_compare_strategy": "default/1",
     }
 
     upgraded_docstruct = "9.9.9"
@@ -635,6 +643,8 @@ def test_versions_include_docstruct_and_runtime_and_invalidate_executor_cache(mo
         "runtime": toolbox_version,
         "docstruct": upgraded_docstruct,
         "composition": fcand.REVISION,
+        "fusion_compare_composition": "fusion-compare/1.0.0",
+        "fusion_compare_strategy": "default/1",
     }
     assert upgraded.document["binding"]["versions"]["docstruct"] == upgraded_docstruct
 

@@ -1,0 +1,455 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:a11y-devs:schema:fusion-compare-result:1.0.0",
+  "type": "object",
+  "description": "Every result is total: an output that violates this contract is 502 provider_output_invalid and a cancelled operation is 409 operation_cancelled; no partial result is published.",
+  "$defs": {
+    "Binding": {
+      "additionalProperties": false,
+      "properties": {
+        "request_fingerprint": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Request Fingerprint",
+          "type": "string"
+        },
+        "input_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Input Digest",
+          "type": "string"
+        },
+        "versions": {
+          "$ref": "#/$defs/FusionVersions"
+        }
+      },
+      "required": [
+        "request_fingerprint",
+        "input_digest",
+        "versions"
+      ],
+      "title": "Binding",
+      "type": "object"
+    },
+    "FusionVersions": {
+      "additionalProperties": false,
+      "properties": {
+        "composition": {
+          "const": "fusion-compare/1.0.0",
+          "title": "Composition",
+          "type": "string"
+        },
+        "docstruct": {
+          "minLength": 1,
+          "title": "Docstruct",
+          "type": "string"
+        },
+        "provider": {
+          "minLength": 1,
+          "title": "Provider",
+          "type": "string"
+        },
+        "strategy": {
+          "minLength": 1,
+          "title": "Strategy",
+          "type": "string"
+        }
+      },
+      "required": [
+        "composition",
+        "docstruct",
+        "provider",
+        "strategy"
+      ],
+      "title": "FusionVersions",
+      "type": "object"
+    },
+    "JudgePrefilterPage": {
+      "additionalProperties": false,
+      "properties": {
+        "page_number": {
+          "minimum": 1,
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "should_judge": {
+          "title": "Should Judge",
+          "type": "boolean"
+        },
+        "reason": {
+          "enum": [
+            "divergent",
+            "agree",
+            "no-comparable-text",
+            "missing-transcription"
+          ],
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "page_number",
+        "should_judge",
+        "reason"
+      ],
+      "title": "JudgePrefilterPage",
+      "type": "object"
+    },
+    "JudgePrefilterResult": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "fusion-compare@1",
+          "title": "Contract",
+          "type": "string"
+        },
+        "operation": {
+          "const": "judge_prefilter",
+          "title": "Operation",
+          "type": "string"
+        },
+        "strategy": {
+          "const": "default",
+          "title": "Strategy",
+          "type": "string"
+        },
+        "binding": {
+          "$ref": "#/$defs/Binding"
+        },
+        "pages": {
+          "items": {
+            "$ref": "#/$defs/JudgePrefilterPage"
+          },
+          "maxItems": 2000,
+          "title": "Pages",
+          "type": "array"
+        }
+      },
+      "required": [
+        "contract",
+        "operation",
+        "strategy",
+        "binding",
+        "pages"
+      ],
+      "title": "JudgePrefilterResult",
+      "type": "object"
+    },
+    "RescueInsertion": {
+      "additionalProperties": false,
+      "properties": {
+        "after_primary_id": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "After Primary Id"
+        },
+        "secondary_source_index": {
+          "minimum": 0,
+          "title": "Secondary Source Index",
+          "type": "integer"
+        },
+        "source_element_id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Source Element Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "after_primary_id",
+        "secondary_source_index",
+        "source_element_id"
+      ],
+      "title": "RescueInsertion",
+      "type": "object"
+    },
+    "RescueOmittedResult": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "fusion-compare@1",
+          "title": "Contract",
+          "type": "string"
+        },
+        "operation": {
+          "const": "rescue_omitted",
+          "title": "Operation",
+          "type": "string"
+        },
+        "strategy": {
+          "const": "default",
+          "title": "Strategy",
+          "type": "string"
+        },
+        "binding": {
+          "$ref": "#/$defs/Binding"
+        },
+        "pages": {
+          "items": {
+            "$ref": "#/$defs/RescuePageResult"
+          },
+          "maxItems": 2000,
+          "title": "Pages",
+          "type": "array"
+        }
+      },
+      "required": [
+        "contract",
+        "operation",
+        "strategy",
+        "binding",
+        "pages"
+      ],
+      "title": "RescueOmittedResult",
+      "type": "object"
+    },
+    "RescuePageResult": {
+      "additionalProperties": false,
+      "properties": {
+        "page_number": {
+          "minimum": 1,
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "insertions": {
+          "items": {
+            "$ref": "#/$defs/RescueInsertion"
+          },
+          "maxItems": 2000,
+          "title": "Insertions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "page_number",
+        "insertions"
+      ],
+      "title": "RescuePageResult",
+      "type": "object"
+    },
+    "SkeletonOrderPage": {
+      "additionalProperties": false,
+      "properties": {
+        "page_number": {
+          "minimum": 1,
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "reordered",
+            "confirmed",
+            "insufficient_match"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "ordered_ids": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 2000,
+          "title": "Ordered Ids",
+          "type": "array"
+        },
+        "matched_count": {
+          "minimum": 0,
+          "title": "Matched Count",
+          "type": "integer"
+        },
+        "match_ratio": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Match Ratio",
+          "type": "number"
+        }
+      },
+      "required": [
+        "page_number",
+        "status",
+        "ordered_ids",
+        "matched_count",
+        "match_ratio"
+      ],
+      "title": "SkeletonOrderPage",
+      "type": "object"
+    },
+    "SkeletonOrderResult": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "fusion-compare@1",
+          "title": "Contract",
+          "type": "string"
+        },
+        "operation": {
+          "const": "skeleton_order",
+          "title": "Operation",
+          "type": "string"
+        },
+        "strategy": {
+          "const": "default",
+          "title": "Strategy",
+          "type": "string"
+        },
+        "binding": {
+          "$ref": "#/$defs/Binding"
+        },
+        "pages": {
+          "items": {
+            "$ref": "#/$defs/SkeletonOrderPage"
+          },
+          "maxItems": 2000,
+          "title": "Pages",
+          "type": "array"
+        }
+      },
+      "required": [
+        "contract",
+        "operation",
+        "strategy",
+        "binding",
+        "pages"
+      ],
+      "title": "SkeletonOrderResult",
+      "type": "object"
+    },
+    "TableSelectItem": {
+      "additionalProperties": false,
+      "properties": {
+        "page_number": {
+          "minimum": 1,
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "primary_id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Primary Id",
+          "type": "string"
+        },
+        "matched_secondary_index": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Matched Secondary Index"
+        },
+        "primary_has_spans": {
+          "title": "Primary Has Spans",
+          "type": "boolean"
+        },
+        "secondary_empty": {
+          "title": "Secondary Empty",
+          "type": "boolean"
+        },
+        "recommended_source": {
+          "enum": [
+            "primary",
+            "secondary"
+          ],
+          "title": "Recommended Source",
+          "type": "string"
+        },
+        "reason": {
+          "enum": [
+            "primary-has-spans",
+            "no-secondary-table",
+            "no-secondary-match",
+            "secondary-table-empty",
+            "preference-secondary"
+          ],
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "page_number",
+        "primary_id",
+        "matched_secondary_index",
+        "primary_has_spans",
+        "secondary_empty",
+        "recommended_source",
+        "reason"
+      ],
+      "title": "TableSelectItem",
+      "type": "object"
+    },
+    "TableSelectResult": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "fusion-compare@1",
+          "title": "Contract",
+          "type": "string"
+        },
+        "operation": {
+          "const": "table_select",
+          "title": "Operation",
+          "type": "string"
+        },
+        "strategy": {
+          "const": "default",
+          "title": "Strategy",
+          "type": "string"
+        },
+        "binding": {
+          "$ref": "#/$defs/Binding"
+        },
+        "tables": {
+          "items": {
+            "$ref": "#/$defs/TableSelectItem"
+          },
+          "maxItems": 2000,
+          "title": "Tables",
+          "type": "array"
+        }
+      },
+      "required": [
+        "contract",
+        "operation",
+        "strategy",
+        "binding",
+        "tables"
+      ],
+      "title": "TableSelectResult",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "judge_prefilter": "#/$defs/JudgePrefilterResult",
+      "rescue_omitted": "#/$defs/RescueOmittedResult",
+      "skeleton_order": "#/$defs/SkeletonOrderResult",
+      "table_select": "#/$defs/TableSelectResult"
+    },
+    "propertyName": "operation"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/SkeletonOrderResult"
+    },
+    {
+      "$ref": "#/$defs/TableSelectResult"
+    },
+    {
+      "$ref": "#/$defs/RescueOmittedResult"
+    },
+    {
+      "$ref": "#/$defs/JudgePrefilterResult"
+    }
+  ]
+}
