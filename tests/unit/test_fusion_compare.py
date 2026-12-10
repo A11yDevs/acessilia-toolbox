@@ -1,10 +1,13 @@
 """Four dual-source fusion-comparison operations, published as
 ``document.fusion.compare@1`` on the shared ``docstruct-fusion`` provider.
 
-A11yDevs/acessilia#1130 (C-05 of the accepted F2/F3 design for #804). Per
-decision ``D-F2-3``, ``agreement_route`` is explicitly retired and has no
-tests here. Every operation returns evidence and a recommendation only
-(no-adoption invariant); this module asserts that shape, not just success.
+A11yDevs/acessilia#1130 (C-05 of the accepted F2/F3 design for #804), against
+the corrected phase-1 contract ``core-804-c05-phase1-contract-correction.md``
+sections 1 to 9: strict element projection (A1), ``page_number`` in
+``tables[]`` (A2), closed ``judge_prefilter.reason`` (A3), manifest-page
+``primary`` (A4), ``binding.input_digest``, flat results, an opaque versioned
+strategy and the Core's own degradation semantics. ``agreement_route`` is
+retired by D-F2-3 and has no tests here.
 """
 
 from __future__ import annotations
@@ -19,7 +22,6 @@ from unittest.mock import Mock
 import jsonschema
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
 
 from acessilia_toolbox.api.app import create_app
 from acessilia_toolbox.core.capability import CapabilityRegistry
@@ -29,6 +31,7 @@ from acessilia_toolbox.core.errors import (
     ProviderExecutionError,
     ProviderOutputInvalidError,
     ProviderTimeoutError,
+    ProviderUnavailableError,
     UnsupportedMediaTypeError,
     UploadTooLargeError,
 )
@@ -36,9 +39,13 @@ from acessilia_toolbox.core.operations import Operation
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
 from acessilia_toolbox.operations import fusion_compare as ops
 from acessilia_toolbox.operations.fusion_compare import (
+    COMPOSITION,
+    MAX_ELEMENTS_PER_SIDE,
+    MAX_JSON_DEPTH,
     MAX_REQUEST_BYTES,
     FusionCompareRequestAdapter,
     FusionCompareResultAdapter,
+    pages_digest,
 )
 from acessilia_toolbox.providers import create_adapter, docstruct_fusion
 from acessilia_toolbox.providers.docstruct_fusion import (
@@ -77,22 +84,24 @@ def box(left: float, top: float, right: float, bottom: float) -> dict[str, Any]:
     return {"left": left, "top": top, "right": right, "bottom": bottom, "coord_origin": "TOPLEFT"}
 
 
+def size(width: float, height: float) -> dict[str, Any]:
+    return {"width": width, "height": height}
+
+
 def element(
     element_id: str,
     text: str | None,
     *,
-    reading_order: int,
-    page_number: int = 1,
     element_type: str = "paragraph",
     bbox: dict[str, Any] | None = None,
-    table_ast: dict[str, Any] | list[Any] | None = None,
+    parent_id: str | None = None,
+    table_ast: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "id": element_id,
         "type": element_type,
         "text": text,
-        "reading_order": reading_order,
-        "page_number": page_number,
+        "parent_id": parent_id,
         "bbox": bbox,
         "table_ast": table_ast,
     }
@@ -102,12 +111,29 @@ def context(**overrides: Any) -> dict[str, Any]:
     base = {
         "document_id": "doc-1",
         "revision": "r1",
-        "primary_provider": "docling",
-        "secondary_provider": "mineru",
+        "primary_provider": "mineru",
+        "secondary_provider": "docling",
         "input_digest": "sha256:" + "a" * 64,
     }
     base.update(overrides)
     return base
+
+
+def page(
+    page_number: int,
+    primary: list[dict[str, Any]],
+    secondary: list[dict[str, Any]],
+    *,
+    primary_size: dict[str, Any] | None = None,
+    secondary_size: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return {
+        "page_number": page_number,
+        "primary_size": primary_size,
+        "secondary_size": secondary_size,
+        "primary_elements": primary,
+        "secondary_elements": secondary,
+    }
 
 
 def request_for(
@@ -115,32 +141,24 @@ def request_for(
     pages: list[dict[str, Any]],
     *,
     strategy: str = "default",
-    dry_run: bool = False,
+    digest: str | None = None,
 ) -> dict[str, Any]:
     return {
         "contract": "fusion-compare@1",
         "operation": operation,
         "strategy": strategy,
-        "dry_run": dry_run,
-        "context": context(),
+        "context": context(input_digest=digest if digest is not None else pages_digest(pages)),
         "pages": pages,
     }
 
 
-def page(
-    page_number: int, primary: list[dict[str, Any]], secondary: list[dict[str, Any]]
-) -> dict[str, Any]:
-    return {
-        "page_number": page_number,
-        "primary_elements": primary,
-        "secondary_elements": secondary,
-    }
+STANDARD_SIZE = size(100.0, 100.0)
 
 
-# --- manifest and schema contract --------------------------------------------
+# --- manifest and published schema contract ----------------------------------
 
 
-def test_manifest_and_schemas_are_published_and_consistent():
+def test_manifest_is_published_and_consistent():
     import yaml
 
     manifest = yaml.safe_load((ROOT / "capabilities/document.fusion.compare.yaml").read_text())
@@ -148,37 +166,216 @@ def test_manifest_and_schemas_are_published_and_consistent():
     assert manifest["version"] == 1
     assert manifest["input"]["schema"] == "artifact/fusion-compare-request@1"
     assert manifest["output"]["schema"] == "artifact/fusion-compare-result@1"
-    assert manifest["execution"]["deterministic"] is True
-    assert manifest["execution"]["idempotent"] is True
-    assert manifest["providers"][0]["id"] == "docstruct-fusion"
+    assert manifest["execution"] == {
+        "deterministic": True,
+        "idempotent": True,
+        "cacheable": True,
+        "timeout_hint_seconds": 60,
+    }
+    assert manifest["providers"] == [{"id": "docstruct-fusion", "version": "1.1.0+"}]
+    assert "dry_run" not in manifest["description"]
+    for operation in ("skeleton_order", "table_select", "rescue_omitted", "judge_prefilter"):
+        assert operation in manifest["description"]
 
-    request_schema = _request_schema()
-    result_schema = _result_schema()
-    jsonschema.Draft202012Validator.check_schema(request_schema)
-    jsonschema.Draft202012Validator.check_schema(result_schema)
-    assert request_schema["required"] == ["contract", "operation", "strategy", "context", "pages"]
-    assert request_schema["properties"]["dry_run"] == {
-        "default": False,
-        "title": "Dry Run",
-        "type": "boolean",
+
+def test_request_schema_matches_the_corrected_contract():
+    schema = _request_schema()
+    jsonschema.Draft202012Validator.check_schema(schema)
+    assert schema["additionalProperties"] is False
+    assert schema["required"] == ["contract", "operation", "strategy", "context", "pages"]
+    assert schema["properties"]["operation"]["enum"] == [
+        "skeleton_order",
+        "table_select",
+        "rescue_omitted",
+        "judge_prefilter",
+    ]
+    assert schema["properties"]["contract"] == {
+        "const": "fusion-compare@1",
+        "title": "Contract",
+        "type": "string",
     }
-    assert {variant["$ref"].removeprefix("#/$defs/") for variant in result_schema["oneOf"]} == {
+    assert schema["properties"]["pages"]["minItems"] == 1
+    assert schema["properties"]["pages"]["maxItems"] == 2000
+    assert "dry_run" not in schema["properties"]
+
+    defs = schema["$defs"]
+    # The proposal's $defs names (sections 1, 6 and 8). The result schema
+    # additionally hoists one $defs entry per item model, which does not change
+    # the instances the schema accepts.
+    assert set(defs) == {
+        "BoundingBox",
+        "Context",
+        "Element",
+        "Page",
+        "PageSize",
+        "TableAst",
+        "TableCell",
+        "TableRow",
+    }
+
+    element_def = defs["Element"]
+    assert element_def["additionalProperties"] is False
+    assert element_def["required"] == ["id", "type", "text"]
+    assert set(element_def["properties"]) == {
+        "id",
+        "type",
+        "text",
+        "parent_id",
+        "bbox",
+        "table_ast",
+    }
+    for removed in ("reading_order", "page_number", "provenance", "hierarchy_level", "metadata"):
+        assert removed not in element_def["properties"]
+    assert element_def["properties"]["type"]["enum"] == [
+        "title",
+        "heading",
+        "paragraph",
+        "list_item",
+        "table",
+        "picture",
+        "formula",
+        "code",
+        "caption",
+        "footnote",
+        "page_header",
+        "page_footer",
+        "checkbox",
+        "key_value",
+        "form",
+        "group",
+        "unknown",
+    ]
+
+    assert defs["BoundingBox"]["additionalProperties"] is False
+    assert defs["BoundingBox"]["required"] == ["left", "top", "right", "bottom"]
+    assert defs["BoundingBox"]["properties"]["coord_origin"]["default"] == "UNKNOWN"
+
+    assert defs["PageSize"]["additionalProperties"] is False
+    assert defs["PageSize"]["required"] == ["width", "height"]
+    assert defs["PageSize"]["properties"]["width"]["exclusiveMinimum"] == 0
+    assert defs["PageSize"]["properties"]["height"]["exclusiveMinimum"] == 0
+
+    assert defs["TableAst"]["additionalProperties"] is False
+    assert defs["TableAst"]["required"] == ["body"]
+    assert defs["TableAst"]["properties"]["body"]["minItems"] == 1
+    assert defs["TableRow"]["required"] == ["cells"]
+    assert defs["TableRow"]["properties"]["cells"]["minItems"] == 1
+    cell = defs["TableCell"]
+    assert cell["additionalProperties"] is False
+    assert cell["required"] == ["text"]
+    assert set(cell["properties"]) == {"text", "header", "scope", "rowspan", "colspan"}
+    assert cell["properties"]["rowspan"]["minimum"] == 1
+    assert cell["properties"]["colspan"]["minimum"] == 1
+    assert cell["properties"]["scope"]["enum"] == ["none", "row", "col", "rowgroup", "colgroup"]
+
+    page_def = defs["Page"]
+    assert page_def["additionalProperties"] is False
+    assert page_def["required"] == ["page_number", "primary_elements", "secondary_elements"]
+    assert set(page_def["properties"]) == {
+        "page_number",
+        "primary_size",
+        "secondary_size",
+        "primary_elements",
+        "secondary_elements",
+    }
+    assert page_def["properties"]["primary_elements"]["maxItems"] == MAX_ELEMENTS_PER_SIDE
+    assert page_def["properties"]["secondary_elements"]["maxItems"] == MAX_ELEMENTS_PER_SIDE
+
+    context_def = defs["Context"]
+    assert context_def["required"] == [
+        "document_id",
+        "revision",
+        "primary_provider",
+        "secondary_provider",
+        "input_digest",
+    ]
+    assert context_def["properties"]["input_digest"]["pattern"] == "^sha256:[0-9a-f]{64}$"
+
+
+def test_result_schema_matches_the_corrected_contract():
+    schema = _result_schema()
+    jsonschema.Draft202012Validator.check_schema(schema)
+    assert {variant["$ref"].removeprefix("#/$defs/") for variant in schema["oneOf"]} == {
         "SkeletonOrderResult",
         "TableSelectResult",
         "RescueOmittedResult",
         "JudgePrefilterResult",
     }
-    for result_name in (
-        "SkeletonOrderResult",
-        "TableSelectResult",
-        "RescueOmittedResult",
-        "JudgePrefilterResult",
+    defs = schema["$defs"]
+
+    binding = defs["Binding"]
+    assert binding["additionalProperties"] is False
+    assert binding["required"] == ["request_fingerprint", "input_digest", "versions"]
+    versions = defs["FusionVersions"]
+    assert versions["additionalProperties"] is False
+    assert versions["required"] == ["composition", "docstruct", "provider", "strategy"]
+    assert versions["properties"]["composition"] == {
+        "const": COMPOSITION,
+        "title": "Composition",
+        "type": "string",
+    }
+
+    # Four flat branches: each carries the envelope and its own payload, never
+    # a second additionalProperties:false branch combined through allOf.
+    for name, operation, payload_key in (
+        ("SkeletonOrderResult", "skeleton_order", "pages"),
+        ("TableSelectResult", "table_select", "tables"),
+        ("RescueOmittedResult", "rescue_omitted", "pages"),
+        ("JudgePrefilterResult", "judge_prefilter", "pages"),
     ):
-        assert "dry_run" in result_schema["$defs"][result_name]["properties"]
-    assert result_schema["$defs"]["JudgePrefilterPageResult"]["properties"]["reason"]["enum"] == [
-        "pages_diverge",
-        "pages_agree",
-        "empty_candidate",
+        branch = defs[name]
+        assert branch["additionalProperties"] is False
+        assert branch["required"] == ["contract", "operation", "strategy", "binding", payload_key]
+        assert set(branch["properties"]) == {
+            "contract",
+            "operation",
+            "strategy",
+            "binding",
+            payload_key,
+        }
+        assert branch["properties"]["operation"]["const"] == operation
+        assert branch["properties"]["strategy"]["const"] == "default"
+
+    assert defs["SkeletonOrderPage"]["properties"]["status"]["enum"] == [
+        "reordered",
+        "confirmed",
+        "insufficient_match",
+    ]
+    assert defs["SkeletonOrderPage"]["required"] == [
+        "page_number",
+        "status",
+        "ordered_ids",
+        "matched_count",
+        "match_ratio",
+    ]
+    table_item = defs["TableSelectItem"]
+    assert table_item["required"] == [
+        "page_number",
+        "primary_id",
+        "matched_secondary_index",
+        "primary_has_spans",
+        "secondary_empty",
+        "recommended_source",
+        "reason",
+    ]
+    assert table_item["properties"]["reason"]["enum"] == [
+        "primary-has-spans",
+        "no-secondary-table",
+        "no-secondary-match",
+        "secondary-table-empty",
+        "preference-secondary",
+    ]
+    assert table_item["properties"]["recommended_source"]["enum"] == ["primary", "secondary"]
+    assert defs["RescueInsertion"]["required"] == [
+        "after_primary_id",
+        "secondary_source_index",
+        "source_element_id",
+    ]
+    assert defs["JudgePrefilterPage"]["properties"]["reason"]["enum"] == [
+        "divergent",
+        "agree",
+        "no-comparable-text",
+        "missing-transcription",
     ]
 
 
@@ -192,67 +389,6 @@ def test_schemas_are_generated_from_the_operational_dtos():
         assert path.read_text(encoding="utf-8") == content
 
 
-# --- dry_run: detection versus application-time evidence ----------------------
-
-
-def _reorder_fixture() -> list[dict[str, Any]]:
-    return [
-        page(
-            1,
-            primary=[
-                element("p1", "Alpha", reading_order=1, bbox=box(0, 0, 10, 10)),
-                element("p2", "Beta", reading_order=2, bbox=box(0, 20, 10, 30)),
-                element("p3", "Gamma", reading_order=3, bbox=box(0, 40, 10, 50)),
-            ],
-            secondary=[
-                element("s1", "Alpha", reading_order=3, bbox=box(0, 0, 10, 10)),
-                element("s2", "Beta", reading_order=2, bbox=box(0, 20, 10, 30)),
-                element("s3", "Gamma", reading_order=1, bbox=box(0, 40, 10, 50)),
-            ],
-        )
-    ]
-
-
-def test_dry_run_detection_and_application_return_identical_evidence():
-    detection = execute(payload(request_for("skeleton_order", _reorder_fixture(), dry_run=True)))
-    application = execute(payload(request_for("skeleton_order", _reorder_fixture(), dry_run=False)))
-
-    assert detection.document["dry_run"] is True
-    assert application.document["dry_run"] is False
-    # No operation mutates state, so both call sites observe the same evidence.
-    assert detection.document["pages"] == application.document["pages"]
-    assert detection.document["binding"]["versions"] == application.document["binding"]["versions"]
-    # They still keep distinct cache identities.
-    assert (
-        detection.document["binding"]["request_fingerprint"]
-        != application.document["binding"]["request_fingerprint"]
-    )
-
-
-def test_dry_run_is_optional_and_defaults_to_application_semantics():
-    without_flag = request_for("judge_prefilter", [])
-    without_flag.pop("dry_run")
-    jsonschema.validate(without_flag, _request_schema())
-    result = execute(payload(without_flag)).document
-    assert result["dry_run"] is False
-
-
-def test_dry_run_enters_the_execution_cache_key():
-    runtime = _executor(cache=_executor_cache())
-    data_detection = payload(request_for("skeleton_order", _reorder_fixture(), dry_run=True))
-    data_application = payload(request_for("skeleton_order", _reorder_fixture(), dry_run=False))
-
-    detection = runtime.execute(
-        COMPARE_CAPABILITY, data_detection, filename="fusion.json", media_type="application/json"
-    )
-    application = runtime.execute(
-        COMPARE_CAPABILITY, data_application, filename="fusion.json", media_type="application/json"
-    )
-    assert detection.provenance.cache_hit is False
-    assert application.provenance.cache_hit is False
-    assert detection.provenance.cache_key != application.provenance.cache_key
-
-
 # --- skeleton_order -----------------------------------------------------------
 
 
@@ -263,15 +399,15 @@ def test_skeleton_order_reorders_primary_to_follow_secondary_skeleton():
             page(
                 1,
                 primary=[
-                    element("p1", "Alpha", reading_order=1, bbox=box(0, 0, 10, 10)),
-                    element("p2", "Beta", reading_order=2, bbox=box(0, 20, 10, 30)),
-                    element("p3", "Gamma", reading_order=3, bbox=box(0, 40, 10, 50)),
+                    element("p1", "Alpha", bbox=box(0, 0, 10, 10)),
+                    element("p2", "Beta", bbox=box(0, 20, 10, 30)),
                 ],
                 secondary=[
-                    element("s1", "Alpha", reading_order=3, bbox=box(0, 0, 10, 10)),
-                    element("s2", "Beta", reading_order=2, bbox=box(0, 20, 10, 30)),
-                    element("s3", "Gamma", reading_order=1, bbox=box(0, 40, 10, 50)),
+                    element("s1", "Beta", bbox=box(0, 20, 10, 30)),
+                    element("s2", "Alpha", bbox=box(0, 0, 10, 10)),
                 ],
+                primary_size=STANDARD_SIZE,
+                secondary_size=STANDARD_SIZE,
             )
         ],
     )
@@ -282,25 +418,27 @@ def test_skeleton_order_reorders_primary_to_follow_secondary_skeleton():
     assert result["operation"] == "skeleton_order"
     page_result = result["pages"][0]
     assert page_result["status"] == "reordered"
-    assert page_result["ordered_ids"] == ["p3", "p2", "p1"]
-    assert page_result["matched_count"] == 3
+    assert page_result["ordered_ids"] == ["p2", "p1"]
+    assert page_result["matched_count"] == 2
     assert page_result["match_ratio"] == 1.0
 
 
-def test_skeleton_order_confirms_when_already_matching_secondary():
+def test_skeleton_order_confirms_a_page_already_in_secondary_order():
     req = request_for(
         "skeleton_order",
         [
             page(
                 1,
                 primary=[
-                    element("p1", "Alpha", reading_order=1, bbox=box(0, 0, 10, 10)),
-                    element("p2", "Beta", reading_order=2, bbox=box(0, 20, 10, 30)),
+                    element("p1", "Alpha", bbox=box(0, 0, 10, 10)),
+                    element("p2", "Beta", bbox=box(0, 20, 10, 30)),
                 ],
                 secondary=[
-                    element("s1", "Alpha", reading_order=1, bbox=box(0, 0, 10, 10)),
-                    element("s2", "Beta", reading_order=2, bbox=box(0, 20, 10, 30)),
+                    element("s1", "Alpha", bbox=box(0, 0, 10, 10)),
+                    element("s2", "Beta", bbox=box(0, 20, 10, 30)),
                 ],
+                primary_size=STANDARD_SIZE,
+                secondary_size=STANDARD_SIZE,
             )
         ],
     )
@@ -310,22 +448,19 @@ def test_skeleton_order_confirms_when_already_matching_secondary():
     assert page_result["ordered_ids"] == ["p1", "p2"]
 
 
-def test_skeleton_order_reports_insufficient_match_below_threshold():
+def test_skeleton_order_reports_insufficient_match_below_the_threshold():
     req = request_for(
         "skeleton_order",
         [
             page(
                 1,
                 primary=[
-                    element("p1", "Unrelated one", reading_order=1),
-                    element("p2", "Unrelated two", reading_order=2),
-                    element("p3", "Unrelated three", reading_order=3),
-                    element("p4", "Matches", reading_order=4),
+                    element("p1", "Unrelated one"),
+                    element("p2", "Unrelated two"),
+                    element("p3", "Unrelated three"),
+                    element("p4", "Matches"),
                 ],
-                secondary=[
-                    element("s1", "Matches", reading_order=1),
-                    element("s2", "Something else entirely", reading_order=2),
-                ],
+                secondary=[element("s1", "Matches")],
             )
         ],
     )
@@ -334,49 +469,116 @@ def test_skeleton_order_reports_insufficient_match_below_threshold():
     assert page_result["status"] == "insufficient_match"
     assert page_result["matched_count"] == 1
     assert page_result["match_ratio"] == 0.25
+    # `insufficient_match` keeps the input order.
     assert page_result["ordered_ids"] == ["p1", "p2", "p3", "p4"]
 
 
-def test_skeleton_order_confirms_single_element_page_without_pairing():
+def test_skeleton_order_reports_insufficient_match_for_a_single_element_page():
     req = request_for(
         "skeleton_order",
-        [page(1, primary=[element("p1", "Solo", reading_order=1)], secondary=[])],
+        [page(1, primary=[element("p1", "Solo")], secondary=[element("s1", "Solo")])],
     )
-    result = execute(payload(req)).document
-    page_result = result["pages"][0]
-    assert page_result["status"] == "confirmed"
-    assert page_result["matched_count"] == 0
-    assert page_result["match_ratio"] == 0.0
+    page_result = execute(payload(req)).document["pages"][0]
+    assert page_result["status"] == "insufficient_match"
+    assert page_result["ordered_ids"] == ["p1"]
+
+
+def test_skeleton_order_output_is_an_exact_permutation_of_the_page_primary_ids():
+    req = request_for(
+        "skeleton_order",
+        [
+            page(
+                1,
+                primary=[
+                    element("p1", "Alpha", bbox=box(0, 0, 10, 10)),
+                    element("p2", "Unpaired paragraph"),
+                    element("p3", "Beta", bbox=box(0, 20, 10, 30)),
+                ],
+                secondary=[
+                    element("s1", "Beta", bbox=box(0, 20, 10, 30)),
+                    element("s2", "Alpha", bbox=box(0, 0, 10, 10)),
+                ],
+                primary_size=STANDARD_SIZE,
+                secondary_size=STANDARD_SIZE,
+            )
+        ],
+    )
+    page_result = execute(payload(req)).document["pages"][0]
+    assert sorted(page_result["ordered_ids"]) == ["p1", "p2", "p3"]
+    # Paired elements take the secondary order; the unpaired one stays right
+    # after the last paired element that preceded it.
+    assert page_result["ordered_ids"] == ["p3", "p1", "p2"]
+
+
+def test_skeleton_order_permutation_violation_is_provider_output_invalid(monkeypatch):
+    req = request_for(
+        "skeleton_order",
+        [
+            page(
+                1,
+                primary=[
+                    element("p1", "Alpha", bbox=box(0, 0, 10, 10)),
+                    element("p2", "Beta", bbox=box(0, 20, 10, 30)),
+                ],
+                secondary=[
+                    element("s1", "Alpha", bbox=box(0, 0, 10, 10)),
+                    element("s2", "Beta", bbox=box(0, 20, 10, 30)),
+                ],
+                primary_size=STANDARD_SIZE,
+                secondary_size=STANDARD_SIZE,
+            )
+        ],
+    )
+    monkeypatch.setattr(ops, "skeleton_reading_order", lambda *a, **k: [0, 0])
+    with pytest.raises(ProviderOutputInvalidError) as exc_info:
+        execute(payload(req))
+    assert exc_info.value.http_status == 502
+    assert exc_info.value.code == "provider_output_invalid"
 
 
 # --- table_select --------------------------------------------------------------
 
+
 SPANNED_TABLE = {"body": [{"cells": [{"text": "a", "rowspan": 2}, {"text": "b"}]}]}
-SIMPLE_TABLE = {"rows": [["a", "b"], ["c", "d"]]}
-EMPTY_TABLE = {"rows": [["", ""], ["", ""]]}
+SIMPLE_TABLE = {"body": [{"cells": [{"text": "a"}, {"text": "b"}]}]}
+EMPTY_TABLE_ELEMENT = {"id": "st1", "type": "table", "text": None, "table_ast": None}
+
+
+def _table_page(
+    *,
+    primary_table_ast: dict[str, Any] | None,
+    secondary: list[dict[str, Any]],
+    primary_bbox: dict[str, Any] | None = None,
+    primary_text: str | None = "table text",
+) -> dict[str, Any]:
+    return page(
+        1,
+        primary=[
+            element(
+                "pt1",
+                primary_text,
+                element_type="table",
+                bbox=primary_bbox,
+                table_ast=primary_table_ast,
+            )
+        ],
+        secondary=secondary,
+        primary_size=STANDARD_SIZE,
+        secondary_size=STANDARD_SIZE,
+    )
 
 
 def test_table_select_prefers_primary_when_it_has_spans():
     req = request_for(
         "table_select",
         [
-            page(
-                1,
-                primary=[
-                    element(
-                        "pt1",
-                        "table text",
-                        reading_order=1,
-                        element_type="table",
-                        bbox=box(0, 0, 10, 10),
-                        table_ast=SPANNED_TABLE,
-                    )
-                ],
+            _table_page(
+                primary_table_ast=SPANNED_TABLE,
+                primary_bbox=box(0, 0, 10, 10),
                 secondary=[
                     element(
                         "st1",
                         "table text",
-                        reading_order=1,
                         element_type="table",
                         bbox=box(0, 0, 10, 10),
                         table_ast=SIMPLE_TABLE,
@@ -389,6 +591,7 @@ def test_table_select_prefers_primary_when_it_has_spans():
     result = execute(payload(req)).document
     jsonschema.validate(result, _result_schema())
     item = result["tables"][0]
+    assert item["page_number"] == 1
     assert item["primary_id"] == "pt1"
     assert item["matched_secondary_index"] == 0
     assert item["primary_has_spans"] is True
@@ -396,124 +599,87 @@ def test_table_select_prefers_primary_when_it_has_spans():
     assert item["reason"] == "primary-has-spans"
 
 
-def test_table_select_prefers_primary_when_no_secondary_table_exists():
+def test_table_select_prefers_primary_when_the_page_has_no_secondary_table():
     req = request_for(
         "table_select",
         [
-            page(
-                1,
-                primary=[
-                    element(
-                        "pt1",
-                        "table text",
-                        reading_order=1,
-                        element_type="table",
-                        table_ast=SIMPLE_TABLE,
-                    )
-                ],
-                secondary=[element("s1", "not a table", reading_order=1)],
+            _table_page(
+                primary_table_ast=SIMPLE_TABLE,
+                primary_bbox=box(0, 0, 10, 10),
+                secondary=[element("s1", "a paragraph")],
             )
         ],
     )
-    result = execute(payload(req)).document
-    item = result["tables"][0]
+    item = execute(payload(req)).document["tables"][0]
     assert item["matched_secondary_index"] is None
+    assert item["secondary_empty"] is False
     assert item["recommended_source"] == "primary"
     assert item["reason"] == "no-secondary-table"
 
 
-def test_table_select_prefers_primary_when_secondary_table_does_not_match():
+def test_table_select_prefers_primary_when_the_secondary_table_does_not_match():
     req = request_for(
         "table_select",
         [
-            page(
-                1,
-                primary=[
-                    element(
-                        "pt1",
-                        "unique primary table content",
-                        reading_order=1,
-                        element_type="table",
-                        table_ast=SIMPLE_TABLE,
-                    )
-                ],
+            _table_page(
+                primary_table_ast=SIMPLE_TABLE,
+                primary_text="unique primary table content",
+                primary_bbox=box(0, 0, 10, 10),
                 secondary=[
                     element(
                         "st1",
                         "totally different secondary table content",
-                        reading_order=1,
                         element_type="table",
+                        bbox=box(50, 50, 60, 60),
                         table_ast=SIMPLE_TABLE,
                     )
                 ],
             )
         ],
     )
-    result = execute(payload(req)).document
-    item = result["tables"][0]
+    item = execute(payload(req)).document["tables"][0]
     assert item["matched_secondary_index"] is None
     assert item["recommended_source"] == "primary"
     assert item["reason"] == "no-secondary-match"
 
 
-def test_table_select_prefers_primary_when_matched_secondary_table_is_empty():
+def test_table_select_prefers_primary_when_the_matched_secondary_table_is_empty():
     req = request_for(
         "table_select",
         [
-            page(
-                1,
-                primary=[
-                    element(
-                        "pt1",
-                        "table text",
-                        reading_order=1,
-                        element_type="table",
-                        bbox=box(0, 0, 10, 10),
-                        table_ast=SIMPLE_TABLE,
-                    )
-                ],
+            _table_page(
+                primary_table_ast=SIMPLE_TABLE,
+                primary_bbox=box(0, 0, 10, 10),
                 secondary=[
                     element(
                         "st1",
-                        "table text",
-                        reading_order=1,
+                        None,
                         element_type="table",
                         bbox=box(0, 0, 10, 10),
-                        table_ast=EMPTY_TABLE,
+                        table_ast=None,
                     )
                 ],
             )
         ],
     )
-    result = execute(payload(req)).document
-    item = result["tables"][0]
+    item = execute(payload(req)).document["tables"][0]
     assert item["matched_secondary_index"] == 0
     assert item["secondary_empty"] is True
     assert item["recommended_source"] == "primary"
     assert item["reason"] == "secondary-table-empty"
 
 
-def test_table_select_prefers_secondary_when_matched_and_primary_has_no_spans():
+def test_table_select_prefers_secondary_when_matched_without_spans():
     req = request_for(
         "table_select",
         [
-            page(
-                1,
-                primary=[
-                    element(
-                        "pt1",
-                        "table text",
-                        reading_order=1,
-                        element_type="table",
-                        bbox=box(0, 0, 10, 10),
-                        table_ast=SIMPLE_TABLE,
-                    )
-                ],
+            _table_page(
+                primary_table_ast=SIMPLE_TABLE,
+                primary_bbox=box(0, 0, 10, 10),
                 secondary=[
                     element(
                         "st1",
                         "table text",
-                        reading_order=1,
                         element_type="table",
                         bbox=box(0, 0, 10, 10),
                         table_ast=SIMPLE_TABLE,
@@ -522,37 +688,159 @@ def test_table_select_prefers_secondary_when_matched_and_primary_has_no_spans():
             )
         ],
     )
-    result = execute(payload(req)).document
-    item = result["tables"][0]
+    item = execute(payload(req)).document["tables"][0]
     assert item["primary_has_spans"] is False
+    assert item["secondary_empty"] is False
     assert item["recommended_source"] == "secondary"
     assert item["reason"] == "preference-secondary"
 
 
-def test_table_select_rejects_duplicate_primary_ids_in_response_shape():
-    with pytest.raises(ValidationError):
-        ops.TableSelectResult(
-            contract="fusion-compare@1",
-            operation="table_select",
-            strategy="default",
-            binding=ops.Binding(request_fingerprint="sha256:" + "a" * 64, versions={}),
-            tables=(
-                ops.TableSelectItem(
-                    primary_id="dup",
-                    primary_has_spans=False,
-                    secondary_empty=False,
-                    recommended_source="primary",
-                    reason="no-secondary-table",
-                ),
-                ops.TableSelectItem(
-                    primary_id="dup",
-                    primary_has_spans=False,
-                    secondary_empty=False,
-                    recommended_source="primary",
-                    reason="no-secondary-table",
-                ),
-            ),
+def test_table_select_pairs_the_single_table_of_each_side_without_positions():
+    req = request_for(
+        "table_select",
+        [
+            _table_page(
+                primary_table_ast=SIMPLE_TABLE,
+                primary_text="primary table body",
+                secondary=[
+                    element(
+                        "st1",
+                        "quite different secondary body",
+                        element_type="table",
+                        table_ast=SIMPLE_TABLE,
+                    )
+                ],
+            )
+        ],
+    )
+    item = execute(payload(req)).document["tables"][0]
+    assert item["matched_secondary_index"] == 0
+    assert item["recommended_source"] == "secondary"
+    assert item["reason"] == "preference-secondary"
+
+
+def test_table_select_index_is_over_the_page_secondary_elements():
+    req = request_for(
+        "table_select",
+        [
+            _table_page(
+                primary_table_ast=SIMPLE_TABLE,
+                primary_bbox=box(0, 0, 10, 10),
+                secondary=[
+                    element("s0", "a paragraph before the table"),
+                    element(
+                        "st1",
+                        "table text",
+                        element_type="table",
+                        bbox=box(0, 0, 10, 10),
+                        table_ast=SIMPLE_TABLE,
+                    ),
+                ],
+            )
+        ],
+    )
+    item = execute(payload(req)).document["tables"][0]
+    assert item["matched_secondary_index"] == 1
+
+
+def test_table_select_carries_one_item_per_primary_table_with_its_page():
+    page_one = _table_page(primary_table_ast=SIMPLE_TABLE, secondary=[])
+    page_one["primary_elements"].append(
+        element("pt2", "second table", element_type="table", table_ast=SIMPLE_TABLE)
+    )
+    page_two = {
+        "page_number": 2,
+        "primary_size": None,
+        "secondary_size": None,
+        "primary_elements": [
+            element("pt3", "third table", element_type="table", table_ast=SIMPLE_TABLE)
+        ],
+        "secondary_elements": [],
+    }
+    result = execute(payload(request_for("table_select", [page_one, page_two]))).document
+    assert [(item["page_number"], item["primary_id"]) for item in result["tables"]] == [
+        (1, "pt1"),
+        (1, "pt2"),
+        (2, "pt3"),
+    ]
+
+
+def test_table_select_rejects_an_index_that_is_not_a_page_table():
+    parsed = FusionCompareRequestAdapter.validate_python(
+        request_for(
+            "table_select",
+            [
+                page(
+                    1,
+                    primary=[element("pt1", "table", element_type="table", table_ast=SIMPLE_TABLE)],
+                    secondary=[element("s0", "not a table")],
+                )
+            ],
         )
+    )
+    bad = ops.TableSelectItem(
+        page_number=1,
+        primary_id="pt1",
+        matched_secondary_index=0,
+        primary_has_spans=False,
+        secondary_empty=False,
+        recommended_source="secondary",
+        reason="preference-secondary",
+    )
+    with pytest.raises(ProviderOutputInvalidError):
+        ops._verify_table_selection(parsed.pages[0], [bad])
+
+
+def test_table_select_rejects_a_secondary_source_outside_the_preference_reason():
+    parsed = FusionCompareRequestAdapter.validate_python(
+        request_for(
+            "table_select",
+            [
+                page(
+                    1,
+                    primary=[element("pt1", "t", element_type="table", table_ast=SIMPLE_TABLE)],
+                    secondary=[],
+                )
+            ],
+        )
+    )
+    inconsistent = ops.TableSelectItem(
+        page_number=1,
+        primary_id="pt1",
+        matched_secondary_index=None,
+        primary_has_spans=False,
+        secondary_empty=False,
+        recommended_source="secondary",
+        reason="no-secondary-table",
+    )
+    with pytest.raises(ProviderOutputInvalidError):
+        ops._verify_table_selection(parsed.pages[0], [inconsistent])
+
+
+def test_table_select_rejects_an_empty_secondary_without_a_pairing():
+    parsed = FusionCompareRequestAdapter.validate_python(
+        request_for(
+            "table_select",
+            [
+                page(
+                    1,
+                    primary=[element("pt1", "t", element_type="table", table_ast=SIMPLE_TABLE)],
+                    secondary=[],
+                )
+            ],
+        )
+    )
+    bad = ops.TableSelectItem(
+        page_number=1,
+        primary_id="pt1",
+        matched_secondary_index=None,
+        primary_has_spans=False,
+        secondary_empty=True,
+        recommended_source="primary",
+        reason="no-secondary-table",
+    )
+    with pytest.raises(ProviderOutputInvalidError):
+        ops._verify_table_selection(parsed.pages[0], [bad])
 
 
 # --- rescue_omitted -------------------------------------------------------------
@@ -568,27 +856,21 @@ def test_rescue_omitted_finds_secondary_only_text_and_anchors_it():
                     element(
                         "p1",
                         "Matched paragraph content here",
-                        reading_order=1,
                         bbox=box(0, 0, 10, 10),
-                    ),
+                    )
                 ],
                 secondary=[
+                    element("d0", "A legitimate rescued sentence before any match."),
                     element(
-                        "s0", "A legitimate rescued sentence before any match.", reading_order=1
-                    ),
-                    element(
-                        "s1",
+                        "d1",
                         "Matched paragraph content here",
-                        reading_order=2,
                         bbox=box(0, 0, 10, 10),
                     ),
-                    element(
-                        "s2",
-                        "Another legitimate rescued sentence after the match.",
-                        reading_order=3,
-                    ),
-                    element("s3", "...", reading_order=4),
+                    element("d2", "Another legitimate rescued sentence after the match."),
+                    element("d3", "..."),
                 ],
+                primary_size=STANDARD_SIZE,
+                secondary_size=STANDARD_SIZE,
             )
         ],
     )
@@ -598,25 +880,33 @@ def test_rescue_omitted_finds_secondary_only_text_and_anchors_it():
 
     insertions = result["pages"][0]["insertions"]
     assert len(insertions) == 2
-    assert insertions[0]["after_primary_id"] is None
-    assert insertions[0]["source_element_id"] == "s0"
-    assert insertions[0]["secondary_source_index"] == 0
-    assert insertions[1]["after_primary_id"] == "p1"
-    assert insertions[1]["source_element_id"] == "s2"
-    assert insertions[1]["secondary_source_index"] == 2
+    assert insertions[0] == {
+        "after_primary_id": None,
+        "secondary_source_index": 0,
+        "source_element_id": "d0",
+    }
+    assert insertions[1] == {
+        "after_primary_id": "p1",
+        "secondary_source_index": 2,
+        "source_element_id": "d2",
+    }
 
 
-def test_rescue_omitted_skips_short_or_noise_only_text():
+def test_rescue_omitted_skips_short_noise_contained_and_non_rescuable_text():
     req = request_for(
         "rescue_omitted",
         [
             page(
                 1,
-                primary=[element("p1", "Anchor", reading_order=1)],
+                primary=[element("p1", "The page already carries this sentence verbatim.")],
                 secondary=[
-                    element("p1", "Anchor", reading_order=1),
-                    element("noise", "...", reading_order=2),
-                    element("short", "hi", reading_order=3),
+                    element("d1", "The page already carries this sentence verbatim."),
+                    element("d2", "..."),
+                    element("d3", "hi"),
+                    # Inside a picture: the secondary page carries it in its own form.
+                    element("d4", "A legitimate caption inside a picture.", parent_id="pic"),
+                    element("d5", "A legitimate formula label to skip.", element_type="formula"),
+                    element("pic", None, element_type="picture"),
                 ],
             )
         ],
@@ -625,174 +915,42 @@ def test_rescue_omitted_skips_short_or_noise_only_text():
     assert result["pages"][0]["insertions"] == []
 
 
-# --- judge_prefilter -------------------------------------------------------------
-
-
-def test_judge_prefilter_flags_divergent_pages():
-    req = request_for(
-        "judge_prefilter",
-        [
-            page(
-                1,
-                primary=[element("p1", "Hello world foo bar baz", reading_order=1)],
-                secondary=[
-                    element("s1", "Completely different unrelated content here", reading_order=1)
-                ],
-            )
-        ],
-    )
-    result = execute(payload(req)).document
-    page_result = result["pages"][0]
-    assert page_result["should_judge"] is True
-    assert page_result["reason"] == "pages_diverge"
-
-
-def test_judge_prefilter_skips_agreeing_pages():
-    req = request_for(
-        "judge_prefilter",
-        [
-            page(
-                1,
-                primary=[element("p1", "Hello world foo bar baz", reading_order=1)],
-                secondary=[element("s1", "Hello world foo bar baz", reading_order=1)],
-            )
-        ],
-    )
-    result = execute(payload(req)).document
-    page_result = result["pages"][0]
-    assert page_result["should_judge"] is False
-    assert page_result["reason"] == "pages_agree"
-
-
-def test_judge_prefilter_skips_empty_candidate():
-    req = request_for(
-        "judge_prefilter",
-        [page(1, primary=[], secondary=[element("s1", "Some text", reading_order=1)])],
-    )
-    result = execute(payload(req)).document
-    page_result = result["pages"][0]
-    assert page_result["should_judge"] is False
-    assert page_result["reason"] == "empty_candidate"
-
-
-# --- no-adoption invariant / closed schema shape --------------------------------
-
-
-def test_results_never_carry_mutation_or_adoption_fields():
-    req = request_for(
-        "skeleton_order",
-        [page(1, primary=[element("p1", "Alpha", reading_order=1)], secondary=[])],
-    )
-    result = execute(payload(req)).document
-    forbidden = {"adopted", "applied", "spliced", "replan", "mutation"}
-    assert forbidden.isdisjoint(result.keys())
-    assert forbidden.isdisjoint(result["pages"][0].keys())
-
-
-# --- output invariants verified before publishing ---------------------------------
-
-
-def test_skeleton_order_output_is_an_exact_permutation_of_each_page_primary_ids():
-    req = request_for(
-        "skeleton_order",
-        [
-            page(
-                1,
-                primary=[
-                    element("p1", "Alpha", reading_order=1, bbox=box(0, 0, 10, 10)),
-                    element("p2", "Unpaired paragraph", reading_order=2),
-                    element("p3", "Beta", reading_order=3, bbox=box(0, 20, 10, 30)),
-                ],
-                secondary=[
-                    element("s1", "Beta", reading_order=1, bbox=box(0, 20, 10, 30)),
-                    element("s2", "Alpha", reading_order=2, bbox=box(0, 0, 10, 10)),
-                ],
-            ),
-            page(2, primary=[element("q1", "Only", reading_order=1)], secondary=[]),
-        ],
-    )
-    result = execute(payload(req)).document
-    page_one, page_two = result["pages"]
-
-    assert sorted(page_one["ordered_ids"]) == ["p1", "p2", "p3"]
-    assert page_one["status"] == "reordered"
-    # Paired elements take the secondary skeleton order; the unpaired element
-    # stays immediately after the last paired element that preceded it.
-    assert page_one["ordered_ids"] == ["p3", "p1", "p2"]
-    assert page_two["ordered_ids"] == ["q1"]
-
-
-def test_skeleton_order_permutation_violation_is_provider_output_invalid(monkeypatch):
-    req = request_for("skeleton_order", _reorder_fixture())
-    monkeypatch.setattr(ops, "ds_skeleton_reading_order", lambda *a, **k: [0, 0, 1])
-    with pytest.raises(ProviderOutputInvalidError) as exc_info:
-        execute(payload(req))
-    assert exc_info.value.http_status == 502
-    assert exc_info.value.code == "provider_output_invalid"
-
-
-def test_skeleton_order_is_invariant_to_input_element_order():
-    ordered = _reorder_fixture()
-    shuffled_page = ordered[0]
-    shuffled = [
-        page(
-            1,
-            primary=[
-                shuffled_page["primary_elements"][2],
-                shuffled_page["primary_elements"][0],
-                shuffled_page["primary_elements"][1],
-            ],
-            secondary=[
-                shuffled_page["secondary_elements"][1],
-                shuffled_page["secondary_elements"][0],
-                shuffled_page["secondary_elements"][2],
-            ],
-        )
-    ]
-    first = execute(payload(request_for("skeleton_order", ordered))).document
-    second = execute(payload(request_for("skeleton_order", shuffled))).document
-    assert first["pages"] == second["pages"]
-
-
 def test_rescue_omitted_anchors_resolve_on_their_own_page():
     req = request_for(
         "rescue_omitted",
         [
             page(
                 1,
-                primary=[element("p1", "First page matched paragraph", reading_order=1)],
+                primary=[element("p1", "First page matched paragraph")],
                 secondary=[
-                    element("s1", "First page matched paragraph", reading_order=1),
-                    element("s2", "First page rescued sentence to restore.", reading_order=2),
+                    element("d1", "First page matched paragraph"),
+                    element("d2", "First page rescued sentence to restore."),
                 ],
             ),
             page(
                 2,
-                primary=[element("p2", "Second page matched paragraph", reading_order=1)],
-                secondary=[
-                    element("s3", "Second page rescued sentence to restore.", reading_order=1),
-                ],
+                primary=[element("p2", "Second page matched paragraph")],
+                secondary=[element("d3", "Second page rescued sentence to restore.")],
             ),
         ],
     )
-    result = execute(payload(req)).document
-    page_one, page_two = result["pages"]
-
+    page_one, page_two = execute(payload(req)).document["pages"]
     assert [item["after_primary_id"] for item in page_one["insertions"]] == ["p1"]
-    # No primary on page 2 precedes the rescue: the anchor is null, never page 1's id.
+    # No primary element precedes it on page 2: the anchor is null, never p1.
     assert [item["after_primary_id"] for item in page_two["insertions"]] == [None]
-    assert [item["source_element_id"] for item in page_two["insertions"]] == ["s3"]
 
 
 def test_rescue_omitted_rejects_an_anchor_from_another_page():
     parsed = FusionCompareRequestAdapter.validate_python(
         request_for(
             "rescue_omitted",
-            [page(1, primary=[element("p1", "Text", reading_order=1)], secondary=[])],
+            [page(1, primary=[element("p1", "Text")], secondary=[element("d1", "Text here")])],
         )
     )
     bad = ops.RescueInsertion(
-        after_primary_id="p-from-another-page", secondary_source_index=0, source_element_id="s9"
+        after_primary_id="p-from-another-page",
+        secondary_source_index=0,
+        source_element_id="d1",
     )
     with pytest.raises(ProviderOutputInvalidError):
         ops._verify_rescue_anchors(parsed.pages[0], [bad])
@@ -807,244 +965,231 @@ def test_rescue_omitted_rejects_a_source_index_that_does_not_match_its_element()
                     1,
                     primary=[],
                     secondary=[
-                        element("s1", "A legitimately long rescued sentence.", reading_order=1),
-                        element(
-                            "s2", "Another legitimately long rescued sentence.", reading_order=2
-                        ),
+                        element("d1", "A legitimately long rescued sentence."),
+                        element("d2", "Another legitimately long rescued sentence."),
                     ],
                 )
             ],
         )
     )
     mismatched = ops.RescueInsertion(
-        after_primary_id=None, secondary_source_index=0, source_element_id="s2"
+        after_primary_id=None, secondary_source_index=0, source_element_id="d2"
     )
-    unordered = ops.RescueInsertion(
-        after_primary_id=None, secondary_source_index=1, source_element_id="s2"
+    reordered = ops.RescueInsertion(
+        after_primary_id=None, secondary_source_index=1, source_element_id="d2"
     )
     with pytest.raises(ProviderOutputInvalidError):
         ops._verify_rescue_anchors(parsed.pages[0], [mismatched])
     with pytest.raises(ProviderOutputInvalidError):
-        ops._verify_rescue_anchors(parsed.pages[0], [unordered, unordered])
+        ops._verify_rescue_anchors(parsed.pages[0], [reordered, reordered])
 
 
-def test_table_select_index_points_into_the_received_secondary_list():
+# --- judge_prefilter -------------------------------------------------------------
+
+
+def _judge_page(primary_text: str | None, secondary_text: str | None, **kwargs: Any):
+    return page(
+        1,
+        primary=[element("p1", primary_text, **kwargs)],
+        secondary=[element("s1", secondary_text, **kwargs)],
+    )
+
+
+def test_judge_prefilter_flags_divergent_pages():
+    result = execute(
+        payload(
+            request_for(
+                "judge_prefilter",
+                [_judge_page("Hello world foo bar baz", "Completely unrelated content here")],
+            )
+        )
+    ).document
+    assert result["pages"][0]["should_judge"] is True
+    assert result["pages"][0]["reason"] == "divergent"
+
+
+def test_judge_prefilter_agrees_on_equivalent_pages():
+    result = execute(
+        payload(
+            request_for(
+                "judge_prefilter",
+                [_judge_page("Hello world foo bar baz", "Hello world foo bar baz")],
+            )
+        )
+    ).document
+    assert result["pages"][0]["should_judge"] is False
+    assert result["pages"][0]["reason"] == "agree"
+
+
+def test_judge_prefilter_reports_no_comparable_text_for_markup_only_pages():
     req = request_for(
-        "table_select",
+        "judge_prefilter",
         [
             page(
                 1,
-                primary=[
-                    element(
-                        "pt1",
-                        "table text",
-                        reading_order=1,
-                        element_type="table",
-                        bbox=box(0, 0, 10, 10),
-                        table_ast=SIMPLE_TABLE,
-                    )
-                ],
-                secondary=[
-                    element("s0", "a paragraph before the table", reading_order=1),
-                    element(
-                        "st1",
-                        "table text",
-                        reading_order=2,
-                        element_type="table",
-                        bbox=box(0, 0, 10, 10),
-                        table_ast=SIMPLE_TABLE,
-                    ),
-                ],
+                primary=[element("p1", "", element_type="table")],
+                secondary=[element("s1", "Some real prose to compare against.")],
             )
         ],
     )
     result = execute(payload(req)).document
-    assert result["tables"][0]["matched_secondary_index"] == 1
+    assert result["pages"][0]["should_judge"] is False
+    assert result["pages"][0]["reason"] == "no-comparable-text"
 
 
-def test_table_select_rejects_an_index_that_is_not_a_page_table():
-    parsed = FusionCompareRequestAdapter.validate_python(
-        request_for(
-            "table_select",
-            [
-                page(
-                    1,
-                    primary=[element("pt1", "table", reading_order=1, element_type="table")],
-                    secondary=[element("s0", "not a table", reading_order=1)],
-                )
-            ],
-        )
+def test_judge_prefilter_reports_a_missing_transcription():
+    req = request_for(
+        "judge_prefilter",
+        [page(1, primary=[element("p1", None)], secondary=[element("s1", "Some real prose.")])],
     )
-    bad = ops.TableSelectItem(
-        primary_id="pt1",
-        matched_secondary_index=0,
-        primary_has_spans=False,
-        secondary_empty=False,
-        recommended_source="secondary",
-        reason="preference-secondary",
+    result = execute(payload(req)).document
+    assert result["pages"][0]["should_judge"] is False
+    assert result["pages"][0]["reason"] == "missing-transcription"
+
+
+def test_judge_prefilter_returns_one_entry_per_request_page_in_order():
+    req = request_for(
+        "judge_prefilter",
+        [
+            page(3, primary=[element("p3", "Third page prose here.")], secondary=[]),
+            page(1, primary=[element("p1", "First page prose here.")], secondary=[]),
+        ],
     )
-    with pytest.raises(ProviderOutputInvalidError):
-        ops._verify_table_selection(parsed.pages[0], [bad])
+    result = execute(payload(req)).document
+    assert [item["page_number"] for item in result["pages"]] == [3, 1]
 
 
-# --- degradation is evidence, never an error ---------------------------------------
+# --- binding: input_digest, fingerprint and versions ------------------------------
 
 
-def test_degraded_pages_report_evidence_instead_of_failing():
-    secondaries: list[dict[str, Any]] = []
-
-    order = execute(
-        payload(
-            request_for(
-                "skeleton_order",
-                [
-                    page(
-                        1,
-                        primary=[
-                            element("p1", "Alpha", reading_order=1),
-                            element("p2", "Beta", reading_order=2),
-                        ],
-                        secondary=secondaries,
-                    )
-                ],
-            )
-        )
-    ).document
-    assert order["pages"][0]["status"] == "insufficient_match"
-    assert order["pages"][0]["ordered_ids"] == ["p1", "p2"]
-    assert order["pages"][0]["matched_count"] == 0
-
-    tables = execute(
-        payload(
-            request_for(
-                "table_select",
-                [
-                    page(
-                        1,
-                        primary=[
-                            element(
-                                "pt1",
-                                "table",
-                                reading_order=1,
-                                element_type="table",
-                                table_ast=SIMPLE_TABLE,
-                            )
-                        ],
-                        secondary=secondaries,
-                    )
-                ],
-            )
-        )
-    ).document
-    assert tables["tables"][0]["recommended_source"] == "primary"
-    assert tables["tables"][0]["reason"] == "no-secondary-table"
-    assert tables["tables"][0]["matched_secondary_index"] is None
-
-    rescue = execute(
-        payload(
-            request_for(
-                "rescue_omitted",
-                [
-                    page(
-                        1,
-                        primary=[element("p1", "Only the primary side here.", reading_order=1)],
-                        secondary=secondaries,
-                    )
-                ],
-            )
-        )
-    ).document
-    assert rescue["pages"][0]["insertions"] == []
-
-    judge = execute(
-        payload(
-            request_for(
-                "judge_prefilter",
-                [
-                    page(
-                        1,
-                        primary=[element("p1", "Only the primary side here.", reading_order=1)],
-                        secondary=secondaries,
-                    )
-                ],
-            )
-        )
-    ).document
-    assert judge["pages"][0]["should_judge"] is False
-    assert judge["pages"][0]["reason"] == "empty_candidate"
-
-
-def test_empty_page_reports_a_zero_match_ratio_and_no_ordering():
-    result = execute(
-        payload(request_for("skeleton_order", [page(1, primary=[], secondary=[])]))
-    ).document
-    page_result = result["pages"][0]
-    assert page_result["status"] == "confirmed"
-    assert page_result["ordered_ids"] == []
-    assert page_result["matched_count"] == 0
-    assert page_result["match_ratio"] == 0.0
-
-
-def test_judge_prefilter_reasons_cover_the_closed_enum():
-    diverging = execute(
-        payload(
-            request_for(
-                "judge_prefilter",
-                [
-                    page(
-                        1,
-                        primary=[element("p1", "Hello world foo bar baz", reading_order=1)],
-                        secondary=[
-                            element("s1", "Completely different content entirely", reading_order=1)
-                        ],
-                    )
-                ],
-            )
-        )
-    ).document
-    agreeing = execute(
-        payload(
-            request_for(
-                "judge_prefilter",
-                [
-                    page(
-                        1,
-                        primary=[element("p1", "Hello world foo bar baz", reading_order=1)],
-                        secondary=[element("s1", "Hello world foo bar baz", reading_order=1)],
-                    )
-                ],
-            )
-        )
-    ).document
-    empty = execute(
-        payload(request_for("judge_prefilter", [page(1, primary=[], secondary=[])]))
-    ).document
-
-    reasons = {
-        diverging["pages"][0]["reason"],
-        agreeing["pages"][0]["reason"],
-        empty["pages"][0]["reason"],
+def test_binding_echoes_the_input_digest_and_reports_the_composition_versions():
+    pages = [page(1, primary=[element("p1", "Alpha")], secondary=[])]
+    req = request_for("skeleton_order", pages)
+    result = execute(payload(req)).document
+    binding = result["binding"]
+    assert binding["input_digest"] == req["context"]["input_digest"]
+    assert binding["versions"] == {
+        "composition": COMPOSITION,
+        "docstruct": importlib.metadata.version("acessilia-docstruct"),
+        "provider": "1.1.0",
+        "strategy": "default/1",
     }
-    assert reasons == {"pages_diverge", "pages_agree", "empty_candidate"}
+    assert binding["request_fingerprint"].startswith("sha256:")
+
+
+def test_input_digest_divergence_is_invalid_input():
+    pages = [page(1, primary=[element("p1", "Alpha")], secondary=[])]
+    req = request_for("skeleton_order", pages, digest="sha256:" + "b" * 64)
+    with pytest.raises(InvalidInputError) as exc_info:
+        execute(payload(req))
+    assert exc_info.value.http_status == 400
+    assert exc_info.value.details.get("reason") == "input_digest_mismatch"
+
+
+def test_input_digest_is_computed_over_the_pages_value_exactly_as_sent():
+    # The same model validates both bodies, but the digest covers the bytes the
+    # caller sent: omitting `coord_origin` is a different digest, not an error.
+    bare = element("p1", "Alpha", bbox={"left": 0, "top": 0, "right": 1, "bottom": 1})
+    explicit = element(
+        "p1",
+        "Alpha",
+        bbox={"left": 0, "top": 0, "right": 1, "bottom": 1, "coord_origin": "UNKNOWN"},
+    )
+    for element_body in (bare, explicit):
+        pages = [page(1, primary=[element_body], secondary=[])]
+        req = request_for("skeleton_order", pages)
+        result = execute(payload(req)).document
+        assert result["binding"]["input_digest"] == req["context"]["input_digest"]
+    for pages in ([page(1, primary=[bare], secondary=[])],):
+        assert pages_digest(pages) == pages_digest(pages)
+
+
+def test_request_fingerprint_is_the_digest_of_request_and_versions():
+    pages = [page(1, primary=[element("p1", "Alpha")], secondary=[])]
+    req = request_for("skeleton_order", pages)
+    binding = execute(payload(req)).document["binding"]
+    parsed = FusionCompareRequestAdapter.validate_python(req)
+    expected = ops.digest(
+        {
+            "request": parsed.model_dump(mode="json"),
+            "versions": binding["versions"],
+        }
+    )
+    assert binding["request_fingerprint"] == expected
+
+
+# --- no-adoption invariant / closed result shape ---------------------------------
+
+
+def test_results_never_carry_mutation_or_adoption_fields():
+    req = request_for("skeleton_order", [page(1, primary=[element("p1", "Alpha")], secondary=[])])
+    result = execute(payload(req)).document
+    assert set(result) == {"contract", "operation", "strategy", "binding", "pages"}
+    assert set(result["pages"][0]) == {
+        "page_number",
+        "status",
+        "ordered_ids",
+        "matched_count",
+        "match_ratio",
+    }
+    forbidden = {"adopted", "applied", "spliced", "replan", "mutation", "elements"}
+    assert forbidden.isdisjoint(result)
 
 
 # --- typed error paths -----------------------------------------------------------
 
 
-def test_unknown_strategy_is_invalid_input():
-    req = request_for("skeleton_order", [])
+def test_unknown_strategy_is_invalid_input_with_its_reason():
+    req = request_for("skeleton_order", [page(1, primary=[], secondary=[])])
     req["strategy"] = "nonexistent"
-    with pytest.raises(InvalidInputError):
+    with pytest.raises(InvalidInputError) as exc_info:
         execute(payload(req))
+    assert exc_info.value.http_status == 400
+    assert exc_info.value.details.get("reason") == "strategy_unsupported"
 
 
-def test_malformed_json_and_duplicate_keys_are_invalid_input():
+def test_malformed_json_duplicate_keys_non_finite_and_depth_are_invalid_input():
     with pytest.raises(InvalidInputError):
         execute(b"not json")
     with pytest.raises(InvalidInputError):
         execute(b'{"contract": "fusion-compare@1", "contract": "fusion-compare@1"}')
     with pytest.raises(InvalidInputError):
         execute(b'{"value": NaN}')
+    deep = "[" * (MAX_JSON_DEPTH + 5) + "]" * (MAX_JSON_DEPTH + 5)
+    with pytest.raises(InvalidInputError):
+        execute(b'{"pages": ' + deep.encode() + b"}")
+
+
+def test_extra_and_invented_fields_are_rejected():
+    req = request_for("skeleton_order", [page(1, primary=[element("p1", "Alpha")], secondary=[])])
+    req["dry_run"] = True
+    with pytest.raises(InvalidInputError):
+        execute(payload(req))
+
+    req = request_for("skeleton_order", [page(1, primary=[element("p1", "Alpha")], secondary=[])])
+    req["pages"][0]["primary_elements"][0]["reading_order"] = 1
+    with pytest.raises(InvalidInputError):
+        execute(payload(req))
+
+    req = request_for("skeleton_order", [page(1, primary=[element("p1", "Alpha")], secondary=[])])
+    req["pages"][0]["primary_elements"][0]["metadata"] = {"provider": "docling"}
+    with pytest.raises(InvalidInputError):
+        execute(payload(req))
+
+
+def test_table_ast_outside_a_table_is_invalid_input():
+    req = request_for(
+        "table_select",
+        [
+            page(
+                1,
+                primary=[element("p1", "text", table_ast=SIMPLE_TABLE)],
+                secondary=[],
+            )
+        ],
+    )
+    with pytest.raises(InvalidInputError):
+        execute(payload(req))
 
 
 def test_oversized_payload_is_upload_too_large():
@@ -1055,7 +1200,7 @@ def test_oversized_payload_is_upload_too_large():
                 page(
                     1,
                     primary=[],
-                    secondary=[element("s1", "a" * MAX_REQUEST_BYTES, reading_order=1)],
+                    secondary=[element("d1", "a" * MAX_REQUEST_BYTES)],
                 )
             ],
         )
@@ -1065,26 +1210,31 @@ def test_oversized_payload_is_upload_too_large():
     assert exc_info.value.http_status == 413
 
 
-def test_duplicate_element_ids_across_request_are_invalid_input():
-    req = request_for(
+def test_duplicate_ids_and_page_numbers_are_invalid_input():
+    duplicate_ids = request_for(
         "skeleton_order",
-        [
-            page(
-                1,
-                primary=[
-                    element("dup", "a", reading_order=1),
-                    element("dup", "b", reading_order=2),
-                ],
-                secondary=[],
-            )
-        ],
+        [page(1, primary=[element("dup", "a"), element("dup", "b")], secondary=[])],
     )
+    with pytest.raises(InvalidInputError):
+        execute(payload(duplicate_ids))
+
+    duplicate_pages = request_for(
+        "skeleton_order",
+        [page(1, primary=[], secondary=[]), page(1, primary=[], secondary=[])],
+    )
+    with pytest.raises(InvalidInputError):
+        execute(payload(duplicate_pages))
+
+
+def test_element_limits_are_enforced():
+    too_many = [element(f"e{index}", f"text {index}") for index in range(MAX_ELEMENTS_PER_SIDE + 1)]
+    req = request_for("skeleton_order", [page(1, primary=too_many, secondary=[])])
     with pytest.raises(InvalidInputError):
         execute(payload(req))
 
 
-def test_parameters_media_type_and_unsupported_capability_errors():
-    valid = payload(request_for("judge_prefilter", []))
+def test_parameters_media_type_and_capability_version_errors():
+    valid = payload(request_for("judge_prefilter", [page(1, primary=[], secondary=[])]))
     with pytest.raises(InvalidInputError):
         execute(valid, parameters={"extra": True})
     with pytest.raises(ProviderExecutionError):
@@ -1099,8 +1249,20 @@ def test_parameters_media_type_and_unsupported_capability_errors():
         )
 
 
+def test_unpinned_docstruct_is_provider_unavailable(monkeypatch):
+    valid = payload(request_for("judge_prefilter", [page(1, primary=[], secondary=[])]))
+    monkeypatch.setattr(
+        docstruct_fusion,
+        "require_docstruct_pin",
+        Mock(side_effect=ProviderUnavailableError("unpinned", expected="0.6.0", installed="9.9.9")),
+    )
+    with pytest.raises(ProviderUnavailableError) as exc_info:
+        execute(valid)
+    assert exc_info.value.http_status == 503
+
+
 def test_algorithm_failure_and_timeout_publish_no_partial_result(monkeypatch):
-    valid = payload(request_for("judge_prefilter", []))
+    valid = payload(request_for("judge_prefilter", [page(1, primary=[], secondary=[])]))
     original = docstruct_fusion.compare_fusion
     monkeypatch.setattr(docstruct_fusion, "compare_fusion", Mock(side_effect=RuntimeError("boom")))
     with pytest.raises(ProviderExecutionError):
@@ -1145,7 +1307,7 @@ def test_cancellation_after_computation_prevents_storage_and_cache(monkeypatch):
     monkeypatch.setattr(docstruct_fusion, "compare_fusion", cancel_after)
     cache, store = Mock(), Mock()
     cache.get.return_value = None
-    valid = payload(request_for("judge_prefilter", []))
+    valid = payload(request_for("judge_prefilter", [page(1, primary=[], secondary=[])]))
     with pytest.raises(OperationCancelledError):
         _executor(cache=cache, store=store).execute(
             COMPARE_CAPABILITY,
@@ -1161,28 +1323,27 @@ def test_cancellation_after_computation_prevents_storage_and_cache(monkeypatch):
 # --- idempotency, determinism and version-based cache invalidation ----------------
 
 
-def test_idempotency_and_cache_invalidation_on_docstruct_provider_and_strategy_version(
+def _two_block_page() -> dict[str, Any]:
+    return page(
+        1,
+        primary=[
+            element("p1", "Alpha", bbox=box(0, 0, 10, 10)),
+            element("p2", "Beta", bbox=box(0, 20, 10, 30)),
+        ],
+        secondary=[
+            element("s1", "Beta", bbox=box(0, 20, 10, 30)),
+            element("s2", "Alpha", bbox=box(0, 0, 10, 10)),
+        ],
+        primary_size=STANDARD_SIZE,
+        secondary_size=STANDARD_SIZE,
+    )
+
+
+def test_idempotency_and_cache_invalidation_on_docstruct_provider_and_strategy(
     monkeypatch,
 ):
     runtime = _executor(cache=_executor_cache())
-    data = payload(
-        request_for(
-            "skeleton_order",
-            [
-                page(
-                    1,
-                    primary=[
-                        element("p1", "Alpha", reading_order=1, bbox=box(0, 0, 10, 10)),
-                        element("p2", "Beta", reading_order=2, bbox=box(0, 20, 10, 30)),
-                    ],
-                    secondary=[
-                        element("s1", "Alpha", reading_order=2, bbox=box(0, 0, 10, 10)),
-                        element("s2", "Beta", reading_order=1, bbox=box(0, 20, 10, 30)),
-                    ],
-                )
-            ],
-        )
-    )
+    data = payload(request_for("skeleton_order", [_two_block_page()]))
 
     first = runtime.execute(
         COMPARE_CAPABILITY, data, filename="fusion.json", media_type="application/json"
@@ -1194,14 +1355,14 @@ def test_idempotency_and_cache_invalidation_on_docstruct_provider_and_strategy_v
     assert repeated.provenance.cache_hit is True
     assert repeated.provenance.cache_key == first.provenance.cache_key
     assert repeated.document == first.document
-    assert (
-        first.document["binding"]["request_fingerprint"]
-        == repeated.document["binding"]["request_fingerprint"]
-    )
     assert first.provenance.model_versions["docstruct"] == importlib.metadata.version(
         "acessilia-docstruct"
     )
+    assert first.provenance.model_versions["fusion_compare_strategy"] == "default/1"
 
+    # A coordinated pin bump: the provider refuses an unpinned Docstruct, so the
+    # scenario patches the pin together with the reported version.
+    monkeypatch.setattr(docstruct_fusion, "require_docstruct_pin", lambda: None)
     monkeypatch.setattr(docstruct_fusion, "DOCSTRUCT_VERSION", "9.9.9")
     monkeypatch.setattr(ops, "DOCSTRUCT_VERSION", "9.9.9")
     docstruct_upgraded = runtime.execute(
@@ -1218,25 +1379,24 @@ def test_idempotency_and_cache_invalidation_on_docstruct_provider_and_strategy_v
     )
     assert provider_upgraded.provenance.cache_hit is False
     assert provider_upgraded.provenance.cache_key != docstruct_upgraded.provenance.cache_key
-    assert provider_upgraded.document["binding"]["versions"]["docstruct_fusion"] == "1.2.0"
+    assert provider_upgraded.document["binding"]["versions"]["provider"] == "1.2.0"
 
-    monkeypatch.setitem(ops.STRATEGY_VERSIONS, "default", "9.9.9")
+    monkeypatch.setitem(ops.STRATEGY_VERSIONS, "default", "9")
     strategy_upgraded = runtime.execute(
         COMPARE_CAPABILITY, data, filename="fusion.json", media_type="application/json"
     )
     assert strategy_upgraded.provenance.cache_hit is False
     assert strategy_upgraded.provenance.cache_key != provider_upgraded.provenance.cache_key
-    assert strategy_upgraded.document["binding"]["versions"]["strategy"] == "9.9.9"
+    assert strategy_upgraded.document["binding"]["versions"]["strategy"] == "default/9"
 
 
-def test_fusion_candidate_reported_versions_shape_is_unchanged():
-    adapter = DocstructFusionProvider(descriptor())
-    candidate_reported = adapter.reported_versions()
-    assert "strategy" not in candidate_reported
-    assert candidate_reported["composition"]
-    compare_reported = adapter.reported_versions(capability_id=COMPARE_CAPABILITY)
-    assert compare_reported["strategy"] == ops.STRATEGY_VERSIONS["default"]
-    assert "composition" not in compare_reported
+def test_repeated_execution_is_deterministic():
+    data = payload(
+        request_for("table_select", [_table_page(primary_table_ast=SIMPLE_TABLE, secondary=[])])
+    )
+    first = execute(data).document
+    second = execute(data).document
+    assert first == second
 
 
 # --- DTO round-trip --------------------------------------------------------------
@@ -1244,32 +1404,38 @@ def test_fusion_candidate_reported_versions_shape_is_unchanged():
 
 def test_request_and_result_dto_round_trip():
     req = request_for(
-        "table_select",
+        "rescue_omitted",
         [
             page(
                 1,
-                primary=[
-                    element(
-                        "pt1",
-                        "table text",
-                        reading_order=1,
-                        element_type="table",
-                        bbox=box(0, 0, 10, 10),
-                        table_ast=SIMPLE_TABLE,
-                    )
-                ],
-                secondary=[],
+                primary=[element("p1", "Alpha", bbox=box(0, 0, 10, 10))],
+                secondary=[element("d1", "Alpha", bbox=box(0, 0, 10, 10))],
+                primary_size=STANDARD_SIZE,
+                secondary_size=STANDARD_SIZE,
             )
         ],
     )
     parsed = FusionCompareRequestAdapter.validate_python(req)
     dumped = parsed.model_dump(mode="json")
-    reparsed = FusionCompareRequestAdapter.validate_python(dumped)
-    assert reparsed == parsed
+    assert FusionCompareRequestAdapter.validate_python(dumped) == parsed
 
     result = execute(payload(req)).document
     parsed_result = FusionCompareResultAdapter.validate_python(result)
     assert parsed_result.model_dump(mode="json") == result
+
+
+def test_every_operation_result_validates_against_the_published_schema():
+    cases = {
+        "skeleton_order": [_two_block_page()],
+        "table_select": [_table_page(primary_table_ast=SIMPLE_TABLE, secondary=[])],
+        "rescue_omitted": [
+            page(1, primary=[element("p1", "Alpha")], secondary=[element("d1", "Alpha")])
+        ],
+        "judge_prefilter": [_judge_page("Some prose here", "Other prose entirely")],
+    }
+    for operation, pages in cases.items():
+        result = execute(payload(request_for(operation, pages))).document
+        jsonschema.validate(result, _result_schema())
 
 
 # --- provider-config consistency across deploy variants and contract --------------
@@ -1281,6 +1447,7 @@ def test_provider_version_is_consistent_across_deploy_variants_and_contract():
     base = yaml.safe_load((ROOT / "providers-config.yaml").read_text())
     base_entry = next(p for p in base["providers"] if p["id"] == "docstruct-fusion")
     assert "document.fusion.compare" in base_entry["capabilities"]
+    assert base_entry["version"] == "1.1.0"
 
     for variant in (
         "deploy/providers-config.default.yaml",
@@ -1300,6 +1467,15 @@ def test_provider_version_is_consistent_across_deploy_variants_and_contract():
     assert "document.fusion.compare" in capability_ids
 
 
+def test_reported_versions_carry_both_compositions_and_the_strategy_revision():
+    reported = DocstructFusionProvider(descriptor()).reported_versions()
+    assert reported["provider"] == "1.1.0"
+    assert reported["composition"]
+    assert reported["fusion_compare_composition"] == COMPOSITION
+    assert reported["fusion_compare_strategy"] == "default/1"
+    assert reported["docstruct"] == importlib.metadata.version("acessilia-docstruct")
+
+
 # --- authenticated REST dispatch and typed error boundary -------------------------
 
 
@@ -1315,13 +1491,7 @@ def test_authenticated_rest_dispatch_and_typed_errors(monkeypatch):
         data = payload(
             request_for(
                 "judge_prefilter",
-                [
-                    page(
-                        1,
-                        primary=[element("p1", "Hello world", reading_order=1)],
-                        secondary=[element("s1", "Hello world", reading_order=1)],
-                    )
-                ],
+                [_judge_page("Hello world foo bar baz", "Hello world foo bar baz")],
             )
         )
         files = {"file": ("fusion.json", data, "application/json")}

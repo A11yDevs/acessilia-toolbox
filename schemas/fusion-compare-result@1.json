@@ -11,22 +11,57 @@
           "title": "Request Fingerprint",
           "type": "string"
         },
+        "input_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Input Digest",
+          "type": "string"
+        },
         "versions": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "title": "Versions",
-          "type": "object"
+          "$ref": "#/$defs/FusionVersions"
         }
       },
       "required": [
         "request_fingerprint",
+        "input_digest",
         "versions"
       ],
       "title": "Binding",
       "type": "object"
     },
-    "JudgePrefilterPageResult": {
+    "FusionVersions": {
+      "additionalProperties": false,
+      "properties": {
+        "composition": {
+          "const": "fusion-compare/1.0.0",
+          "title": "Composition",
+          "type": "string"
+        },
+        "docstruct": {
+          "minLength": 1,
+          "title": "Docstruct",
+          "type": "string"
+        },
+        "provider": {
+          "minLength": 1,
+          "title": "Provider",
+          "type": "string"
+        },
+        "strategy": {
+          "minLength": 1,
+          "title": "Strategy",
+          "type": "string"
+        }
+      },
+      "required": [
+        "composition",
+        "docstruct",
+        "provider",
+        "strategy"
+      ],
+      "title": "FusionVersions",
+      "type": "object"
+    },
+    "JudgePrefilterPage": {
       "additionalProperties": false,
       "properties": {
         "page_number": {
@@ -40,9 +75,10 @@
         },
         "reason": {
           "enum": [
-            "pages_diverge",
-            "pages_agree",
-            "empty_candidate"
+            "divergent",
+            "agree",
+            "no-comparable-text",
+            "missing-transcription"
           ],
           "title": "Reason",
           "type": "string"
@@ -53,7 +89,7 @@
         "should_judge",
         "reason"
       ],
-      "title": "JudgePrefilterPageResult",
+      "title": "JudgePrefilterPage",
       "type": "object"
     },
     "JudgePrefilterResult": {
@@ -70,19 +106,16 @@
           "type": "string"
         },
         "strategy": {
+          "const": "default",
           "title": "Strategy",
           "type": "string"
-        },
-        "dry_run": {
-          "title": "Dry Run",
-          "type": "boolean"
         },
         "binding": {
           "$ref": "#/$defs/Binding"
         },
         "pages": {
           "items": {
-            "$ref": "#/$defs/JudgePrefilterPageResult"
+            "$ref": "#/$defs/JudgePrefilterPage"
           },
           "maxItems": 2000,
           "title": "Pages",
@@ -93,7 +126,6 @@
         "contract",
         "operation",
         "strategy",
-        "dry_run",
         "binding",
         "pages"
       ],
@@ -113,7 +145,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "title": "After Primary Id"
         },
         "secondary_source_index": {
@@ -129,6 +160,7 @@
         }
       },
       "required": [
+        "after_primary_id",
         "secondary_source_index",
         "source_element_id"
       ],
@@ -149,12 +181,9 @@
           "type": "string"
         },
         "strategy": {
+          "const": "default",
           "title": "Strategy",
           "type": "string"
-        },
-        "dry_run": {
-          "title": "Dry Run",
-          "type": "boolean"
         },
         "binding": {
           "$ref": "#/$defs/Binding"
@@ -172,7 +201,6 @@
         "contract",
         "operation",
         "strategy",
-        "dry_run",
         "binding",
         "pages"
       ],
@@ -203,7 +231,7 @@
       "title": "RescuePageResult",
       "type": "object"
     },
-    "SkeletonOrderPageResult": {
+    "SkeletonOrderPage": {
       "additionalProperties": false,
       "properties": {
         "page_number": {
@@ -247,7 +275,7 @@
         "matched_count",
         "match_ratio"
       ],
-      "title": "SkeletonOrderPageResult",
+      "title": "SkeletonOrderPage",
       "type": "object"
     },
     "SkeletonOrderResult": {
@@ -264,19 +292,16 @@
           "type": "string"
         },
         "strategy": {
+          "const": "default",
           "title": "Strategy",
           "type": "string"
-        },
-        "dry_run": {
-          "title": "Dry Run",
-          "type": "boolean"
         },
         "binding": {
           "$ref": "#/$defs/Binding"
         },
         "pages": {
           "items": {
-            "$ref": "#/$defs/SkeletonOrderPageResult"
+            "$ref": "#/$defs/SkeletonOrderPage"
           },
           "maxItems": 2000,
           "title": "Pages",
@@ -287,7 +312,6 @@
         "contract",
         "operation",
         "strategy",
-        "dry_run",
         "binding",
         "pages"
       ],
@@ -297,6 +321,11 @@
     "TableSelectItem": {
       "additionalProperties": false,
       "properties": {
+        "page_number": {
+          "minimum": 1,
+          "title": "Page Number",
+          "type": "integer"
+        },
         "primary_id": {
           "maxLength": 256,
           "minLength": 1,
@@ -313,7 +342,6 @@
               "type": "null"
             }
           ],
-          "default": null,
           "title": "Matched Secondary Index"
         },
         "primary_has_spans": {
@@ -345,7 +373,9 @@
         }
       },
       "required": [
+        "page_number",
         "primary_id",
+        "matched_secondary_index",
         "primary_has_spans",
         "secondary_empty",
         "recommended_source",
@@ -368,12 +398,9 @@
           "type": "string"
         },
         "strategy": {
+          "const": "default",
           "title": "Strategy",
           "type": "string"
-        },
-        "dry_run": {
-          "title": "Dry Run",
-          "type": "boolean"
         },
         "binding": {
           "$ref": "#/$defs/Binding"
@@ -391,7 +418,6 @@
         "contract",
         "operation",
         "strategy",
-        "dry_run",
         "binding",
         "tables"
       ],

@@ -3,7 +3,7 @@
   "$id": "urn:a11y-devs:schema:fusion-compare-request:1.0.0",
   "type": "object",
   "$defs": {
-    "FusionBoundingBox": {
+    "BoundingBox": {
       "additionalProperties": false,
       "properties": {
         "left": {
@@ -23,7 +23,7 @@
           "type": "number"
         },
         "coord_origin": {
-          "default": "TOPLEFT",
+          "default": "UNKNOWN",
           "enum": [
             "TOPLEFT",
             "BOTTOMLEFT",
@@ -39,10 +39,10 @@
         "right",
         "bottom"
       ],
-      "title": "FusionBoundingBox",
+      "title": "BoundingBox",
       "type": "object"
     },
-    "FusionContext": {
+    "Context": {
       "additionalProperties": false,
       "properties": {
         "document_id": {
@@ -82,10 +82,98 @@
         "secondary_provider",
         "input_digest"
       ],
-      "title": "FusionContext",
+      "title": "Context",
       "type": "object"
     },
-    "FusionPage": {
+    "Element": {
+      "additionalProperties": false,
+      "description": "A page element as the four operations read it (A1 strict projection).",
+      "properties": {
+        "id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "title",
+            "heading",
+            "paragraph",
+            "list_item",
+            "table",
+            "picture",
+            "formula",
+            "code",
+            "caption",
+            "footnote",
+            "page_header",
+            "page_footer",
+            "checkbox",
+            "key_value",
+            "form",
+            "group",
+            "unknown"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Text"
+        },
+        "parent_id": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parent Id"
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoundingBox"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "table_ast": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TableAst"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "text"
+      ],
+      "title": "Element",
+      "type": "object"
+    },
+    "Page": {
       "additionalProperties": false,
       "properties": {
         "page_number": {
@@ -96,32 +184,28 @@
         "primary_size": {
           "anyOf": [
             {
-              "minimum": 0,
-              "type": "integer"
+              "$ref": "#/$defs/PageSize"
             },
             {
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Primary Size"
+          "default": null
         },
         "secondary_size": {
           "anyOf": [
             {
-              "minimum": 0,
-              "type": "integer"
+              "$ref": "#/$defs/PageSize"
             },
             {
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Secondary Size"
+          "default": null
         },
         "primary_elements": {
           "items": {
-            "$ref": "#/$defs/StructuredElement"
+            "$ref": "#/$defs/Element"
           },
           "maxItems": 2000,
           "title": "Primary Elements",
@@ -129,7 +213,7 @@
         },
         "secondary_elements": {
           "items": {
-            "$ref": "#/$defs/StructuredElement"
+            "$ref": "#/$defs/Element"
           },
           "maxItems": 2000,
           "title": "Secondary Elements",
@@ -141,95 +225,130 @@
         "primary_elements",
         "secondary_elements"
       ],
-      "title": "FusionPage",
+      "title": "Page",
       "type": "object"
     },
-    "StructuredElement": {
-      "additionalProperties": true,
-      "description": "A primary or secondary page element, already extracted by Core.\n\nOpen by design (``additionalProperties: true``, per the accepted\ncontract): Core may pass extra fields -- such as ``table_ast`` for\n``table_select`` -- that other operations do not interpret.",
+    "PageSize": {
+      "additionalProperties": false,
+      "description": "The page geometry the box normalization needs (A6: width and height).",
       "properties": {
-        "id": {
-          "maxLength": 256,
-          "minLength": 1,
-          "title": "Id",
-          "type": "string"
+        "width": {
+          "exclusiveMinimum": 0,
+          "title": "Width",
+          "type": "number"
         },
-        "type": {
-          "maxLength": 64,
-          "minLength": 1,
-          "title": "Type",
-          "type": "string"
-        },
-        "text": {
-          "anyOf": [
-            {
-              "maxLength": 12582912,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Text"
-        },
-        "reading_order": {
-          "minimum": 1,
-          "title": "Reading Order",
-          "type": "integer"
-        },
-        "page_number": {
-          "minimum": 1,
-          "title": "Page Number",
-          "type": "integer"
-        },
-        "hierarchy_level": {
-          "default": 0,
-          "minimum": 0,
-          "title": "Hierarchy Level",
-          "type": "integer"
-        },
-        "bbox": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/FusionBoundingBox"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "metadata": {
-          "additionalProperties": true,
-          "title": "Metadata",
-          "type": "object"
-        },
-        "table_ast": {
-          "anyOf": [
-            {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            {
-              "items": {},
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Table Ast"
+        "height": {
+          "exclusiveMinimum": 0,
+          "title": "Height",
+          "type": "number"
         }
       },
       "required": [
-        "id",
-        "type",
-        "reading_order",
-        "page_number"
+        "width",
+        "height"
       ],
-      "title": "StructuredElement",
+      "title": "PageSize",
+      "type": "object"
+    },
+    "TableAst": {
+      "additionalProperties": false,
+      "description": "The canonical Docstruct table AST, typed down to cells and spans.",
+      "properties": {
+        "caption": {
+          "default": "",
+          "title": "Caption",
+          "type": "string"
+        },
+        "header": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/TableRow"
+          },
+          "title": "Header",
+          "type": "array"
+        },
+        "body": {
+          "items": {
+            "$ref": "#/$defs/TableRow"
+          },
+          "minItems": 1,
+          "title": "Body",
+          "type": "array"
+        },
+        "footer": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/TableRow"
+          },
+          "title": "Footer",
+          "type": "array"
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "title": "TableAst",
+      "type": "object"
+    },
+    "TableCell": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "header": {
+          "default": false,
+          "title": "Header",
+          "type": "boolean"
+        },
+        "scope": {
+          "default": "none",
+          "enum": [
+            "none",
+            "row",
+            "col",
+            "rowgroup",
+            "colgroup"
+          ],
+          "title": "Scope",
+          "type": "string"
+        },
+        "rowspan": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Rowspan",
+          "type": "integer"
+        },
+        "colspan": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Colspan",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "TableCell",
+      "type": "object"
+    },
+    "TableRow": {
+      "additionalProperties": false,
+      "properties": {
+        "cells": {
+          "items": {
+            "$ref": "#/$defs/TableCell"
+          },
+          "minItems": 1,
+          "title": "Cells",
+          "type": "array"
+        }
+      },
+      "required": [
+        "cells"
+      ],
+      "title": "TableRow",
       "type": "object"
     }
   },
@@ -256,19 +375,15 @@
       "title": "Strategy",
       "type": "string"
     },
-    "dry_run": {
-      "default": false,
-      "title": "Dry Run",
-      "type": "boolean"
-    },
     "context": {
-      "$ref": "#/$defs/FusionContext"
+      "$ref": "#/$defs/Context"
     },
     "pages": {
       "items": {
-        "$ref": "#/$defs/FusionPage"
+        "$ref": "#/$defs/Page"
       },
       "maxItems": 2000,
+      "minItems": 1,
       "title": "Pages",
       "type": "array"
     }

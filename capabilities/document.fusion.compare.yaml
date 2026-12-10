@@ -4,20 +4,19 @@ description: >-
   Execute one deterministic dual-source fusion-comparison operation,
   discriminated by the ``operation`` field: ``skeleton_order`` (follow the
   secondary provider's reading order), ``table_select`` (recommend which
-  provider's table to keep), ``rescue_omitted`` (find secondary-only text
-  lost in fusion/routing) or ``judge_prefilter`` (decide whether a page
-  needs a VLM pairwise judge). Per decision D-F2-3, ``agreement_route`` is
-  explicitly retired and is not part of this capability. Technical
-  thresholds are calibrated under an opaque, versioned ``strategy`` in the
-  Toolbox; the caller never sees or sets an individual threshold. This
-  capability never modifies, replaces or adopts elements: it returns
-  evidence and a recommendation only. The caller owns adoption, splice, ID
-  generation, replanning and the calibrated-pair guard
-  (A11yDevs/acessilia#1130). All operations are pure and stateless:
-  ``dry_run=true`` (detection) runs the exact same engine as
-  ``dry_run=false`` (application-time evidence) and returns identical
-  evidence. Degraded pages -- no secondary side, no match, divergent
-  providers -- are reported as evidence, never as errors.
+  provider's table to keep), ``rescue_omitted`` (find secondary-only text the
+  manifest page lacks) or ``judge_prefilter`` (decide whether a page's two
+  transcriptions diverge enough to need the VLM judge). Per decision D-F2-3,
+  ``agreement_route`` is retired and is not part of this capability. Each page
+  carries a strict element projection (``id``, ``type``, ``text``,
+  ``parent_id``, ``bbox``, ``table_ast``) in reading order; the page geometry
+  travels as ``width``/``height`` and technical thresholds are calibrated under
+  an opaque, versioned ``strategy``, so the caller never sees or sets an
+  individual threshold. ``context.input_digest`` binds the request to the pages
+  it sends, and ``binding`` echoes it. This capability never modifies, replaces
+  or adopts elements: it returns evidence and a recommendation only. The caller
+  owns adoption, splice, ID generation, renumbering, replanning and the
+  calibrated-pair guard (A11yDevs/acessilia#1130).
 
 input:
   schema: artifact/fusion-compare-request@1

@@ -12,10 +12,11 @@ accepted F2/F3 design for #804; OD-05 bumps the shared provider to
   code/http_status), so they propagate unwrapped: wrapping them again here
   would collapse the distinct recovery outcomes the composition deliberately
   defines.
-- ``compare_fusion`` (``acessilia_toolbox.operations.fusion_compare``, new in
-  this PR) is a pure, pydantic-validated discriminated contract, following
-  the ``document.structure.repair@1`` precedent (C-04): this adapter decodes
-  and strictly validates the request, wraps unexpected failures in
+- ``compare_fusion`` (``acessilia_toolbox.operations.fusion_compare``, new
+  with this capability) is a pure, pydantic-validated discriminated contract:
+  this adapter bounds and strictly decodes the request, refuses an unpinned
+  Docstruct release, verifies ``context.input_digest`` over the ``pages``
+  value exactly as sent, wraps unexpected failures in
   ``ProviderExecutionError``, and lets ``ToolboxError`` subclasses (raised by
   validation or by the pure engine) propagate unwrapped.
 
@@ -41,6 +42,7 @@ from acessilia_toolbox.core.errors import (
     UnsupportedMediaTypeError,
     UploadTooLargeError,
 )
+from acessilia_toolbox.core.fingerprint import canonical_json
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import (
     ProviderDescriptor,
@@ -49,13 +51,20 @@ from acessilia_toolbox.core.provider import (
 )
 from acessilia_toolbox.operations.fusion_candidate import REVISION, compose_fusion_candidate
 from acessilia_toolbox.operations.fusion_compare import (
+    COMPOSITION as COMPARE_COMPOSITION,
+)
+from acessilia_toolbox.operations.fusion_compare import (
     MAX_EXECUTION_SECONDS,
+    MAX_JSON_DEPTH,
     MAX_REQUEST_BYTES,
     PROVIDER_VERSION,
-    STRATEGY_VERSIONS,
     FusionCompareRequest,
     FusionCompareRequestAdapter,
     compare_fusion,
+    pages_digest,
+    require_docstruct_pin,
+    require_supported_strategy,
+    strategy_version,
 )
 
 CAPABILITY = "document.fusion.candidate"
@@ -79,8 +88,19 @@ def _reject_constant(value: str) -> None:
     raise ValueError("non-finite JSON constant")
 
 
+def _check_depth(value: Any, depth: int = 0) -> None:
+    if depth > MAX_JSON_DEPTH:
+        raise ValueError("JSON depth exceeded")
+    if isinstance(value, dict):
+        for item in value.values():
+            _check_depth(item, depth + 1)
+    elif isinstance(value, list):
+        for item in value:
+            _check_depth(item, depth + 1)
+
+
 def parse_fusion_compare_request(payload: bytes) -> FusionCompareRequest:
-    """Decode and strictly validate a UTF-8 JSON fusion-compare request."""
+    """Decode, bound, bind and strictly validate a UTF-8 JSON compare request."""
     if len(payload) > MAX_REQUEST_BYTES:
         raise UploadTooLargeError(
             f"fusion compare input exceeds {MAX_REQUEST_BYTES} bytes",
@@ -92,9 +112,24 @@ def parse_fusion_compare_request(payload: bytes) -> FusionCompareRequest:
             object_pairs_hook=_unique_object,
             parse_constant=_reject_constant,
         )
-        return FusionCompareRequestAdapter.validate_python(raw)
-    except (ValueError, RecursionError) as exc:
+        _check_depth(raw)
+        # Rejects non-finite numbers and unpaired surrogates before validation.
+        canonical_json(raw, allow_nan=False).encode("utf-8")
+    except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
         raise InvalidInputError("invalid fusion-compare request") from exc
+
+    try:
+        request = FusionCompareRequestAdapter.validate_python(raw)
+    except ValueError as exc:
+        raise InvalidInputError("invalid fusion-compare request") from exc
+
+    require_supported_strategy(request.strategy)
+    if pages_digest(raw.get("pages")) != request.context.input_digest:
+        raise InvalidInputError(
+            "fusion compare pages do not match context.input_digest",
+            reason="input_digest_mismatch",
+        )
+    return request
 
 
 class DocstructFusionProvider:
@@ -167,6 +202,7 @@ class DocstructFusionProvider:
         if parameters:
             raise InvalidInputError("fusion-compare accepts no execution parameters")
 
+        require_docstruct_pin()
         started_at = datetime.now(UTC)
         started = perf_counter()
         request = parse_fusion_compare_request(payload)
@@ -183,7 +219,7 @@ class DocstructFusionProvider:
         if duration > min(MAX_EXECUTION_SECONDS, self.descriptor.timeout_seconds):
             raise ProviderTimeoutError("fusion compare exceeded its execution budget")
 
-        reported = self.reported_versions(capability_id=COMPARE_CAPABILITY)
+        reported = self.reported_versions()
         reported_components = {key: value for key, value in reported.items() if key != "provider"}
         return ExtractionResult(
             document=result.model_dump(mode="json"),
@@ -204,18 +240,20 @@ class DocstructFusionProvider:
         parameters: Mapping[str, Any] | None = None,
         capability_version: int = 1,
     ) -> dict[str, str]:
-        if capability_id == COMPARE_CAPABILITY:
-            return {
-                "provider": VERSION,
-                "runtime": toolbox_version,
-                "docstruct": DOCSTRUCT_VERSION,
-                "strategy": STRATEGY_VERSIONS["default"],
-            }
+        """Every version that must invalidate this provider's cache entries.
+
+        One provider serves both capabilities, so the report carries both
+        compositions and the compare strategy revision (ADR-0032 item 6). The
+        side effect is a one-time cache invalidation for
+        ``document.fusion.candidate@1``, whose schema and binding do not change.
+        """
         return {
             "provider": VERSION,
             "runtime": toolbox_version,
             "docstruct": DOCSTRUCT_VERSION,
             "composition": REVISION,
+            "fusion_compare_composition": COMPARE_COMPOSITION,
+            "fusion_compare_strategy": strategy_version("default"),
         }
 
     def versions(self) -> dict[str, str]:
