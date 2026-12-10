@@ -1,0 +1,404 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:a11y-devs:schema:visual-context-request:1.0.0",
+  "type": "object",
+  "$defs": {
+    "AnalyzeOwnershipRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "visual-context@1",
+          "title": "Contract",
+          "type": "string"
+        },
+        "operation": {
+          "const": "analyze_ownership",
+          "title": "Operation",
+          "type": "string"
+        },
+        "media_facts": {
+          "$ref": "#/$defs/MediaFacts"
+        },
+        "pages": {
+          "items": {
+            "$ref": "#/$defs/Page"
+          },
+          "maxItems": 2000,
+          "title": "Pages",
+          "type": "array"
+        },
+        "elements": {
+          "items": {
+            "$ref": "#/$defs/Element"
+          },
+          "maxItems": 20000,
+          "title": "Elements",
+          "type": "array"
+        }
+      },
+      "required": [
+        "contract",
+        "operation",
+        "media_facts",
+        "pages",
+        "elements"
+      ],
+      "title": "AnalyzeOwnershipRequest",
+      "type": "object"
+    },
+    "BoundingBox": {
+      "additionalProperties": false,
+      "properties": {
+        "page_number": {
+          "minimum": 1,
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "left": {
+          "title": "Left",
+          "type": "number"
+        },
+        "top": {
+          "title": "Top",
+          "type": "number"
+        },
+        "right": {
+          "title": "Right",
+          "type": "number"
+        },
+        "bottom": {
+          "title": "Bottom",
+          "type": "number"
+        },
+        "coord_origin": {
+          "enum": [
+            "TOPLEFT",
+            "BOTTOMLEFT",
+            "UNKNOWN"
+          ],
+          "title": "Coord Origin",
+          "type": "string"
+        }
+      },
+      "required": [
+        "page_number",
+        "left",
+        "top",
+        "right",
+        "bottom",
+        "coord_origin"
+      ],
+      "title": "BoundingBox",
+      "type": "object"
+    },
+    "DeduplicateDescriptionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "visual-context@1",
+          "title": "Contract",
+          "type": "string"
+        },
+        "operation": {
+          "const": "deduplicate_description",
+          "title": "Operation",
+          "type": "string"
+        },
+        "description": {
+          "maxLength": 100000,
+          "title": "Description",
+          "type": "string"
+        },
+        "scene_text": {
+          "items": {
+            "maxLength": 10000,
+            "type": "string"
+          },
+          "maxItems": 5000,
+          "title": "Scene Text",
+          "type": "array"
+        },
+        "surrounding_text": {
+          "items": {
+            "maxLength": 10000,
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Surrounding Text",
+          "type": "array"
+        },
+        "mentioned_elements": {
+          "items": {
+            "maxLength": 10000,
+            "type": "string"
+          },
+          "maxItems": 1000,
+          "title": "Mentioned Elements",
+          "type": "array"
+        },
+        "described": {
+          "title": "Described",
+          "type": "boolean"
+        },
+        "classified_as_logo": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Classified As Logo"
+        },
+        "collapse_repetition": {
+          "title": "Collapse Repetition",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "contract",
+        "operation",
+        "description",
+        "scene_text",
+        "surrounding_text",
+        "mentioned_elements",
+        "described",
+        "classified_as_logo",
+        "collapse_repetition"
+      ],
+      "title": "DeduplicateDescriptionRequest",
+      "type": "object"
+    },
+    "Element": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "title",
+            "heading",
+            "paragraph",
+            "list_item",
+            "table",
+            "picture",
+            "formula",
+            "code",
+            "caption",
+            "footnote",
+            "page_header",
+            "page_footer",
+            "checkbox",
+            "key_value",
+            "form",
+            "group",
+            "unknown"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "raw_label": {
+          "maxLength": 256,
+          "title": "Raw Label",
+          "type": "string"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "maxLength": 1000000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Text"
+        },
+        "page_number": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Page Number"
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoundingBox"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "metadata_flags": {
+          "$ref": "#/$defs/MetadataFlags"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "raw_label",
+        "text",
+        "page_number",
+        "bbox",
+        "metadata_flags"
+      ],
+      "title": "Element",
+      "type": "object"
+    },
+    "MediaFacts": {
+      "additionalProperties": false,
+      "properties": {
+        "document_artifact": {
+          "title": "Document Artifact",
+          "type": "boolean"
+        },
+        "scene_artifact": {
+          "title": "Scene Artifact",
+          "type": "boolean"
+        },
+        "artifact_nature": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Artifact Nature"
+        }
+      },
+      "required": [
+        "document_artifact",
+        "scene_artifact",
+        "artifact_nature"
+      ],
+      "title": "MediaFacts",
+      "type": "object"
+    },
+    "MetadataFlags": {
+      "additionalProperties": false,
+      "properties": {
+        "injected_picture": {
+          "title": "Injected Picture",
+          "type": "boolean"
+        },
+        "has_slide_role": {
+          "title": "Has Slide Role",
+          "type": "boolean"
+        },
+        "enumerated": {
+          "title": "Enumerated",
+          "type": "boolean"
+        },
+        "furniture": {
+          "title": "Furniture",
+          "type": "boolean"
+        },
+        "artifact_nature": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Artifact Nature"
+        },
+        "inspection_artifact_nature": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Inspection Artifact Nature"
+        }
+      },
+      "required": [
+        "injected_picture",
+        "has_slide_role",
+        "enumerated",
+        "furniture",
+        "artifact_nature",
+        "inspection_artifact_nature"
+      ],
+      "title": "MetadataFlags",
+      "type": "object"
+    },
+    "Page": {
+      "additionalProperties": false,
+      "properties": {
+        "page_number": {
+          "minimum": 1,
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Width"
+        },
+        "height": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Height"
+        }
+      },
+      "required": [
+        "page_number",
+        "width",
+        "height"
+      ],
+      "title": "Page",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "analyze_ownership": "#/$defs/AnalyzeOwnershipRequest",
+      "deduplicate_description": "#/$defs/DeduplicateDescriptionRequest"
+    },
+    "propertyName": "operation"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/AnalyzeOwnershipRequest"
+    },
+    {
+      "$ref": "#/$defs/DeduplicateDescriptionRequest"
+    }
+  ]
+}

@@ -1,0 +1,483 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:a11y-devs:schema:table-normalize-request:1.0.0",
+  "type": "object",
+  "$defs": {
+    "AssessGarbleRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "table-normalize@1",
+          "title": "Contract",
+          "type": "string"
+        },
+        "operation": {
+          "const": "assess_garble",
+          "title": "Operation",
+          "type": "string"
+        },
+        "placeholder_text": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Placeholder Text",
+          "type": "string"
+        },
+        "tables": {
+          "items": {
+            "$ref": "#/$defs/GarbleTarget"
+          },
+          "maxItems": 500,
+          "minItems": 1,
+          "title": "Tables",
+          "type": "array"
+        }
+      },
+      "required": [
+        "contract",
+        "operation",
+        "placeholder_text",
+        "tables"
+      ],
+      "title": "AssessGarbleRequest",
+      "type": "object"
+    },
+    "AstCell": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "maxLength": 100000,
+          "title": "Text",
+          "type": "string"
+        },
+        "header": {
+          "title": "Header",
+          "type": "boolean"
+        },
+        "scope": {
+          "enum": [
+            "none",
+            "row",
+            "col",
+            "rowgroup",
+            "colgroup"
+          ],
+          "title": "Scope",
+          "type": "string"
+        },
+        "rowspan": {
+          "maximum": 10000,
+          "minimum": 1,
+          "title": "Rowspan",
+          "type": "integer"
+        },
+        "colspan": {
+          "maximum": 1000,
+          "minimum": 1,
+          "title": "Colspan",
+          "type": "integer"
+        },
+        "metadata": {
+          "$ref": "#/$defs/CellMetadata",
+          "title": "Metadata"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "AstCell",
+      "type": "object"
+    },
+    "AstMetadata": {
+      "additionalProperties": false,
+      "properties": {
+        "warnings": {
+          "items": {
+            "maxLength": 10000,
+            "type": "string"
+          },
+          "maxItems": 1000,
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "warnings"
+      ],
+      "title": "AstMetadata",
+      "type": "object"
+    },
+    "AstRow": {
+      "additionalProperties": false,
+      "properties": {
+        "cells": {
+          "items": {
+            "$ref": "#/$defs/AstCell"
+          },
+          "maxItems": 1000,
+          "title": "Cells",
+          "type": "array"
+        }
+      },
+      "required": [
+        "cells"
+      ],
+      "title": "AstRow",
+      "type": "object"
+    },
+    "BackfillFromTextRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "table-normalize@1",
+          "title": "Contract",
+          "type": "string"
+        },
+        "operation": {
+          "const": "backfill_from_text",
+          "title": "Operation",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 1000000,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "contract",
+        "operation",
+        "id",
+        "text"
+      ],
+      "title": "BackfillFromTextRequest",
+      "type": "object"
+    },
+    "CellMetadata": {
+      "additionalProperties": false,
+      "properties": {
+        "column_index": {
+          "maximum": 999,
+          "minimum": 0,
+          "title": "Column Index",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "column_index"
+      ],
+      "title": "CellMetadata",
+      "type": "object"
+    },
+    "CompareRereadRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "table-normalize@1",
+          "title": "Contract",
+          "type": "string"
+        },
+        "operation": {
+          "const": "compare_reread",
+          "title": "Operation",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "misread_ast": {
+          "$ref": "#/$defs/TableAst"
+        },
+        "candidate_rows": {
+          "items": {
+            "items": {
+              "maxLength": 100000,
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "maxItems": 10000,
+          "title": "Candidate Rows",
+          "type": "array"
+        }
+      },
+      "required": [
+        "contract",
+        "operation",
+        "id",
+        "misread_ast",
+        "candidate_rows"
+      ],
+      "title": "CompareRereadRequest",
+      "type": "object"
+    },
+    "GarbleTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "maxLength": 1000000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Text"
+        },
+        "table_ast": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TableAst"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "table_ast"
+      ],
+      "title": "GarbleTarget",
+      "type": "object"
+    },
+    "NormalizeStructuredRequest": {
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "structured_rows"
+          ]
+        },
+        {
+          "required": [
+            "table_ast"
+          ]
+        }
+      ],
+      "properties": {
+        "contract": {
+          "const": "table-normalize@1",
+          "title": "Contract",
+          "type": "string"
+        },
+        "operation": {
+          "const": "normalize_structured",
+          "title": "Operation",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "structured_rows": {
+          "items": {
+            "$ref": "#/$defs/StructuredRow"
+          },
+          "maxItems": 10000,
+          "minItems": 1,
+          "title": "Structured Rows",
+          "type": "array"
+        },
+        "table_ast": {
+          "$ref": "#/$defs/TableAst",
+          "title": "Table Ast"
+        },
+        "caption": {
+          "anyOf": [
+            {
+              "maxLength": 10000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Caption"
+        },
+        "notes": {
+          "items": {
+            "maxLength": 10000,
+            "type": "string"
+          },
+          "maxItems": 1000,
+          "title": "Notes",
+          "type": "array"
+        },
+        "warnings": {
+          "items": {
+            "maxLength": 10000,
+            "type": "string"
+          },
+          "maxItems": 1000,
+          "title": "Warnings",
+          "type": "array"
+        },
+        "verify_linearizable": {
+          "title": "Verify Linearizable",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "contract",
+        "operation",
+        "id",
+        "caption",
+        "notes",
+        "warnings",
+        "verify_linearizable"
+      ],
+      "title": "NormalizeStructuredRequest",
+      "type": "object"
+    },
+    "StructuredCell": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "maxLength": 100000,
+          "title": "Text",
+          "type": "string"
+        },
+        "header": {
+          "title": "Header",
+          "type": "boolean"
+        },
+        "scope": {
+          "enum": [
+            "none",
+            "row",
+            "col",
+            "rowgroup",
+            "colgroup"
+          ],
+          "title": "Scope",
+          "type": "string"
+        },
+        "rowspan": {
+          "maximum": 10000,
+          "minimum": 1,
+          "title": "Rowspan",
+          "type": "integer"
+        },
+        "colspan": {
+          "maximum": 1000,
+          "minimum": 1,
+          "title": "Colspan",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "text",
+        "header",
+        "scope",
+        "rowspan",
+        "colspan"
+      ],
+      "title": "StructuredCell",
+      "type": "object"
+    },
+    "StructuredRow": {
+      "additionalProperties": false,
+      "properties": {
+        "cells": {
+          "items": {
+            "$ref": "#/$defs/StructuredCell"
+          },
+          "maxItems": 1000,
+          "minItems": 1,
+          "title": "Cells",
+          "type": "array"
+        }
+      },
+      "required": [
+        "cells"
+      ],
+      "title": "StructuredRow",
+      "type": "object"
+    },
+    "TableAst": {
+      "additionalProperties": false,
+      "properties": {
+        "caption": {
+          "maxLength": 10000,
+          "title": "Caption",
+          "type": "string"
+        },
+        "header": {
+          "items": {
+            "$ref": "#/$defs/AstRow"
+          },
+          "maxItems": 10000,
+          "title": "Header",
+          "type": "array"
+        },
+        "body": {
+          "items": {
+            "$ref": "#/$defs/AstRow"
+          },
+          "maxItems": 10000,
+          "title": "Body",
+          "type": "array"
+        },
+        "footer": {
+          "items": {
+            "$ref": "#/$defs/AstRow"
+          },
+          "maxItems": 10000,
+          "title": "Footer",
+          "type": "array"
+        },
+        "metadata": {
+          "$ref": "#/$defs/AstMetadata",
+          "title": "Metadata"
+        }
+      },
+      "title": "TableAst",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "assess_garble": "#/$defs/AssessGarbleRequest",
+      "backfill_from_text": "#/$defs/BackfillFromTextRequest",
+      "compare_reread": "#/$defs/CompareRereadRequest",
+      "normalize_structured": "#/$defs/NormalizeStructuredRequest"
+    },
+    "propertyName": "operation"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/AssessGarbleRequest"
+    },
+    {
+      "$ref": "#/$defs/BackfillFromTextRequest"
+    },
+    {
+      "$ref": "#/$defs/NormalizeStructuredRequest"
+    },
+    {
+      "$ref": "#/$defs/CompareRereadRequest"
+    }
+  ]
+}

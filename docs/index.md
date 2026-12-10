@@ -39,6 +39,8 @@ toolbox.
 | [text-normalization.pt-br.md](text-normalization.pt-br.md) | Text normalization contract (Brazilian Portuguese)             |
 | [unicode-repair.md](unicode-repair.md)               | Bounded Unicode repair and negation-overlay reattachment: `document.text.repair_unicode@1` |
 | [structure-repair.md](structure-repair.md)           | Bounded structural detection and repair operations: `document.structure.repair@1` |
+| [visual-context.md](visual-context.md) | Visual text ownership and description deduplication: `document.visual.context@1` |
+| [table-normalize.md](table-normalize.md) | Garble assessment, backfill, normalization and reread metrics: `document.table.normalize@1` |
 | [text-repetition-guard.md](text-repetition-guard.md) | Bounded one-pass repetition guard: `document.text.guard_repetition@1` (deprecated, #194) |
 | [text-repetition-guard.pt-br.md](text-repetition-guard.pt-br.md) | Repetition guard contract (Brazilian Portuguese; deprecated, #194) |
 | [fusion-candidate-f1b.md](fusion-candidate-f1b.md) | Mono/dual fusion candidate composition and capability: `document.fusion.candidate@1` |

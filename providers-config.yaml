@@ -323,6 +323,24 @@ providers:
     media_types:
       - application/json
 
+  - id: docstruct-visual
+    version: "1.0.0"
+    transport: in_process
+    timeout_seconds: 30
+    capabilities:
+      - document.visual.context
+    media_types:
+      - application/json
+
+  - id: docstruct-tables
+    version: "1.0.0"
+    transport: in_process
+    timeout_seconds: 30
+    capabilities:
+      - document.table.normalize
+    media_types:
+      - application/json
+
   - id: pure-text
     version: "1.0.0"
     transport: in_process

@@ -1,0 +1,37 @@
+id: document.visual.context
+version: 1
+description: >-
+  Execute one deterministic visual-text operation, discriminated by the
+  ``operation`` field: ``analyze_ownership`` (the semantic role of every
+  non-picture element and the text around and inside each picture) or
+  ``deduplicate_description`` (optional collapse of degenerate repetition,
+  removal of sentences that only re-transcribe surrounding text, logo
+  confirmation and the scene-text residue). The capability returns evidence
+  only: it never mutates elements, calls a model or decides what the caller
+  adopts (A11yDevs/acessilia#1135).
+
+input:
+  schema: artifact/visual-context-request@1
+  media_types:
+    - application/json
+
+output:
+  schema: artifact/visual-context-result@1
+  media_types:
+    - application/json
+
+execution:
+  deterministic: true
+  idempotent: true
+  cacheable: true
+  timeout_hint_seconds: 30
+
+semantics:
+  requires:
+    - structured
+  produces:
+    - visual_context_analyzed
+
+providers:
+  - id: docstruct-visual
+    version: "1.0.0+"

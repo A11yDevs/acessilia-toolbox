@@ -15,10 +15,12 @@ from acessilia_toolbox.providers.docling_math import DoclingMathProvider
 from acessilia_toolbox.providers.docling_ocr import DoclingOcrProvider
 from acessilia_toolbox.providers.docstruct_fusion import DocstructFusionProvider
 from acessilia_toolbox.providers.docstruct_structure import DocstructStructureProvider
+from acessilia_toolbox.providers.docstruct_tables import DocstructTablesProvider
 from acessilia_toolbox.providers.docstruct_text import (
     DocstructRepetitionProvider,
     DocstructTextProvider,
 )
+from acessilia_toolbox.providers.docstruct_visual import DocstructVisualProvider
 from acessilia_toolbox.providers.edge_tts_provider import EdgeTtsProvider
 from acessilia_toolbox.providers.math_speech import MathSpeechProvider
 from acessilia_toolbox.providers.media_inspect import PureMediaInspectProvider
@@ -92,7 +94,9 @@ ADAPTERS: dict[str, Callable[[ProviderDescriptor], ProviderAdapter]] = {
     "docstruct-fusion": DocstructFusionProvider,
     "docstruct-repetition": DocstructRepetitionProvider,
     "docstruct-structure": DocstructStructureProvider,
+    "docstruct-tables": DocstructTablesProvider,
     "docstruct-text": DocstructTextProvider,
+    "docstruct-visual": DocstructVisualProvider,
     "edge-tts": EdgeTtsProvider,
     "homr": HomrProvider,
     "math-speech": MathSpeechProvider,
@@ -141,7 +145,9 @@ __all__ = [
     "DocstructFusionProvider",
     "DocstructRepetitionProvider",
     "DocstructStructureProvider",
+    "DocstructTablesProvider",
     "DocstructTextProvider",
+    "DocstructVisualProvider",
     "EdgeTtsProvider",
     "GitHubDatasetProvider",
     "HomrProvider",
