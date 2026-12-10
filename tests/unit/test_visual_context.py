@@ -378,7 +378,7 @@ def collapse_request(description: int, scene: int, surrounding: int, **overrides
 
 @pytest.mark.parametrize(
     "sizes",
-    [(8_000, 1, 0), (8_000, 0, 1), (1, 8_000, 0), (1, 0, 8_000), (3_000, 2_500, 2_501)],
+    [(6_000, 1, 0), (6_000, 0, 1), (1, 6_000, 0), (1, 0, 6_000), (2_000, 2_000, 2_001)],
     ids=["plus-scene", "plus-surrounding", "scene", "surrounding", "all-three"],
 )
 def test_oversized_collapse_input_is_refused_before_any_work(
@@ -407,7 +407,7 @@ def test_oversized_collapse_input_is_refused_before_any_work(
 
 @pytest.mark.parametrize(
     "sizes",
-    [(8_000, 0, 0), (1, 7_999, 0), (1, 0, 7_999), (3_000, 2_500, 2_500)],
+    [(6_000, 0, 0), (1, 5_999, 0), (1, 0, 5_999), (2_000, 2_000, 2_000)],
     ids=["description", "scene", "surrounding", "all-three"],
 )
 def test_collapse_runs_on_exactly_the_input_limit(
@@ -419,12 +419,12 @@ def test_collapse_runs_on_exactly_the_input_limit(
         visual_context, "collapse", lambda *args: calls.append(args) or real(*args)
     )
 
-    assert (MAX_COLLAPSE_INPUT_CHARS, sum(sizes)) == (8_000, 8_000)
+    assert (MAX_COLLAPSE_INPUT_CHARS, sum(sizes)) == (6_000, 6_000)
     assert run(collapse_request(*sizes))["repetition_collapsed"] is False
     assert len(calls) == 1
 
 
 def test_the_collapse_limit_does_not_apply_without_collapsing():
-    body = collapse_request(3_000, 2_500, 2_501, collapse_repetition=False)
+    body = collapse_request(2_000, 2_000, 2_001, collapse_repetition=False)
 
     assert run(body)["repetition_collapsed"] is False

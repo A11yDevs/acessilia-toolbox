@@ -64,8 +64,9 @@ COLLAPSE_MAX_N = 12
 #: Characters of ``description`` plus every ``scene_text`` and
 #: ``surrounding_text`` entry accepted when ``collapse_repetition`` is true.
 #: docstruct's collapse cannot be interrupted, so its input is bounded instead,
-#: at a size calibrated to the 30 s budget (see ``docs/visual-context.md``).
-MAX_COLLAPSE_INPUT_CHARS = 8_000
+#: at the largest size whose measured cost keeps the slowest input inside the
+#: 30 s budget (see ``docs/visual-context.md``, Latency).
+MAX_COLLAPSE_INPUT_CHARS = 6_000
 
 ElementType = Literal[
     "title",

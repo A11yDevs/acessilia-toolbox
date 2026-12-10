@@ -10,11 +10,13 @@ description: >-
   only: it never mutates elements, calls a model or decides what the caller
   adopts (A11yDevs/acessilia#1135). ``collapse_repetition`` is opt-in (send
   ``false`` unless needed); when ``true``, ``description`` plus every
-  ``scene_text`` and ``surrounding_text`` entry may total 8000 characters,
-  else ``invalid_input``. That bound is calibrated on the measured cost curve to
-  keep the collapse near the 30 s budget; it is not a guarantee, since the
-  collapse cannot be interrupted and the slowest input shape measured passes the
-  budget. A caller must split longer inputs or send ``false``.
+  ``scene_text`` and ``surrounding_text`` entry may total 6000 characters,
+  else ``invalid_input``. That bound comes from the measured cost curve: 8.5 s of
+  CPU for the slowest input shape found, which stays inside the 30 s budget at
+  the wall-clock factor measured on the development host and does not at 8000
+  characters. It is a calibration, not a guarantee, since the collapse cannot be
+  interrupted, so a slower host can still return ``provider_timeout``; a caller
+  must split longer inputs or send ``false``.
 
 input:
   schema: artifact/visual-context-request@1
