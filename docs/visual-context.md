@@ -158,10 +158,12 @@ the 30 s budget: the budget is 2.2 times that cost. The same host varied by up t
 fastest and the slowest sample of one row in that run, so a repeat of the slowest
 sample under the worst variation this host showed would take 13.58 x 1.79 = 24.3 s,
 still inside the budget. At 7,000 the same widening gives 33.6 s and at 8,000
-46.8 s, both outside it. 6,000 is therefore the largest measured level for which
-the slowest sample survives this host's own variability; the curve is not linear
-(higher levels show a larger spread), which is the other reason not to place the
-bound where the fastest sample merely looks comfortable.
+46.8 s, both outside it. 6,000 is therefore the largest of the levels measured
+here for which the slowest sample survives this host's own variability. Where the
+boundary falls between 6,000 and 7,000 characters is not resolved by these
+measurements, and the published value stays at 6,000 rather than being moved on an
+interpolated figure. The spread grows with the level, which is the other reason not
+to place the bound where the fastest sample merely looks comfortable.
 
 An earlier run of the same script measured the same rows 10 to 45 percent faster,
 so the absolute numbers are this host's on this day and the derivation is the
