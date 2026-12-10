@@ -106,12 +106,15 @@ python scripts/derive_providers_config.py --check
   runs.
 - That rejection is not repeated on a cache hit, because the depth check lives
   in the request DTO the adapter parses only after the executor has read the
-  cache. An entry written for the same input by a build that predates the limit
-  therefore keeps being served, up to the cache's TTL (seven days by default),
-  because the provider version — which is part of the cache key — is unchanged.
-  Bumping it invalidates exactly those entries; the bump is a maintainer
-  decision. A cache hit is an accepted-result replay, never a new execution:
-  the deeper inputs that build could not compute were never cached.
+  cache. The executor can therefore return a stored result for an over-deep
+  payload; running capability input validation before cache reuse is a tracked
+  follow-up issue.
+- Provider `docstruct-text` is `1.1.1`. The provider version is part of the
+  cache key, so the bump is a cache identity change: results written by `1.1.0`
+  before the limit existed are unreachable, and a repeat request is recomputed
+  and then rejected. One provider serves both capabilities, so the bump also
+  orphans warm entries for `document.text.normalize@1`; that is harmless, only
+  wider than the immediate need, and needs no cache flush.
 - The adapter parsing/computation budget/hint is **5 seconds**, or a lower
   provider timeout, following the same budget/admission model as
   `document.text.normalize@1`.

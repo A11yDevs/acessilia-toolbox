@@ -88,17 +88,17 @@ def test_a_provider_below_the_manifest_minimum_never_starts(monkeypatch) -> None
 
 @pytest.mark.parametrize("configured", ["1.2.0", "1.1"], ids=["newer", "other-spelling"])
 def test_a_provider_must_be_exactly_the_version_its_adapter_implements(configured) -> None:
-    """Both satisfy ``1.0.0+``, but the adapter publishes ``1.1.0`` in the
+    """Both satisfy ``1.0.0+``, but the adapter publishes ``1.1.1`` in the
     provenance: ``1.1`` is the same number, not the same published identity."""
     registry = providers(**{"docstruct-text": configured})
 
     assert catalogue_violations(capabilities(), registry) == [
-        f"docstruct-text implements version 1.1.0, configured {configured} "
-        "(the published identity must be exactly 1.1.0)"
+        f"docstruct-text implements version 1.1.1, configured {configured} "
+        "(the published identity must be exactly 1.1.1)"
     ]
     with pytest.raises(ConfigurationError):
         check_catalogue(capabilities(), registry)
-    with pytest.raises(ConfigurationError, match=r"implements version 1\.1\.0"):
+    with pytest.raises(ConfigurationError, match=r"implements version 1\.1\.1"):
         DocstructTextProvider(registry.get("docstruct-text"))
     assert DocstructRepetitionProvider(registry.get("docstruct-repetition"))
 

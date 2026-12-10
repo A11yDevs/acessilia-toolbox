@@ -57,8 +57,12 @@ CAPABILITY = "document.text.normalize"
 UNICODE_REPAIR_CAPABILITY = "document.text.repair_unicode"
 #: ``docstruct-text`` has served ``document.text.normalize`` since 1.0.0;
 #: 1.1.0 adds ``document.text.repair_unicode`` alongside it, so a consumer
-#: pinned to ``1.0.0+`` for normalize keeps working unchanged.
-VERSION = "1.1.0"
+#: pinned to ``1.0.0+`` for normalize keeps working unchanged. 1.1.1 is a
+#: cache-identity bump, not a contract change: the provider version enters the
+#: execution cache key, so it makes results produced before the unicode-repair
+#: ``table_ast`` depth limit unreachable (#294). Both capabilities share this
+#: provider, so their warm entries are orphaned together.
+VERSION = "1.1.1"
 REPETITION_CAPABILITY = "document.text.guard_repetition"
 REPETITION_VERSION = "1.0.0"
 
