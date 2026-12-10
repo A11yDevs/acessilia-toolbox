@@ -4,6 +4,11 @@ It binds one composition to the catalogue and enforces the execution boundary:
 media type, parameters, the pinned docstruct release, the typed errors and the
 time budget. Cancellation is observed by the executor around this call
 (``OperationCancelledError``, HTTP 409); no partial result is ever published.
+
+The envelope is parsed once, in ``validate_request``, and handed to
+``execute_validated``: both capabilities are cacheable and take a strict request
+contract, so the request is validated before the execution cache is read and the
+execution never decodes it again (#302).
 """
 
 from __future__ import annotations
@@ -11,7 +16,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from time import perf_counter
-from typing import Any, ClassVar
+from typing import Any, ClassVar, NamedTuple, cast
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -29,6 +34,7 @@ from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import (
     ProviderDescriptor,
     ProviderHealth,
+    ValidatedRequest,
     require_implemented_version,
 )
 from acessilia_toolbox.operations import docstruct_envelope
@@ -38,6 +44,15 @@ from acessilia_toolbox.operations.docstruct_envelope import (
     PROVIDER_VERSION,
     parse_envelope,
 )
+
+
+class ParsedEnvelope(NamedTuple):
+    """One request as ``validate_request`` hands it to ``execute_validated``."""
+
+    #: The request JSON as received, which the composition's binding covers.
+    raw: dict[str, Any]
+    #: The validated DTO the composition runs on.
+    request: Any
 
 
 class DocstructEnvelopeProvider:
@@ -50,6 +65,8 @@ class DocstructEnvelopeProvider:
     label: ClassVar[str]
     composition: ClassVar[str]
     request_adapter: ClassVar[TypeAdapter[Any]]
+    #: The capability versions whose request this adapter validates before the cache.
+    pre_cache_validated: ClassVar[frozenset[tuple[str, int]]]
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         require_implemented_version(descriptor, self.implemented_version)
@@ -70,6 +87,31 @@ class DocstructEnvelopeProvider:
         parameters: Mapping[str, Any] | None = None,
         capability_version: int = 1,
     ) -> ExtractionResult:
+        # Kept ahead of the body, as before the split: an unpinned release serves
+        # no request, valid or not. ``execute_validated`` repeats it for the
+        # executor, which calls it without passing through here.
+        self._require_pinned()
+        return self.execute_validated(
+            self.validate_request(
+                capability_id,
+                capability_version,
+                payload,
+                media_type=media_type,
+                parameters=parameters,
+            )
+        )
+
+    def validate_request(
+        self,
+        capability_id: str,
+        capability_version: int,
+        payload: bytes,
+        *,
+        media_type: str,
+        parameters: Mapping[str, Any] | None = None,
+    ) -> ValidatedRequest:
+        """Decode and strictly validate one request, once, before the cache is read."""
+        started = perf_counter()
         if capability_id != self.capability or capability_version != 1:
             raise ProviderExecutionError(
                 f"unsupported {self.label} capability/version: "
@@ -79,23 +121,29 @@ class DocstructEnvelopeProvider:
             raise UnsupportedMediaTypeError(f"{self.label} requires application/json")
         if parameters:
             raise InvalidInputError(f"{self.label} accepts no execution parameters")
-        if not self._pinned():
-            raise ProviderUnavailableError(
-                f"{self.label} requires docstruct {PINNED_DOCSTRUCT_VERSION}",
-                provider=self.descriptor.id,
-            )
 
+        raw, request = parse_envelope(payload, self.request_adapter, self.label)
+        return ValidatedRequest(
+            capability_id,
+            capability_version,
+            ParsedEnvelope(raw, request),
+            perf_counter() - started,
+        )
+
+    def execute_validated(self, request: ValidatedRequest) -> ExtractionResult:
+        """Run a request ``validate_request`` already parsed and accepted."""
+        self._require_pinned()
+        envelope = cast("ParsedEnvelope", request.value)
         started_at = datetime.now(UTC)
-        started = perf_counter()
+        started = perf_counter() - request.validation_seconds
         budget = min(MAX_EXECUTION_SECONDS, self.descriptor.timeout_seconds)
 
         def check_deadline() -> None:
             if perf_counter() - started > budget:
                 raise ProviderTimeoutError(f"{self.label} exceeded its execution budget")
 
-        raw, request = parse_envelope(payload, self.request_adapter, self.label)
         try:
-            result = self.run(request, raw, check_deadline)
+            result = self.run(envelope.request, envelope.raw, check_deadline)
             document = result.model_dump(mode="json")
         except ToolboxError:
             raise
@@ -119,7 +167,10 @@ class DocstructEnvelopeProvider:
             version=reported["provider"],
             version_verified=True,
             reported_components={k: v for k, v in reported.items() if k != "provider"},
-            configuration={"capability": capability_id, "operation": request.operation},
+            configuration={
+                "capability": request.capability_id,
+                "operation": envelope.request.operation,
+            },
         )
 
     def reported_versions(self) -> dict[str, str]:
@@ -144,5 +195,13 @@ class DocstructEnvelopeProvider:
     def _pinned(self) -> bool:
         return docstruct_envelope.DOCSTRUCT_VERSION == PINNED_DOCSTRUCT_VERSION
 
+    def _require_pinned(self) -> None:
+        """Refuse to run on a docstruct release these compositions are not defined over."""
+        if not self._pinned():
+            raise ProviderUnavailableError(
+                f"{self.label} requires docstruct {PINNED_DOCSTRUCT_VERSION}",
+                provider=self.descriptor.id,
+            )
 
-__all__ = ["DocstructEnvelopeProvider"]
+
+__all__ = ["DocstructEnvelopeProvider", "ParsedEnvelope"]

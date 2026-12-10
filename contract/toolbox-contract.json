@@ -764,7 +764,8 @@
         "deterministic": true,
         "idempotent": true,
         "cacheable": true,
-        "timeout_hint_seconds": 30
+        "timeout_hint_seconds": 30,
+        "pre_cache_validation": true
       }
     },
     {
@@ -903,7 +904,8 @@
         "deterministic": true,
         "idempotent": true,
         "cacheable": true,
-        "timeout_hint_seconds": 30
+        "timeout_hint_seconds": 30,
+        "pre_cache_validation": true
       }
     },
     {

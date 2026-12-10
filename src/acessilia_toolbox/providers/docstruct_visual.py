@@ -22,6 +22,7 @@ class DocstructVisualProvider(DocstructEnvelopeProvider):
     label = "visual-context"
     composition = COMPOSITION
     request_adapter = VisualContextRequestAdapter
+    pre_cache_validated = frozenset({(CAPABILITY, 1)})
 
     def run(
         self, request: Any, raw: Mapping[str, Any], check_deadline: Callable[[], None]

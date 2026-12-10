@@ -22,6 +22,7 @@ class DocstructTablesProvider(DocstructEnvelopeProvider):
     label = "table-normalize"
     composition = COMPOSITION
     request_adapter = TableNormalizeRequestAdapter
+    pre_cache_validated = frozenset({(CAPABILITY, 1)})
 
     def run(
         self, request: Any, raw: Mapping[str, Any], check_deadline: Callable[[], None]
