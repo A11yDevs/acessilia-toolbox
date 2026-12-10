@@ -34,6 +34,7 @@ from acessilia_toolbox.core.errors import (
     ProviderTimeoutError,
     ProviderUnavailableError,
     UnsupportedMediaTypeError,
+    UploadTooLargeError,
 )
 from acessilia_toolbox.core.operations import Operation
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
@@ -1298,6 +1299,8 @@ def test_semantic_refusals_carry_their_reason():
     )
     with pytest.raises(InvalidInputError) as exc_info:
         execute(payload(too_many_pages))
+    # A request that fits the byte ceiling stays a 400 with its reason.
+    assert exc_info.value.http_status == 400
     assert exc_info.value.details["reason"] == "limit_exceeded"
 
 
@@ -1366,19 +1369,17 @@ def _oversized_request() -> bytes:
     )
 
 
-def test_request_byte_limit_is_invalid_input_with_a_reason():
-    """RV-01: contract section 7 puts "limite excedido" under invalid_input (400)."""
+def test_request_byte_limit_is_upload_too_large():
+    """RV-01, resolved by the approved amendment (ruling Option A): the 12 MiB
+    ceiling stays ``upload_too_large`` (413) like the sibling capabilities, while
+    a request within the limit that is structurally invalid stays a 400."""
     oversized = _oversized_request()
     assert len(oversized) > MAX_REQUEST_BYTES
-    with pytest.raises(InvalidInputError) as exc_info:
+    with pytest.raises(UploadTooLargeError) as exc_info:
         execute(oversized)
-    assert exc_info.value.http_status == 400
-    assert exc_info.value.code == "invalid_input"
-    assert exc_info.value.details == {
-        "reason": "limit_exceeded",
-        "limit": "request_bytes",
-        "max_bytes": MAX_REQUEST_BYTES,
-    }
+    assert exc_info.value.http_status == 413
+    assert exc_info.value.code == "upload_too_large"
+    assert exc_info.value.details["max_bytes"] == MAX_REQUEST_BYTES
 
 
 def test_duplicate_ids_and_page_numbers_are_invalid_input():
@@ -1792,14 +1793,14 @@ def test_reported_versions_carry_both_compositions_and_the_strategy_revision():
 # --- RV-01: the byte limit is the capability's contract, not the HTTP layer -------
 
 
-def test_rest_returns_the_contracted_invalid_input_for_the_byte_limit(monkeypatch):
-    """The 12 MiB boundary is refused inside the capability, not by the server.
+def test_rest_returns_upload_too_large_for_the_byte_limit(monkeypatch):
+    """The 12 MiB ceiling is applied by the capability, not by the server.
 
     The server-wide boundary is a different one: ``api/rest.py`` caps uploads at
     ``MAX_UPLOAD_BYTES`` (200 MiB) and ``UploadLimitMiddleware`` at that plus a
-    megabyte, both above the capability's 12 MiB, so a request of 12 MiB + 1
-    reaches ``parse_fusion_compare_request`` and must come back as the contract's
-    ``invalid_input`` (400) with its reason.
+    megabyte, both above the capability's 12 MiB, so a 12 MiB + 1 request reaches
+    ``parse_fusion_compare_request`` and comes back as ``upload_too_large`` with
+    ``max_bytes`` in the details (approved amendment, ruling Option A).
     """
     from acessilia_toolbox.api.rest import MAX_UPLOAD_BYTES
 
@@ -1819,11 +1820,10 @@ def test_rest_returns_the_contracted_invalid_input_for_the_byte_limit(monkeypatc
             headers={"Authorization": "Bearer fusion-compare-test-key"},
             data={"version": "1", "provider": "docstruct-fusion"},
         )
-    assert response.status_code == 400, response.text
+    assert response.status_code == 413, response.text
     body = response.json()
-    assert body["code"] == "invalid_input"
-    assert body["details"]["reason"] == "limit_exceeded"
-    assert body["details"]["limit"] == "request_bytes"
+    assert body["code"] == "upload_too_large"
+    assert body["details"]["max_bytes"] == MAX_REQUEST_BYTES
 
 
 # --- authenticated REST dispatch and typed error boundary -------------------------

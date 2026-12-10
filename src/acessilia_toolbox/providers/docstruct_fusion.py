@@ -42,6 +42,7 @@ from acessilia_toolbox.core.errors import (
     ProviderTimeoutError,
     ToolboxError,
     UnsupportedMediaTypeError,
+    UploadTooLargeError,
 )
 from acessilia_toolbox.core.fingerprint import canonical_json
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
@@ -112,16 +113,16 @@ def _check_depth(value: Any, depth: int = 0) -> None:
 def parse_fusion_compare_request(payload: bytes) -> FusionCompareRequest:
     """Decode, bound, bind and strictly validate a UTF-8 JSON compare request.
 
-    Every refusal is the contract's ``invalid_input`` (400) with a stable
-    ``reason`` in the details, including the request byte limit: section 7
-    places "limite excedido" under ``InvalidInputError``, not under the
-    server-wide ``upload_too_large`` boundary.
+    A serialized request over 12 MiB is ``upload_too_large`` (413), matching the
+    sibling in-process capabilities and the approved amendment to contract
+    section 7 (804-c05-pr290-byte-limit-ruling.md, Option A): the recovery is to
+    split the batch, not to correct the payload. A request that fits the limit
+    and is structurally or semantically invalid is ``invalid_input`` (400) with
+    a stable ``reason`` in the details.
     """
     if len(payload) > MAX_REQUEST_BYTES:
-        raise InvalidInputError(
+        raise UploadTooLargeError(
             f"fusion compare input exceeds {MAX_REQUEST_BYTES} bytes",
-            reason="limit_exceeded",
-            limit="request_bytes",
             max_bytes=MAX_REQUEST_BYTES,
         )
     try:

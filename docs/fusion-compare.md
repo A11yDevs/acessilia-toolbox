@@ -209,7 +209,7 @@ request error:
 
 | Limit | Value |
 |---|---|
-| Request | 12 MiB (12 × 1024 × 1024 bytes) |
+| Request | 12 MiB (12 × 1024 × 1024 bytes); over it, `upload_too_large` (413) |
 | Primary elements, summed over the pages | 2,000 |
 | Secondary elements, summed over the pages | 2,000 |
 | Pages | 1 to 2,000 |
@@ -237,7 +237,8 @@ before execution.
 
 | Condition | Error |
 |---|---|
-| invalid JSON, duplicate key, non-finite number, depth, schema violation, limit exceeded, unknown operation or strategy, digest divergence, duplicate `id`/page, `table_ast` outside a table, `parameters` present | `invalid_input` (400), with `reason` in the details |
+| invalid JSON, duplicate key, non-finite number, depth, schema violation, element/page/depth/length limit exceeded, unknown operation or strategy, digest divergence, duplicate `id`/page, `table_ast` outside a table, `parameters` present | `invalid_input` (400), with `reason` in the details |
+| serialized request over 12 MiB | `upload_too_large` (413), `max_bytes` in the details |
 | media type other than `application/json` | `unsupported_media_type` (415) |
 | internal result outside the published schema | `provider_output_invalid` (502) |
 | Docstruct outside the pin | `provider_unavailable` (503) |
@@ -254,7 +255,7 @@ branch without parsing messages:
 | `duplicate_json_key` | a JSON object repeats a key |
 | `non_finite_number` | a number is `NaN` or `Infinity` |
 | `json_too_deep` | the JSON nesting exceeds depth 32 |
-| `limit_exceeded` | more than 12 MiB of request, more than 2,000 elements per side, more than 2,000 pages, or a value over its length cap |
+| `limit_exceeded` | more than 2,000 elements per side, more than 2,000 pages, or a value over its length cap |
 | `schema_violation` | any other shape violation: type, enum, missing or extra property, too short a value |
 | `unknown_operation` | `operation` is not one of the four published values |
 | `duplicate_page_number` | two entries share a `page_number` |
@@ -264,13 +265,15 @@ branch without parsing messages:
 | `input_digest_mismatch` | `context.input_digest` does not match the `pages` sent |
 | `parameters_not_accepted` | execution parameters were supplied |
 
-The request byte limit is `invalid_input` (400) with
-`reason="limit_exceeded"`, `limit="request_bytes"` and `max_bytes` in the
-details — not the `upload_too_large` (413) of the server-wide upload boundary,
-which sits at 200 MiB (`api/rest.py`) plus one megabyte in the body-limit
-middleware and is far above this capability's 12 MiB. Cancellation is generic in
-`CapabilityExecutor`; the contract is all-or-nothing and adopts no partial
-result.
+A serialized request over 12 MiB is `upload_too_large` (413) with `max_bytes` in
+the details, like the sibling in-process capabilities: the caller's recovery is to
+split the batch, not to correct the payload. The capability applies that ceiling
+itself, before decoding the JSON; the server-wide limits sit far above it
+(`api/rest.py` caps uploads at 200 MiB and the body-limit middleware at that plus
+one megabyte) and answer 413 the same way. A request that fits the ceiling and is
+structurally or semantically invalid remains `invalid_input` (400) with its
+reason. Cancellation is generic in `CapabilityExecutor`; the contract is
+all-or-nothing and adopts no partial result.
 
 ## Published schema representation
 
