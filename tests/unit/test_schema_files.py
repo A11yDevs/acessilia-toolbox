@@ -57,3 +57,65 @@ def test_schema_declares_a_structured_json_type(path: Path) -> None:
     schema = json.loads(path.read_text(encoding="utf-8"))
 
     assert schema.get("type") in {"object", "array"}, path.name
+
+
+# The math schemas are shared by capability @1 and @2 (issue #283).
+MATH_SCHEMA_STRUCTURES: dict[str, dict[str, object]] = {
+    "mathml@1.json": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "$id": "urn:a11y-devs:schema:mathml:1.0.0",
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["mathml"],
+        "properties": {
+            "mathml": {"type": "string", "minLength": 1},
+            "latex": {"type": "string"},
+            "direction": {"type": "string", "enum": ["latex-to-mathml", "mathml-to-latex"]},
+        },
+    },
+    "verbalized@1.json": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "$id": "urn:a11y-devs:schema:verbalized:1.0.0",
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["verbalized"],
+        "properties": {
+            "verbalized": {"type": "string"},
+            "latex": {"type": "string"},
+            "language": {"type": "string", "pattern": "^[a-z]{2}(-[A-Z]{2})?$"},
+        },
+    },
+}
+
+
+def _without_annotations(node: object) -> object:
+    if not isinstance(node, dict):
+        return node
+    return {
+        key: _without_annotations(value)
+        for key, value in node.items()
+        if key not in {"title", "description"}
+    }
+
+
+@pytest.mark.parametrize("name", MATH_SCHEMA_STRUCTURES)
+def test_math_schema_structure_is_unchanged(name: str) -> None:
+    schema = json.loads((SCHEMAS_DIR / name).read_text(encoding="utf-8"))
+
+    assert _without_annotations(schema) == MATH_SCHEMA_STRUCTURES[name]
+
+
+@pytest.mark.parametrize("name", MATH_SCHEMA_STRUCTURES)
+def test_math_schema_latex_description_covers_both_capability_versions(name: str) -> None:
+    schema = json.loads((SCHEMAS_DIR / name).read_text(encoding="utf-8"))
+    description = schema["properties"]["latex"]["description"]
+
+    assert "original" not in description.lower()
+    assert "raw input passthrough under capability @1" in description
+    assert (
+        "canonical prepared form normalize_named_operators(bare_latex(expression)) "
+        "under capability @2" in description
+    )
+    assert "as specified by the invoked capability manifest" in description
+    # Only mathml carries the qualifier: its mathml-to-latex direction has no LaTeX input.
+    assert ("when converted from LaTeX" in description) == (name == "mathml@1.json")
