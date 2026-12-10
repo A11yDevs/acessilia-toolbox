@@ -99,6 +99,10 @@ python scripts/derive_providers_config.py --check
   **8,388,608 bytes** for the entire serialized request. The adapter checks
   the byte limit before JSON decoding; element count/id length are model
   checks after parsing.
+- `table_ast` nests at most **64 object/array containers** on any path, the
+  `table_ast` object itself being level 1; an empty innermost container
+  counts. Deeper input is rejected during request validation with
+  `invalid_input` (400), in both modes, before the algorithm runs.
 - The adapter parsing/computation budget/hint is **5 seconds**, or a lower
   provider timeout, following the same budget/admission model as
   `document.text.normalize@1`.
