@@ -804,21 +804,24 @@ def execute_capability(data: bytes, cache: MemoryExecutionCache) -> CapabilityRe
 
 @pytest.mark.parametrize("depth", [MAX_TABLE_AST_DEPTH + 1, 200])
 def test_an_over_deep_payload_is_served_from_a_warm_cache_entry(monkeypatch, depth):
-    """DEFECT, tracked as a follow-up: a cache hit is not re-validated.
+    """DEFECT, tracked in #302: a cache hit is not re-validated.
 
     Depth validation lives in ``UnicodeRepairRequest``, which the adapter parses
-    only after ``CapabilityExecutor`` has read the cache, so a warm entry is
-    served for exactly the payloads the limit is meant to reject. The entry is
-    written here by lifting the limit inside the same build, so the cache key is
-    unchanged, and the published Redis cache keeps entries for seven days.
+    only after ``CapabilityExecutor`` has read the cache, so a warm entry would
+    be served for exactly the payloads the limit is meant to reject. This is a
+    historical hazard, not a live exposure: provider version 1.1.1 is a cache
+    identity change, so no entry written before the bump is read again, and a
+    1.1.1 entry can only be written after this validation accepts the payload.
+    The entry is written here by lifting the limit inside the same build, so the
+    cache key is unchanged; the published Redis cache keeps entries seven days.
 
     The window starts at the limit and ends where the write exhausts ``deepcopy``
-    recursion, measured here at about 250 levels. Provider version 1.1.1 is a
-    cache identity change, so the entries a deployed 1.1.0 build wrote before the
-    limit are no longer served; what remains is the ordering itself.
+    recursion, measured here at about 250 levels.
 
-    This test pins the current ordering, which ``docs/unicode-repair.md`` states.
-    If validation moves ahead of the cache read, invert it to expect the 400.
+    This test pins the latent ordering, which ``docs/unicode-repair.md`` states.
+    When input validation moves ahead of the cache read
+    (https://github.com/A11yDevs/acessilia-toolbox/issues/302), invert it to
+    expect the 400.
     """
     data = nested_table_payload(depth, "objects")
     with pytest.raises(ValidationError, match="exceeds 64 container levels"):
