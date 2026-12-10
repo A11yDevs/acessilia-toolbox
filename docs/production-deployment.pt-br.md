@@ -52,6 +52,22 @@ inconsistentes na inicialização; a igualdade exata é intencional.
 | `pure-text`, `pure-code`, `pure-accessibility`, `pure-chem` | `1.0` | `1.0.0` |
 | `pure-media-inspect` | `1.1` | `1.1.0` |
 | `homr` | `0.1` | `0.1.0` |
+| `docstruct-text` | `1.1.0` | `1.1.1` |
+
+O `docstruct-text` 1.1.1 é uma mudança de identidade de cache, não de
+contrato: suas capacidades, manifestos, schemas e o contrato publicado não
+mudam, e os manifestos continuam vinculando o provider a `1.0.0+` e `1.1.0+`.
+Ainda assim o descriptor precisa declarar exatamente `1.1.1`; um registro
+montado que fixa `1.1.0` falha na mesma verificação de identidade exata na
+inicialização e precisa ser atualizado antes do rollout. A mudança também torna
+inacessíveis todas as entradas de cache do `docstruct-text` gravadas por
+qualquer build anterior, cobrindo suas duas capacidades; ela nada diz sobre
+outros providers, cuja identidade de cache não muda. Resultados de
+`document.text.repair_unicode` calculados antes do limite de profundidade de
+`table_ast` ([reparo Unicode](unicode-repair.md)) são recalculados sob demanda,
+e esse recálculo agora rejeita um `table_ast` fundo demais como `invalid_input`
+(400, motivo `depth`); entradas de `document.text.normalize` partem frias pelo
+mesmo motivo. Não é preciso limpar o cache.
 
 1. Identifique o `TOOLBOX_PROVIDERS_CONFIG` efetivo e os arquivos montados em
    cada deployment. Preserve juntos o digest da imagem anterior e sua
