@@ -22,6 +22,7 @@ from unittest.mock import Mock
 import jsonschema
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from acessilia_toolbox.api.app import create_app
 from acessilia_toolbox.core.capability import CapabilityRegistry
@@ -33,7 +34,6 @@ from acessilia_toolbox.core.errors import (
     ProviderTimeoutError,
     ProviderUnavailableError,
     UnsupportedMediaTypeError,
-    UploadTooLargeError,
 )
 from acessilia_toolbox.core.operations import Operation
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
@@ -246,6 +246,9 @@ def test_request_schema_matches_the_corrected_contract():
         "unknown",
     ]
 
+    parent_id = element_def["properties"]["parent_id"]
+    assert {"minLength": 1, "maxLength": 256, "type": "string"} in parent_id["anyOf"]
+
     assert defs["BoundingBox"]["additionalProperties"] is False
     assert defs["BoundingBox"]["required"] == ["left", "top", "right", "bottom"]
     assert defs["BoundingBox"]["properties"]["coord_origin"]["default"] == "UNKNOWN"
@@ -341,6 +344,11 @@ def test_result_schema_matches_the_corrected_contract():
         "confirmed",
         "insufficient_match",
     ]
+    assert defs["SkeletonOrderPage"]["properties"]["ordered_ids"]["items"] == {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string",
+    }
     assert defs["SkeletonOrderPage"]["required"] == [
         "page_number",
         "status",
@@ -371,6 +379,8 @@ def test_result_schema_matches_the_corrected_contract():
         "secondary_source_index",
         "source_element_id",
     ]
+    after_primary_id = defs["RescueInsertion"]["properties"]["after_primary_id"]
+    assert {"maxLength": 256, "minLength": 1, "type": "string"} in after_primary_id["anyOf"]
     assert defs["JudgePrefilterPage"]["properties"]["reason"]["enum"] == [
         "divergent",
         "agree",
@@ -765,6 +775,23 @@ def test_table_select_carries_one_item_per_primary_table_with_its_page():
     ]
 
 
+def test_table_select_orders_tables_by_page_number():
+    """RV-04: contract section 2 requires page and reading order, not array order."""
+    page_two = {
+        "page_number": 2,
+        "primary_size": None,
+        "secondary_size": None,
+        "primary_elements": [
+            element("pt2", "second page table", element_type="table", table_ast=SIMPLE_TABLE)
+        ],
+        "secondary_elements": [],
+    }
+    page_one = _table_page(primary_table_ast=SIMPLE_TABLE, secondary=[])
+    result = execute(payload(request_for("table_select", [page_two, page_one]))).document
+    assert [item["page_number"] for item in result["tables"]] == [1, 2]
+    assert [item["primary_id"] for item in result["tables"]] == ["pt1", "pt2"]
+
+
 def test_table_select_rejects_an_index_that_is_not_a_page_table():
     parsed = FusionCompareRequestAdapter.validate_python(
         request_for(
@@ -1136,6 +1163,144 @@ def test_results_never_carry_mutation_or_adoption_fields():
     assert forbidden.isdisjoint(result)
 
 
+# --- RV-03: the Id fragment is enforced, not relaxed ------------------------------
+
+
+def test_empty_ids_are_rejected_everywhere_the_id_fragment_applies():
+    with pytest.raises(InvalidInputError):
+        execute(
+            payload(
+                request_for(
+                    "skeleton_order",
+                    [page(1, primary=[element("", "Alpha")], secondary=[])],
+                )
+            )
+        )
+    with pytest.raises(InvalidInputError):
+        execute(
+            payload(
+                request_for(
+                    "skeleton_order",
+                    [page(1, primary=[element("p1", "Alpha", parent_id="")], secondary=[])],
+                )
+            )
+        )
+
+    binding = ops.Binding(
+        request_fingerprint="sha256:" + "a" * 64,
+        input_digest="sha256:" + "a" * 64,
+        versions=ops.FusionVersions(
+            composition=COMPOSITION,
+            docstruct="0.6.0",
+            provider="1.1.0",
+            strategy="default/1",
+        ),
+    )
+    with pytest.raises(ValidationError):
+        ops.SkeletonOrderPage(
+            page_number=1,
+            status="confirmed",
+            ordered_ids=("",),
+            matched_count=1,
+            match_ratio=1.0,
+        )
+    with pytest.raises(ValidationError):
+        ops.RescueInsertion(after_primary_id="", secondary_source_index=0, source_element_id="d0")
+    with pytest.raises(ValidationError):
+        ops.RescueInsertion(after_primary_id=None, secondary_source_index=0, source_element_id="")
+    with pytest.raises(ValidationError):
+        ops.TableSelectItem(
+            page_number=1,
+            primary_id="",
+            matched_secondary_index=None,
+            primary_has_spans=False,
+            secondary_empty=False,
+            recommended_source="primary",
+            reason="no-secondary-table",
+        )
+    assert binding.versions.composition == COMPOSITION
+
+
+# --- RV-05: every invalid_input carries its reason --------------------------------
+
+
+@pytest.mark.parametrize(
+    ("body", "expected_reason"),
+    [
+        (b"not json", "malformed_json"),
+        (b'{"contract": "fusion-compare@1", "contract": "fusion-compare@1"}', "duplicate_json_key"),
+        (b'{"value": NaN}', "non_finite_number"),
+        (
+            b'{"pages": ' + b"[" * (MAX_JSON_DEPTH + 5) + b"]" * (MAX_JSON_DEPTH + 5) + b"}",
+            "json_too_deep",
+        ),
+        (b"{}", "schema_violation"),
+        (b'{"contract": "fusion-compare@1", "operation": "nope"}', "unknown_operation"),
+    ],
+)
+def test_every_parse_refusal_carries_its_reason(body: bytes, expected_reason: str):
+    with pytest.raises(InvalidInputError) as exc_info:
+        execute(body)
+    assert exc_info.value.http_status == 400
+    assert exc_info.value.details["reason"] == expected_reason
+
+
+def test_semantic_refusals_carry_their_reason():
+    cases: list[tuple[dict[str, Any], str]] = []
+
+    duplicate_page = request_for(
+        "skeleton_order",
+        [page(1, primary=[], secondary=[]), page(1, primary=[], secondary=[])],
+    )
+    cases.append((duplicate_page, "duplicate_page_number"))
+
+    duplicate_id = request_for(
+        "skeleton_order",
+        [page(1, primary=[element("dup", "a"), element("dup", "b")], secondary=[])],
+    )
+    cases.append((duplicate_id, "duplicate_element_id"))
+
+    misplaced_table_ast = request_for(
+        "table_select",
+        [page(1, primary=[element("p1", "text", table_ast=SIMPLE_TABLE)], secondary=[])],
+    )
+    cases.append((misplaced_table_ast, "table_ast_outside_table"))
+
+    unknown_operation = request_for("skeleton_order", [page(1, primary=[], secondary=[])])
+    unknown_operation["operation"] = "agreement_route"
+    cases.append((unknown_operation, "unknown_operation"))
+
+    unknown_strategy = request_for("skeleton_order", [page(1, primary=[], secondary=[])])
+    unknown_strategy["strategy"] = "tightened"
+    cases.append((unknown_strategy, "strategy_unsupported"))
+
+    wrong_digest = request_for(
+        "skeleton_order",
+        [page(1, primary=[], secondary=[])],
+        digest="sha256:" + "b" * 64,
+    )
+    cases.append((wrong_digest, "input_digest_mismatch"))
+
+    for body, expected_reason in cases:
+        with pytest.raises(InvalidInputError) as exc_info:
+            execute(payload(body))
+        assert exc_info.value.details["reason"] == expected_reason
+
+    with pytest.raises(InvalidInputError) as exc_info:
+        execute(
+            payload(request_for("skeleton_order", [page(1, primary=[], secondary=[])])),
+            parameters={"extra": True},
+        )
+    assert exc_info.value.details["reason"] == "parameters_not_accepted"
+
+    too_many_pages = request_for(
+        "skeleton_order", [page(index, primary=[], secondary=[]) for index in range(1, 2002)]
+    )
+    with pytest.raises(InvalidInputError) as exc_info:
+        execute(payload(too_many_pages))
+    assert exc_info.value.details["reason"] == "limit_exceeded"
+
+
 # --- typed error paths -----------------------------------------------------------
 
 
@@ -1192,22 +1357,28 @@ def test_table_ast_outside_a_table_is_invalid_input():
         execute(payload(req))
 
 
-def test_oversized_payload_is_upload_too_large():
-    oversized = payload(
+def _oversized_request() -> bytes:
+    return payload(
         request_for(
             "rescue_omitted",
-            [
-                page(
-                    1,
-                    primary=[],
-                    secondary=[element("d1", "a" * MAX_REQUEST_BYTES)],
-                )
-            ],
+            [page(1, primary=[], secondary=[element("d1", "a" * MAX_REQUEST_BYTES)])],
         )
     )
-    with pytest.raises(UploadTooLargeError) as exc_info:
+
+
+def test_request_byte_limit_is_invalid_input_with_a_reason():
+    """RV-01: contract section 7 puts "limite excedido" under invalid_input (400)."""
+    oversized = _oversized_request()
+    assert len(oversized) > MAX_REQUEST_BYTES
+    with pytest.raises(InvalidInputError) as exc_info:
         execute(oversized)
-    assert exc_info.value.http_status == 413
+    assert exc_info.value.http_status == 400
+    assert exc_info.value.code == "invalid_input"
+    assert exc_info.value.details == {
+        "reason": "limit_exceeded",
+        "limit": "request_bytes",
+        "max_bytes": MAX_REQUEST_BYTES,
+    }
 
 
 def test_duplicate_ids_and_page_numbers_are_invalid_input():
@@ -1318,6 +1489,148 @@ def test_cancellation_after_computation_prevents_storage_and_cache(monkeypatch):
         )
     store.put.assert_not_called()
     cache.put.assert_not_called()
+
+
+# --- RV-02: the accepted calibration is pinned and its boundaries load-bearing ----
+
+
+def test_accepted_calibration_values_are_pinned():
+    params = ops.STRATEGY_PARAMS["default"]
+    assert (
+        params.min_iou,
+        params.min_text_ratio,
+        params.min_skeleton_match,
+        params.min_contained_text,
+        params.max_ratio,
+    ) == (0.3, 0.8, 0.5, 8, 0.97)
+    assert ops.STRATEGY_VERSIONS == {"default": "1"}
+    assert ops.strategy_version("default") == "default/1"
+
+
+#: Two page texts whose normalized similarity sits on either side of 0.97: with
+#: one token replaced it is about 0.98, with two it is about 0.96.
+_JUDGE_BASE_TEXT = " ".join(f"w{index:03d}" for index in range(40))
+
+
+def _judge_variant(changed: int) -> str:
+    return " ".join("xxxx" if index < changed else f"w{index:03d}" for index in range(40))
+
+
+def test_judge_ratio_boundary_follows_the_calibrated_max_ratio():
+    from docstruct.fusion.judge import should_judge
+    from docstruct.fusion.page_select import page_norm, ratio
+
+    calm, edged = _judge_variant(1), _judge_variant(2)
+    calm_ratio = ratio(page_norm(_JUDGE_BASE_TEXT), page_norm(calm))
+    edged_ratio = ratio(page_norm(_JUDGE_BASE_TEXT), page_norm(edged))
+    # The fixtures must straddle the calibrated boundary, not sit far from it.
+    assert 0.97 <= calm_ratio < 0.99
+    assert 0.94 < edged_ratio < 0.97
+
+    def reason_for(secondary_text: str) -> tuple[bool, str]:
+        page_result = execute(
+            payload(
+                request_for(
+                    "judge_prefilter",
+                    [_judge_page(_JUDGE_BASE_TEXT, secondary_text)],
+                )
+            )
+        ).document["pages"][0]
+        return page_result["should_judge"], page_result["reason"]
+
+    assert reason_for(calm) == (False, "agree")
+    assert reason_for(edged) == (True, "divergent")
+    # Reproducible parity with the library decision the Core uses.
+    assert should_judge(_JUDGE_BASE_TEXT, calm, 0.97) is False
+    assert should_judge(_JUDGE_BASE_TEXT, edged, 0.97) is True
+
+
+def test_iou_threshold_boundary_follows_the_calibrated_min_iou():
+    def matched_count(overlap: float) -> int:
+        pages = [
+            page(
+                1,
+                # Different texts, so only the position can pair them.
+                primary=[element("p0", "primary block alpha", bbox=box(0, 0, 10, 10))],
+                secondary=[
+                    element(
+                        "s0",
+                        "secondary omega block",
+                        bbox=box(0, 10 - overlap, 10, 20 - overlap),
+                    )
+                ],
+                primary_size=STANDARD_SIZE,
+                secondary_size=STANDARD_SIZE,
+            )
+        ]
+        return execute(payload(request_for("skeleton_order", pages))).document["pages"][0][
+            "matched_count"
+        ]
+
+    assert matched_count(4.85) == 1  # IoU 0.32, just above 0.3
+    assert matched_count(4.375) == 0  # IoU 0.28, just below 0.3
+
+
+def test_text_similarity_threshold_boundary_follows_the_calibrated_min_text_ratio():
+    def matched_count(candidate_text: str) -> int:
+        pages = [
+            page(
+                1,
+                primary=[element("p0", "abcdefghij")],
+                secondary=[element("s0", candidate_text)],
+            )
+        ]
+        return execute(payload(request_for("skeleton_order", pages))).document["pages"][0][
+            "matched_count"
+        ]
+
+    assert matched_count("abcdefghXX") == 1  # similarity 0.80, exactly the threshold
+    assert matched_count("abcdefgXXX") == 0  # similarity 0.70, below it
+
+
+def test_skeleton_match_threshold_boundary_follows_the_calibrated_min():
+    def status(matched: int, total: int) -> str:
+        primary = [
+            element(f"p{index}", f"Shared block {index}" if index < matched else f"Unique {index}")
+            for index in range(total)
+        ]
+        secondary = [
+            element(f"s{index}", f"Shared block {index}" if index < matched else f"Other {index}")
+            for index in range(total)
+        ]
+        pages = [
+            page(
+                1,
+                primary=primary,
+                secondary=secondary,
+                primary_size=STANDARD_SIZE,
+                secondary_size=STANDARD_SIZE,
+            )
+        ]
+        return execute(payload(request_for("skeleton_order", pages))).document["pages"][0]["status"]
+
+    assert status(1, 2) == "confirmed"  # ratio 0.5, exactly the threshold
+    assert status(2, 5) == "insufficient_match"  # ratio 0.4, below it
+
+
+def test_contained_text_threshold_boundary_follows_the_calibrated_min():
+    def insertions(page_text: str, donor_text: str) -> list[dict[str, Any]]:
+        pages = [
+            page(
+                1,
+                primary=[element("p0", page_text)],
+                secondary=[element("d0", donor_text)],
+            )
+        ]
+        return execute(payload(request_for("rescue_omitted", pages))).document["pages"][0][
+            "insertions"
+        ]
+
+    # Embedded in a longer run, so only the length threshold can see it.
+    assert insertions("page text xxabcdefghyy continues", "abcdefgh") == []
+    assert insertions("page text xxabcdefgyy continues", "abcdefg") == [
+        {"after_primary_id": None, "secondary_source_index": 0, "source_element_id": "d0"}
+    ]
 
 
 # --- idempotency, determinism and version-based cache invalidation ----------------
@@ -1474,6 +1787,43 @@ def test_reported_versions_carry_both_compositions_and_the_strategy_revision():
     assert reported["fusion_compare_composition"] == COMPOSITION
     assert reported["fusion_compare_strategy"] == "default/1"
     assert reported["docstruct"] == importlib.metadata.version("acessilia-docstruct")
+
+
+# --- RV-01: the byte limit is the capability's contract, not the HTTP layer -------
+
+
+def test_rest_returns_the_contracted_invalid_input_for_the_byte_limit(monkeypatch):
+    """The 12 MiB boundary is refused inside the capability, not by the server.
+
+    The server-wide boundary is a different one: ``api/rest.py`` caps uploads at
+    ``MAX_UPLOAD_BYTES`` (200 MiB) and ``UploadLimitMiddleware`` at that plus a
+    megabyte, both above the capability's 12 MiB, so a request of 12 MiB + 1
+    reaches ``parse_fusion_compare_request`` and must come back as the contract's
+    ``invalid_input`` (400) with its reason.
+    """
+    from acessilia_toolbox.api.rest import MAX_UPLOAD_BYTES
+
+    oversized = _oversized_request()
+    assert MAX_REQUEST_BYTES < len(oversized) < MAX_UPLOAD_BYTES
+
+    monkeypatch.setattr("acessilia_toolbox.api.auth.TOOLBOX_API_KEY", "fusion-compare-test-key")
+    with TestClient(
+        create_app(
+            CapabilityRegistry.from_directory(ROOT / "capabilities"),
+            ProviderRegistry([descriptor()]),
+        )
+    ) as client:
+        response = client.post(
+            f"/v1/capabilities/{COMPARE_CAPABILITY}:execute",
+            files={"file": ("fusion.json", oversized, "application/json")},
+            headers={"Authorization": "Bearer fusion-compare-test-key"},
+            data={"version": "1", "provider": "docstruct-fusion"},
+        )
+    assert response.status_code == 400, response.text
+    body = response.json()
+    assert body["code"] == "invalid_input"
+    assert body["details"]["reason"] == "limit_exceeded"
+    assert body["details"]["limit"] == "request_bytes"
 
 
 # --- authenticated REST dispatch and typed error boundary -------------------------

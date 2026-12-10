@@ -245,9 +245,32 @@ before execution.
 | execution budget (60 s) exceeded | `provider_timeout` (504) |
 | cancellation | `operation_cancelled` (409) |
 
-Cancellation is generic in `CapabilityExecutor`; the contract is all-or-nothing
-and adopts no partial result. A request over the byte limit is
-`upload_too_large` (413).
+Every `invalid_input` carries a stable `reason` in its details, so a consumer can
+branch without parsing messages:
+
+| `reason` | Raised when |
+|---|---|
+| `malformed_json` | the body is not UTF-8 JSON, or carries an unpaired surrogate |
+| `duplicate_json_key` | a JSON object repeats a key |
+| `non_finite_number` | a number is `NaN` or `Infinity` |
+| `json_too_deep` | the JSON nesting exceeds depth 32 |
+| `limit_exceeded` | more than 12 MiB of request, more than 2,000 elements per side, more than 2,000 pages, or a value over its length cap |
+| `schema_violation` | any other shape violation: type, enum, missing or extra property, too short a value |
+| `unknown_operation` | `operation` is not one of the four published values |
+| `duplicate_page_number` | two entries share a `page_number` |
+| `duplicate_element_id` | two elements of the same side share an `id` |
+| `table_ast_outside_table` | `table_ast` on an element that is not a `table` |
+| `strategy_unsupported` | `strategy` is not a calibrated name |
+| `input_digest_mismatch` | `context.input_digest` does not match the `pages` sent |
+| `parameters_not_accepted` | execution parameters were supplied |
+
+The request byte limit is `invalid_input` (400) with
+`reason="limit_exceeded"`, `limit="request_bytes"` and `max_bytes` in the
+details — not the `upload_too_large` (413) of the server-wide upload boundary,
+which sits at 200 MiB (`api/rest.py`) plus one megabyte in the body-limit
+middleware and is far above this capability's 12 MiB. Cancellation is generic in
+`CapabilityExecutor`; the contract is all-or-nothing and adopts no partial
+result.
 
 ## Published schema representation
 

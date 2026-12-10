@@ -81,7 +81,15 @@ from docstruct.fusion.similarity import Box, is_duplicate, ordered_box, pair_blo
 from docstruct.fusion.skeleton import skeleton_reading_order
 from docstruct.geometry import OrientedBox
 from docstruct.tables.ast import analyze_table_complexity
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from acessilia_toolbox.core.errors import (
     InvalidInputError,
@@ -108,6 +116,9 @@ MAX_EXECUTION_SECONDS = 60.0
 
 OperationName = Literal["skeleton_order", "table_select", "rescue_omitted", "judge_prefilter"]
 CoordOrigin = Literal["TOPLEFT", "BOTTOMLEFT", "UNKNOWN"]
+#: The approved ``Id`` fragment: 1 to 256 characters, everywhere an id travels.
+Id = Annotated[str, Field(min_length=1, max_length=MAX_ID_LENGTH)]
+
 ElementType = Literal[
     "title",
     "heading",
@@ -216,6 +227,72 @@ def pages_digest(pages: Any) -> str:
     return digest(pages)
 
 
+#: Stable ``reason`` values carried in ``details`` by every ``invalid_input``
+#: the contract names (section 7). They are part of the published error surface:
+#: a consumer may branch on them, so they change only with the contract.
+InvalidReason = Literal[
+    "malformed_json",
+    "duplicate_json_key",
+    "non_finite_number",
+    "json_too_deep",
+    "limit_exceeded",
+    "schema_violation",
+    "unknown_operation",
+    "duplicate_page_number",
+    "duplicate_element_id",
+    "table_ast_outside_table",
+    "strategy_unsupported",
+    "input_digest_mismatch",
+    "parameters_not_accepted",
+]
+
+#: Errors this module raises itself, matched on the message it owns, so a
+#: semantic violation reports its own reason instead of a generic one.
+_SEMANTIC_ERROR_REASONS: tuple[tuple[str, InvalidReason], ...] = (
+    ("page_number values must be unique", "duplicate_page_number"),
+    ("primary element ids must be unique", "duplicate_element_id"),
+    ("secondary element ids must be unique", "duplicate_element_id"),
+    ("total primary elements exceeds", "limit_exceeded"),
+    ("total secondary elements exceeds", "limit_exceeded"),
+    ("table_ast is only meaningful", "table_ast_outside_table"),
+    ("too many targets/results", "limit_exceeded"),
+)
+
+#: Pydantic error kinds that are a size limit, not a shape violation.
+_LIMIT_ERROR_TYPES = frozenset({"too_long", "string_too_long"})
+
+
+def invalid_reason_for(error: Mapping[str, Any]) -> InvalidReason:
+    """Classify one Pydantic error into the contract's invalid-input reason."""
+    cause = (error.get("ctx") or {}).get("error")
+    if cause is not None:
+        message = str(cause)
+        for prefix, reason in _SEMANTIC_ERROR_REASONS:
+            if message.startswith(prefix):
+                return reason
+    kind = str(error.get("type") or "")
+    if kind in _LIMIT_ERROR_TYPES:
+        return "limit_exceeded"
+    if kind in ("literal_error", "enum") and "operation" in tuple(error.get("loc") or ()):
+        return "unknown_operation"
+    return "schema_violation"
+
+
+def validation_details(
+    error: ValidationError,
+) -> tuple[InvalidReason, list[dict[str, Any]]]:
+    """The reason of the first failure plus a bounded, value-free error summary."""
+    errors = error.errors(include_url=False)
+    summary = [
+        {
+            "loc": [str(part) for part in entry.get("loc") or ()],
+            "type": str(entry.get("type") or ""),
+        }
+        for entry in errors[:5]
+    ]
+    return invalid_reason_for(errors[0] if errors else {}), summary
+
+
 def _check_utf8(value: str | None) -> str | None:
     if value is not None:
         # JSON can escape unpaired surrogates, which have no UTF-8 identity.
@@ -271,10 +348,10 @@ class TableAst(FusionDTO):
 class Element(FusionDTO):
     """A page element as the four operations read it (A1 strict projection)."""
 
-    id: str = Field(min_length=1, max_length=MAX_ID_LENGTH)
+    id: Id
     type: ElementType
     text: str | None
-    parent_id: str | None = Field(default=None, max_length=MAX_ID_LENGTH)
+    parent_id: Id | None = None
     bbox: BoundingBox | None = None
     table_ast: TableAst | None = None
 
@@ -375,7 +452,7 @@ class Binding(FusionDTO):
 class SkeletonOrderPage(FusionDTO):
     page_number: int = Field(ge=1)
     status: SkeletonOrderStatus
-    ordered_ids: tuple[str, ...] = Field(max_length=MAX_ELEMENTS_PER_SIDE)
+    ordered_ids: tuple[Id, ...] = Field(max_length=MAX_ELEMENTS_PER_SIDE)
     matched_count: int = Field(ge=0)
     match_ratio: float = Field(ge=0.0, le=1.0)
 
@@ -400,7 +477,7 @@ class SkeletonOrderResult(FusionDTO):
 
 class TableSelectItem(FusionDTO):
     page_number: int = Field(ge=1)
-    primary_id: str = Field(min_length=1, max_length=MAX_ID_LENGTH)
+    primary_id: Id
     matched_secondary_index: int | None = Field(ge=0)
     primary_has_spans: bool
     secondary_empty: bool
@@ -428,9 +505,9 @@ class TableSelectResult(FusionDTO):
 
 
 class RescueInsertion(FusionDTO):
-    after_primary_id: str | None = Field(max_length=MAX_ID_LENGTH)
+    after_primary_id: Id | None
     secondary_source_index: int = Field(ge=0)
-    source_element_id: str = Field(min_length=1, max_length=MAX_ID_LENGTH)
+    source_element_id: Id
 
 
 class RescuePageResult(FusionDTO):
@@ -727,7 +804,9 @@ def _run_skeleton_order(
 
 def _run_table_select(request: FusionCompareRequest, params: StrategyParams) -> TableSelectResult:
     tables: list[TableSelectItem] = []
-    for page in request.pages:
+    # Contract section 2: one item per primary table, in page and reading order,
+    # so the array is ordered by page number rather than by array position.
+    for page in sorted(request.pages, key=lambda item: item.page_number):
         secondary = page.secondary_elements
         table_positions = [
             index for index, element in enumerate(secondary) if element.type == "table"
@@ -891,7 +970,11 @@ def compare_fusion(request: FusionCompareRequest) -> FusionCompareResult:
         return _run_rescue_omitted(request, params)
     if request.operation == "judge_prefilter":
         return _run_judge_prefilter(request, params)
-    raise InvalidInputError(f"unsupported fusion-compare operation: {request.operation!r}")
+    raise InvalidInputError(
+        f"unsupported fusion-compare operation: {request.operation!r}",
+        reason="unknown_operation",
+        operation=request.operation,
+    )
 
 
 __all__ = [
@@ -921,6 +1004,8 @@ __all__ = [
     "FusionCompareResultAdapter",
     "FusionDTO",
     "FusionVersions",
+    "Id",
+    "InvalidReason",
     "JudgePrefilterPage",
     "JudgePrefilterReason",
     "JudgePrefilterResult",
@@ -940,8 +1025,10 @@ __all__ = [
     "TableSelectReason",
     "TableSelectResult",
     "compare_fusion",
+    "invalid_reason_for",
     "pages_digest",
     "require_docstruct_pin",
     "require_supported_strategy",
     "strategy_version",
+    "validation_details",
 ]

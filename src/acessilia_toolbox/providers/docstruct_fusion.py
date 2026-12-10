@@ -33,6 +33,8 @@ from importlib.metadata import version
 from time import perf_counter
 from typing import Any
 
+from pydantic import ValidationError
+
 from acessilia_toolbox import __version__ as toolbox_version
 from acessilia_toolbox.core.errors import (
     InvalidInputError,
@@ -40,7 +42,6 @@ from acessilia_toolbox.core.errors import (
     ProviderTimeoutError,
     ToolboxError,
     UnsupportedMediaTypeError,
-    UploadTooLargeError,
 )
 from acessilia_toolbox.core.fingerprint import canonical_json
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
@@ -65,6 +66,7 @@ from acessilia_toolbox.operations.fusion_compare import (
     require_docstruct_pin,
     require_supported_strategy,
     strategy_version,
+    validation_details,
 )
 
 CAPABILITY = "document.fusion.candidate"
@@ -75,17 +77,25 @@ VERSION = PROVIDER_VERSION
 DOCSTRUCT_VERSION = version("acessilia-docstruct")
 
 
+class _DuplicateJSONKeyError(ValueError):
+    """A JSON object repeated a key; each invalid-input class reports its own reason."""
+
+
+class _NonFiniteJSONConstantError(ValueError):
+    """A JSON body carried NaN or Infinity."""
+
+
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError("duplicate JSON object key")
+            raise _DuplicateJSONKeyError("duplicate JSON object key")
         result[key] = value
     return result
 
 
 def _reject_constant(value: str) -> None:
-    raise ValueError("non-finite JSON constant")
+    raise _NonFiniteJSONConstantError("non-finite JSON constant")
 
 
 def _check_depth(value: Any, depth: int = 0) -> None:
@@ -100,10 +110,18 @@ def _check_depth(value: Any, depth: int = 0) -> None:
 
 
 def parse_fusion_compare_request(payload: bytes) -> FusionCompareRequest:
-    """Decode, bound, bind and strictly validate a UTF-8 JSON compare request."""
+    """Decode, bound, bind and strictly validate a UTF-8 JSON compare request.
+
+    Every refusal is the contract's ``invalid_input`` (400) with a stable
+    ``reason`` in the details, including the request byte limit: section 7
+    places "limite excedido" under ``InvalidInputError``, not under the
+    server-wide ``upload_too_large`` boundary.
+    """
     if len(payload) > MAX_REQUEST_BYTES:
-        raise UploadTooLargeError(
+        raise InvalidInputError(
             f"fusion compare input exceeds {MAX_REQUEST_BYTES} bytes",
+            reason="limit_exceeded",
+            limit="request_bytes",
             max_bytes=MAX_REQUEST_BYTES,
         )
     try:
@@ -112,16 +130,35 @@ def parse_fusion_compare_request(payload: bytes) -> FusionCompareRequest:
             object_pairs_hook=_unique_object,
             parse_constant=_reject_constant,
         )
+    except _DuplicateJSONKeyError as exc:
+        raise InvalidInputError(
+            "invalid fusion-compare request", reason="duplicate_json_key"
+        ) from exc
+    except _NonFiniteJSONConstantError as exc:
+        raise InvalidInputError(
+            "invalid fusion-compare request", reason="non_finite_number"
+        ) from exc
+    except (ValueError, UnicodeError, RecursionError) as exc:
+        raise InvalidInputError("invalid fusion-compare request", reason="malformed_json") from exc
+
+    try:
         _check_depth(raw)
+    except ValueError as exc:
+        raise InvalidInputError("invalid fusion-compare request", reason="json_too_deep") from exc
+
+    try:
         # Rejects non-finite numbers and unpaired surrogates before validation.
         canonical_json(raw, allow_nan=False).encode("utf-8")
-    except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
-        raise InvalidInputError("invalid fusion-compare request") from exc
+    except (TypeError, ValueError, UnicodeError) as exc:
+        raise InvalidInputError("invalid fusion-compare request", reason="malformed_json") from exc
 
     try:
         request = FusionCompareRequestAdapter.validate_python(raw)
-    except ValueError as exc:
-        raise InvalidInputError("invalid fusion-compare request") from exc
+    except ValidationError as exc:
+        reason, errors = validation_details(exc)
+        raise InvalidInputError(
+            "invalid fusion-compare request", reason=reason, errors=errors
+        ) from exc
 
     require_supported_strategy(request.strategy)
     if pages_digest(raw.get("pages")) != request.context.input_digest:
@@ -200,7 +237,10 @@ class DocstructFusionProvider:
         if media_type != "application/json":
             raise UnsupportedMediaTypeError("fusion-compare requires application/json")
         if parameters:
-            raise InvalidInputError("fusion-compare accepts no execution parameters")
+            raise InvalidInputError(
+                "fusion-compare accepts no execution parameters",
+                reason="parameters_not_accepted",
+            )
 
         require_docstruct_pin()
         started_at = datetime.now(UTC)

@@ -139,6 +139,7 @@
           "anyOf": [
             {
               "maxLength": 256,
+              "minLength": 1,
               "type": "string"
             },
             {
@@ -250,6 +251,8 @@
         },
         "ordered_ids": {
           "items": {
+            "maxLength": 256,
+            "minLength": 1,
             "type": "string"
           },
           "maxItems": 2000,
