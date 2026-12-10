@@ -609,8 +609,10 @@ Validators receive bytes. A streamed upload is materialized within
 The configuration is refused at startup when a declared capability has a
 configured provider whose adapter registers no validator, or when a cacheable
 capability takes an `artifact/<name>-request@N` input without declaring the
-flag. The executor refuses the same gap at run time for adapters built by other
-factories. Every cacheable capability is also classified in
+flag. It is also refused when a configured provider's adapter has
+`supports_streaming_input` and registers a validator for a capability version it
+serves, whether or not the manifest declares the flag. The executor refuses both
+at run time for adapters built by other factories. Every cacheable capability is also classified in
 `tests/unit/test_pre_cache_validation.py`, so a new one fails the tests until
 someone decides.
 

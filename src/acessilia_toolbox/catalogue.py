@@ -35,7 +35,9 @@ The same check covers pre-cache input validation (#302): a capability version
 that declares ``execution.pre_cache_validation`` needs a registered validator in
 every configured provider's adapter, and a cacheable version taking a strict
 request contract (``artifact/<name>-request@N``) must declare it, so the rule
-cannot become optional by omission.
+cannot become optional by omission. Whether or not it is declared, a configured
+provider's adapter that takes streaming input must not register a validator for a
+version it serves: streamed input cannot be validated before the cache (#306).
 """
 
 from __future__ import annotations
@@ -118,7 +120,8 @@ def catalogue_violations(
 def validation_coverage_violations(
     capabilities: CapabilityRegistry, providers: ProviderRegistry
 ) -> list[str]:
-    """Every capability version whose pre-cache validation is not covered (#302).
+    """Every capability version whose pre-cache validation is not covered (#302)
+    or is registered by an adapter that cannot run it (#306).
 
     A provider id without an adapter in ``ADAPTERS`` is skipped: it cannot be
     executed with them, and the executor refuses any adapter that lacks the
@@ -126,19 +129,28 @@ def validation_coverage_violations(
     """
     violations: list[str] = []
     for manifest in capabilities.manifests():
-        if not manifest.execution.pre_cache_validation:
-            schema = manifest.input.schema_ref
-            if manifest.execution.cacheable and _STRICT_REQUEST_SCHEMA.fullmatch(schema):
-                violations.append(
-                    f"{manifest.key} is cacheable and takes the strict request contract "
-                    f"{schema}: it must declare execution.pre_cache_validation"
-                )
-            continue
+        declared = manifest.execution.pre_cache_validation
+        schema = manifest.input.schema_ref
+        if (
+            not declared
+            and manifest.execution.cacheable
+            and _STRICT_REQUEST_SCHEMA.fullmatch(schema)
+        ):
+            violations.append(
+                f"{manifest.key} is cacheable and takes the strict request contract "
+                f"{schema}: it must declare execution.pre_cache_validation"
+            )
         for descriptor in providers.for_capability(manifest.id):
             adapter = ADAPTERS.get(descriptor.id)
             if adapter is None:
                 continue
-            if not registers_validator(adapter, manifest):
+            registered = registers_validator(adapter, manifest)
+            if registered and getattr(adapter, "supports_streaming_input", False):
+                violations.append(
+                    f"{manifest.key}: provider {descriptor.id} registers a pre-cache "
+                    "validator but takes streaming input, which is not supported"
+                )
+            elif declared and not registered:
                 violations.append(
                     f"{manifest.key} requires pre-cache validation and provider "
                     f"{descriptor.id} registers no validator for it"
@@ -147,8 +159,9 @@ def validation_coverage_violations(
 
 
 def check_catalogue(capabilities: CapabilityRegistry, providers: ProviderRegistry) -> None:
-    """Refuse a catalogue whose provider versions disagree (#190) or that leaves
-    required pre-cache validation uncovered (#302).
+    """Refuse a catalogue whose provider versions disagree (#190), that leaves
+    required pre-cache validation uncovered (#302) or that registers a validator
+    on a streaming-input adapter (#306).
     """
     violations = catalogue_violations(capabilities, providers)
     if violations:

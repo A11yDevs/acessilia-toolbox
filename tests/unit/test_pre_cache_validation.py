@@ -580,12 +580,70 @@ def test_a_validator_that_returns_nothing_is_a_configuration_error():
     assert cache.reads == []
 
 
-def test_a_streaming_adapter_cannot_register_a_validator():
-    class Streaming(ValidatingAdapter):
-        supports_streaming_input = True
+class StreamingValidatingAdapter(ValidatingAdapter):
+    supports_streaming_input = True
 
+
+class StreamingPlainAdapter(PlainAdapter):
+    supports_streaming_input = True
+
+
+def test_a_streaming_adapter_cannot_register_a_validator():
+    """Adapters from other factories are still refused at execution."""
     with pytest.raises(ConfigurationError, match="streamed input is not supported"):
-        _echo(_stub_executor(Streaming, MemoryCache()))
+        _echo(_stub_executor(StreamingValidatingAdapter, MemoryCache()))
+
+
+def _stub_providers(
+    monkeypatch: pytest.MonkeyPatch, **adapters: type[PlainAdapter]
+) -> ProviderRegistry:
+    for name, adapter in adapters.items():
+        monkeypatch.setitem(ADAPTERS, name, adapter)
+    monkeypatch.setenv("TOOLBOX_ALLOW_UNAUTHENTICATED", "1")
+    return ProviderRegistry(
+        [
+            ProviderDescriptor(id=name, version="1", capabilities=["demo.echo"])
+            for name in adapters
+        ]
+    )
+
+
+@pytest.mark.parametrize("required", [True, False], ids=["declared", "undeclared"])
+@pytest.mark.parametrize("start", [check_catalogue, create_app])
+def test_a_streaming_adapter_with_a_validator_does_not_start(
+    monkeypatch, start: Callable[..., object], required: bool
+):
+    """Startup itself fails, so there is no application to send a request to."""
+    providers = _stub_providers(
+        monkeypatch, first=StreamingValidatingAdapter, second=ValidatingAdapter
+    )
+
+    with pytest.raises(ConfigurationError) as refused:
+        start(_manifest(required=required), providers)
+
+    assert str(refused.value).endswith(
+        "demo.echo@1: provider first registers a pre-cache validator "
+        "but takes streaming input, which is not supported"
+    )
+    assert "second" not in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("adapter", "required"),
+    [
+        (ValidatingAdapter, True),
+        (ValidatingAdapter, False),
+        (PlainAdapter, False),
+        (StreamingPlainAdapter, False),
+    ],
+)
+def test_a_compatible_adapter_starts(
+    monkeypatch, adapter: type[PlainAdapter], required: bool
+):
+    providers = _stub_providers(monkeypatch, first=adapter)
+
+    check_catalogue(_manifest(required=required), providers)
+    create_app(_manifest(required=required), providers)
 
 
 # --- errors and cancellation ----------------------------------------------------
