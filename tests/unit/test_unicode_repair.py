@@ -9,6 +9,7 @@ import importlib.metadata
 import importlib.util
 import json
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock
 
 import jsonschema
@@ -25,7 +26,9 @@ from acessilia_toolbox.core.errors import (
     UnsupportedMediaTypeError,
     UploadTooLargeError,
 )
+from acessilia_toolbox.core.executor import CapabilityExecutor
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
+from acessilia_toolbox.core.result_builder import CapabilityResult
 from acessilia_toolbox.operations.unicode_repair import (
     MAX_ELEMENTS,
     MAX_REQUEST_BYTES,
@@ -751,7 +754,8 @@ def test_over_deep_table_ast_is_invalid_input_before_the_algorithm(monkeypatch, 
     monkeypatch.setattr(docstruct_text, "repair_unicode", algorithm)
     monkeypatch.setattr("acessilia_toolbox.api.auth.TOOLBOX_API_KEY", "unicode-repair-test-key")
     data = nested_table_payload(depth, shape)
-    with pytest.raises(InvalidInputError):
+    reason = "table_ast exceeds 64 container levels"
+    with pytest.raises(InvalidInputError, match=reason):
         execute(data)
     with TestClient(
         create_app(
@@ -766,4 +770,72 @@ def test_over_deep_table_ast_is_invalid_input_before_the_algorithm(monkeypatch, 
         )
     assert response.status_code == 400, response.text
     assert response.json()["code"] == "invalid_input"
+    assert response.json()["message"] == f"invalid unicode-repair request: {reason}"
+    assert response.json()["details"] == {"reason": "depth"}
     algorithm.assert_not_called()
+
+
+class MemoryExecutionCache:
+    """Dict-backed ``ExecutionCache`` that records the keys it was asked for."""
+
+    def __init__(self) -> None:
+        self.entries: dict[str, dict[str, Any]] = {}
+        self.reads: list[str] = []
+
+    def get(self, key: str) -> dict[str, Any] | None:
+        self.reads.append(key)
+        return self.entries.get(key)
+
+    def put(self, key: str, value: dict[str, Any]) -> None:
+        self.entries[key] = value
+
+
+def execute_capability(data: bytes, cache: MemoryExecutionCache) -> CapabilityResult:
+    """Run the capability through the real executor, as the REST route does."""
+    return CapabilityExecutor(
+        CapabilityRegistry.from_directory(ROOT / "capabilities"),
+        ProviderRegistry.from_file(ROOT / "providers-config.yaml"),
+        create_adapter,
+        cache=cache,
+    ).execute(
+        CAPABILITY, data, filename="batch.json", media_type="application/json"
+    )
+
+
+@pytest.mark.parametrize("depth", [MAX_TABLE_AST_DEPTH + 1, 200])
+def test_an_over_deep_payload_is_served_from_a_warm_cache_entry(monkeypatch, depth):
+    """DEFECT, reported against #294: a cache hit is not re-validated.
+
+    Depth validation lives in ``UnicodeRepairRequest``, which the adapter parses
+    only after ``CapabilityExecutor`` has read the cache, so a warm entry is
+    served for exactly the payloads the limit is meant to reject. The entry is
+    reachable because a build that predates the limit accepted the payload and
+    wrote it under an unchanged cache key (the provider version stays 1.1.0),
+    and the published Redis cache keeps entries for seven days by default.
+
+    The window starts at the limit and ends where such a build exhausted its own
+    ``deepcopy`` recursion, measured here at about 250 levels; deeper payloads
+    were never cacheable, which is the 502 this issue started from.
+
+    This test pins the current ordering, which ``docs/unicode-repair.md`` states.
+    If validation moves ahead of the cache read, invert it to expect the 400.
+    """
+    data = nested_table_payload(depth, "objects")
+    with pytest.raises(ValidationError, match="exceeds 64 container levels"):
+        UnicodeRepairRequest.model_validate(json.loads(data))
+    cache = MemoryExecutionCache()
+
+    with monkeypatch.context() as build_without_the_limit:
+        # A build without the limit accepted this payload and cached its result.
+        build_without_the_limit.setattr(
+            "acessilia_toolbox.operations.unicode_repair.MAX_TABLE_AST_DEPTH", 10**6
+        )
+        cold = execute_capability(data, cache)
+    assert cold.provenance.cache_hit is False
+    assert list(cache.entries) == cache.reads  # written under the read key
+
+    # The limit is back, the payload is over it, and the warm entry is served.
+    warm = execute_capability(data, cache)
+    assert warm.provenance.cache_hit is True
+    assert cache.reads == [cache.reads[0], cache.reads[0]]
+    assert warm.document == cold.document

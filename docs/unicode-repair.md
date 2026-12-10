@@ -102,7 +102,16 @@ python scripts/derive_providers_config.py --check
 - `table_ast` nests at most **64 object/array containers** on any path, the
   `table_ast` object itself being level 1; an empty innermost container
   counts. Deeper input is rejected during request validation with
-  `invalid_input` (400), in both modes, before the algorithm runs.
+  `invalid_input` (400), reason `depth`, in both modes, before the algorithm
+  runs.
+- That rejection is not repeated on a cache hit, because the depth check lives
+  in the request DTO the adapter parses only after the executor has read the
+  cache. An entry written for the same input by a build that predates the limit
+  therefore keeps being served, up to the cache's TTL (seven days by default),
+  because the provider version — which is part of the cache key — is unchanged.
+  Bumping it invalidates exactly those entries; the bump is a maintainer
+  decision. A cache hit is an accepted-result replay, never a new execution:
+  the deeper inputs that build could not compute were never cached.
 - The adapter parsing/computation budget/hint is **5 seconds**, or a lower
   provider timeout, following the same budget/admission model as
   `document.text.normalize@1`.

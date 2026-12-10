@@ -61,6 +61,7 @@ MAX_ELEMENTS = 2_000
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
 MAX_TEXT_LENGTH = MAX_REQUEST_BYTES
 MAX_TABLE_AST_DEPTH = 64  # Object/array containers, including the table_ast object.
+TABLE_AST_DEPTH_ERROR = f"table_ast exceeds {MAX_TABLE_AST_DEPTH} container levels"
 
 BlockType = Literal["prose", "heading", "table", "formula", "other"]
 RepairMode = Literal["detect", "repair"]
@@ -101,7 +102,7 @@ def _require_utf8(value: object) -> None:
             if key in ancestors or walked.get(key, 0) >= depth:
                 continue
             if depth > MAX_TABLE_AST_DEPTH:
-                raise ValueError(f"table_ast exceeds {MAX_TABLE_AST_DEPTH} container levels")
+                raise ValueError(TABLE_AST_DEPTH_ERROR)
             walked[key] = depth
             path.append(key)
             ancestors.add(key)
