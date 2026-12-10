@@ -99,6 +99,26 @@ def test_detect_mode_reports_evidence_without_editing_anything():
     assert result["document_evidence"]["elements_with_signal"] == 1
 
 
+def test_detect_mode_does_not_compose_a_detached_overlay():
+    # Same host and slash that mode="repair" composes into "h \u2260 0".
+    elements = [
+        prose("host", "h = 0", bbox=box(0, 0, 100, 20)),
+        {
+            "id": "slash",
+            "block_type": "other",
+            "page_number": 1,
+            "bbox": box(48, 2, 52, 18),
+            "text": "\u0338",
+        },
+    ]
+    result = execute(payload(elements, mode="detect")).document
+    assert result["overlays"] == []
+    host = next(item for item in result["results"] if item["id"] == "host")
+    assert host["text"] == "h = 0"
+    assert host["edited"] is False
+    assert host["negation_overlays_composed"] == 0
+
+
 # --- repair mode: direct text repair ---------------------------------------
 
 
@@ -138,7 +158,7 @@ def test_formula_and_other_block_types_are_never_direct_repair_targets():
 
 def test_table_repair_rewrites_cells_and_caption_without_mutating_the_input():
     table_ast = {
-        "caption": "Tı̇tulo",  # noqa: RUF001
+        "caption": "C\u00b4alculo",
         "header": [],
         "body": [{"cells": [{"text": "café", "rowspan": 1, "colspan": 1}]}],
         "footer": [],
@@ -149,6 +169,7 @@ def test_table_repair_rewrites_cells_and_caption_without_mutating_the_input():
     result = execute(payload([element])).document
     [item] = result["results"]
     assert item["table_ast"]["body"][0]["cells"][0]["text"] == "café"
+    assert item["table_ast"]["caption"] == "C\u00e1lculo"
     assert item["edited"] is True
     assert table_ast == before, "the request's table_ast must not be mutated"
 
@@ -317,6 +338,52 @@ def test_the_standalone_threshold_is_evaluated_document_wide():
     result = execute(payload(elements)).document
     assert result["document_evidence"]["spacing_word_internal"] == 5
     assert result["document_evidence"]["allow_standalone_applied"] is True
+
+
+@pytest.mark.parametrize(
+    ("override", "internal_cases", "repaired"),
+    [
+        (True, 0, True),
+        (None, 5, True),  # threshold met by other elements of the batch
+        (None, 4, False),  # one case below standalone_spacing_min
+        (False, 5, False),  # override wins over a met threshold
+    ],
+)
+def test_standalone_diacritic_is_rewritten_only_when_allowed(override, internal_cases, repaired):
+    source = "o sinal \u00b4 e"
+    elements = [prose("standalone", source)]
+    elements += [prose(f"w{i}", "C\u00b4alculo") for i in range(internal_cases)]
+    result = execute(
+        payload(elements, policy={**DEFAULT_POLICY, "allow_standalone_override": override})
+    ).document
+    item = result["results"][0]
+    assert item["text"] == ("o sinal \u00e9" if repaired else source)
+    assert item["rules"] == (["spacing-diacritic"] if repaired else [])
+    assert item["edited"] is repaired
+
+
+# --- legacy-TeX crase and split-ligature gating ------------------------------
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+@pytest.mark.parametrize(
+    ("source", "expected", "rule"),
+    [
+        ("` a medida", "\u00e0 medida", "grave-crase"),
+        ("fi ca", "fica", "split-ligature"),
+    ],
+)
+def test_legacy_tex_artifacts_follow_the_document_evidence(source, expected, rule, allowed):
+    result = execute(
+        payload(
+            [prose("e1", source)],
+            policy={**DEFAULT_POLICY, "allow_standalone_override": allowed},
+        )
+    ).document
+    [item] = result["results"]
+    assert item["text"] == (expected if allowed else source)
+    assert item["rules"] == ([rule] if allowed else [])
+    assert item["edited"] is allowed
 
 
 # --- DTO invariants and validated collections -------------------------------
