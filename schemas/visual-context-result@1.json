@@ -1,0 +1,271 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:a11y-devs:schema:visual-context-result:1.0.0",
+  "type": "object",
+  "$defs": {
+    "Binding": {
+      "additionalProperties": false,
+      "properties": {
+        "request_fingerprint": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Request Fingerprint",
+          "type": "string"
+        },
+        "input_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Input Digest",
+          "type": "string"
+        },
+        "versions": {
+          "$ref": "#/$defs/Versions"
+        }
+      },
+      "required": [
+        "request_fingerprint",
+        "input_digest",
+        "versions"
+      ],
+      "title": "Binding",
+      "type": "object"
+    },
+    "DeduplicateResult": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "visual-context@1",
+          "title": "Contract",
+          "type": "string"
+        },
+        "operation": {
+          "const": "deduplicate_description",
+          "title": "Operation",
+          "type": "string"
+        },
+        "binding": {
+          "$ref": "#/$defs/Binding"
+        },
+        "text": {
+          "maxLength": 100000,
+          "title": "Text",
+          "type": "string"
+        },
+        "deduplicated": {
+          "title": "Deduplicated",
+          "type": "boolean"
+        },
+        "is_confirmed_logo": {
+          "title": "Is Confirmed Logo",
+          "type": "boolean"
+        },
+        "scene_text_residue": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 5000,
+          "title": "Scene Text Residue",
+          "type": "array"
+        },
+        "repetition_collapsed": {
+          "title": "Repetition Collapsed",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "contract",
+        "operation",
+        "binding",
+        "text",
+        "deduplicated",
+        "is_confirmed_logo",
+        "scene_text_residue",
+        "repetition_collapsed"
+      ],
+      "title": "DeduplicateResult",
+      "type": "object"
+    },
+    "Ownership": {
+      "additionalProperties": false,
+      "properties": {
+        "element_id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Element Id",
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "document_text",
+            "scene_text",
+            "figure_label",
+            "caption",
+            "decorative",
+            "uncertain"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "owner_picture_id": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Owner Picture Id"
+        },
+        "confidence": {
+          "enum": [
+            0.5,
+            1.0
+          ],
+          "title": "Confidence",
+          "type": "number"
+        },
+        "reason": {
+          "enum": [
+            "slide_structure",
+            "caption_element",
+            "standalone_scene_ocr",
+            "contained_scene_fragment",
+            "ambiguous_contained_text",
+            "independent_content"
+          ],
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "element_id",
+        "role",
+        "owner_picture_id",
+        "confidence",
+        "reason"
+      ],
+      "title": "Ownership",
+      "type": "object"
+    },
+    "OwnershipResult": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "visual-context@1",
+          "title": "Contract",
+          "type": "string"
+        },
+        "operation": {
+          "const": "analyze_ownership",
+          "title": "Operation",
+          "type": "string"
+        },
+        "binding": {
+          "$ref": "#/$defs/Binding"
+        },
+        "ownership": {
+          "items": {
+            "$ref": "#/$defs/Ownership"
+          },
+          "maxItems": 20000,
+          "title": "Ownership",
+          "type": "array"
+        },
+        "picture_contexts": {
+          "items": {
+            "$ref": "#/$defs/PictureContext"
+          },
+          "maxItems": 20000,
+          "title": "Picture Contexts",
+          "type": "array"
+        }
+      },
+      "required": [
+        "contract",
+        "operation",
+        "binding",
+        "ownership",
+        "picture_contexts"
+      ],
+      "title": "OwnershipResult",
+      "type": "object"
+    },
+    "PictureContext": {
+      "additionalProperties": false,
+      "properties": {
+        "picture_id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Picture Id",
+          "type": "string"
+        },
+        "scene_text": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Scene Text",
+          "type": "array"
+        },
+        "surrounding_text": {
+          "items": {
+            "maxLength": 160,
+            "type": "string"
+          },
+          "maxItems": 6,
+          "title": "Surrounding Text",
+          "type": "array"
+        }
+      },
+      "required": [
+        "picture_id",
+        "scene_text",
+        "surrounding_text"
+      ],
+      "title": "PictureContext",
+      "type": "object"
+    },
+    "Versions": {
+      "additionalProperties": false,
+      "properties": {
+        "composition": {
+          "const": "visual-context/1.0.0",
+          "title": "Composition",
+          "type": "string"
+        },
+        "provider": {
+          "minLength": 1,
+          "title": "Provider",
+          "type": "string"
+        },
+        "docstruct": {
+          "minLength": 1,
+          "title": "Docstruct",
+          "type": "string"
+        }
+      },
+      "required": [
+        "composition",
+        "provider",
+        "docstruct"
+      ],
+      "title": "Versions",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "analyze_ownership": "#/$defs/OwnershipResult",
+      "deduplicate_description": "#/$defs/DeduplicateResult"
+    },
+    "propertyName": "operation"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/OwnershipResult"
+    },
+    {
+      "$ref": "#/$defs/DeduplicateResult"
+    }
+  ]
+}

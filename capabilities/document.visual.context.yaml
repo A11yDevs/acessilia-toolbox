@@ -1,0 +1,51 @@
+id: document.visual.context
+version: 1
+description: >-
+  Execute one deterministic visual-text operation, discriminated by the
+  ``operation`` field: ``analyze_ownership`` (the semantic role of every
+  non-picture element and the text around and inside each picture) or
+  ``deduplicate_description`` (optional collapse of degenerate repetition,
+  removal of sentences that only re-transcribe surrounding text, logo
+  confirmation and the scene-text residue). The capability returns evidence
+  only: it never mutates elements, calls a model or decides what the caller
+  adopts (A11yDevs/acessilia#1135). ``collapse_repetition`` is opt-in (send
+  ``false`` unless needed); when ``true``, ``description`` plus every
+  ``scene_text`` and ``surrounding_text`` entry may total 6000 characters,
+  else ``invalid_input``. That bound comes from the measured cost curve
+  (``python scripts/measure_collapse_cost.py``): the slowest input shape found at
+  the limit takes 13.58 s of wall clock, and widening it by the 1.81 times spread
+  the same run showed stays inside the 30 s budget, which 7000 and 8000 characters
+  do not. Two reservations are public here. First, the 30 s execution limit is a
+  calibration for an uninterruptible call, ratified by the maintainer on 2026-12-10
+  together with the calibration framing and with the fact that the boundary between
+  6000 and 7000 characters is not established by measurement; a hard wall-clock
+  guarantee is deferred future work needing an interruptible or cheaper
+  ``collapse`` in docstruct or a bound on tokens instead of characters. Second, a
+  slower host can still return ``provider_timeout``, so a caller must split longer
+  inputs or send ``false``.
+
+input:
+  schema: artifact/visual-context-request@1
+  media_types:
+    - application/json
+
+output:
+  schema: artifact/visual-context-result@1
+  media_types:
+    - application/json
+
+execution:
+  deterministic: true
+  idempotent: true
+  cacheable: true
+  timeout_hint_seconds: 30
+
+semantics:
+  requires:
+    - structured
+  produces:
+    - visual_context_analyzed
+
+providers:
+  - id: docstruct-visual
+    version: "1.0.0+"
