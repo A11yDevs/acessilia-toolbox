@@ -17,7 +17,7 @@ from acessilia_toolbox.core.artifact import (
     require_store,
     shards,
 )
-from acessilia_toolbox.core.capability import CapabilityRegistry
+from acessilia_toolbox.core.capability import CapabilityManifest, CapabilityRegistry
 from acessilia_toolbox.core.dispatch import AdapterFactory, invoke_provider, resolve_provider
 from acessilia_toolbox.core.errors import (
     ConfigurationError,
@@ -31,7 +31,7 @@ from acessilia_toolbox.core.input_memory import check_in_memory_size, read_in_me
 from acessilia_toolbox.core.loggers import EXECUTOR_LOGGER
 from acessilia_toolbox.core.operations import CancellableOperation, ensure_not_cancelled
 from acessilia_toolbox.core.output_validation import OutputValidator
-from acessilia_toolbox.core.provider import ProviderRegistry
+from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
 from acessilia_toolbox.core.request_validation import validate_input
 from acessilia_toolbox.core.result_builder import CapabilityResult, build_result
 from acessilia_toolbox.core.version_constraints import (
@@ -62,6 +62,13 @@ class CapabilityExecutor:
         self.output_validation = (
             output_validation if output_validation is not None else OutputValidator()
         )
+
+    def operation_binding(
+        self, capability_id: str, capability_version: int, provider_id: str
+    ) -> tuple[CapabilityManifest, ProviderDescriptor]:
+        """Resolve explicit durable bindings against this executor's actual configuration."""
+        manifest = self._capabilities.get(capability_id, capability_version)
+        return manifest, self._providers.resolve(manifest.id, provider_id)
 
     def execute(
         self,

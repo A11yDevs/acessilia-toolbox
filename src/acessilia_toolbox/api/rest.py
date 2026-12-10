@@ -257,7 +257,10 @@ def get_operation_result(
     assert store is not None
     task_id = validate_identifier(task_id, "task_id")
     expected = request.state.expected_authority_id
-    result = replay_response(store, operation_id, task_id=task_id, expected_authority_id=expected)
+    result = replay_response(
+        store, operation_id, task_id=task_id, expected_authority_id=expected,
+        runner=executor(request),
+    )
     status = status_payload(
         store.get_operation(operation_id, task_id=task_id, expected_authority_id=expected)
     )
