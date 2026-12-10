@@ -511,3 +511,93 @@ def test_authenticated_rest_uses_real_dispatch_and_returns_typed_validation_erro
         )
         assert response.status_code == 400
         assert response.json()["code"] == "invalid_input"
+
+
+# --- lone UTF-16 surrogates are client errors (#288) ------------------------
+
+LONE_SURROGATE = "\ud800"
+
+
+def table(table_ast: dict) -> dict:
+    return {"id": "t1", "block_type": "table", "page_number": 1, "table_ast": table_ast}
+
+
+def escaped_payload(elements: list[dict], *, language: str = "pt-BR") -> bytes:
+    """ASCII-escaped JSON, the only wire form that can carry a lone surrogate."""
+    return json.dumps({**request_body(elements), "language": language}).encode("ascii")
+
+
+SURROGATE_REQUESTS = {
+    "language": ([prose("e1", "x")], f"pt{LONE_SURROGATE}"),
+    "cell": (
+        [table({"body": [{"cells": [{"text": f"a{LONE_SURROGATE}"}]}]})],
+        "pt-BR",
+    ),
+    "caption": ([table({"caption": "\udfff"})], "pt-BR"),
+    "nested-key": ([table({"body": [{"cells": [{LONE_SURROGATE: 1}]}]})], "pt-BR"),
+    "top-level-key": ([table({LONE_SURROGATE: "x"})], "pt-BR"),
+}
+
+
+@pytest.mark.parametrize(
+    ("elements", "language"), SURROGATE_REQUESTS.values(), ids=SURROGATE_REQUESTS
+)
+def test_lone_surrogates_are_rejected_before_the_algorithm(monkeypatch, elements, language):
+    algorithm = Mock()
+    monkeypatch.setattr(docstruct_text, "repair_unicode", algorithm)
+    data = escaped_payload(elements, language=language)
+    with pytest.raises(ValidationError):
+        UnicodeRepairRequest.model_validate(json.loads(data))
+    with pytest.raises(InvalidInputError):
+        docstruct_text.parse_unicode_repair_request(data)
+    with pytest.raises(InvalidInputError):
+        execute(data)
+    algorithm.assert_not_called()
+
+
+def test_paired_surrogate_escapes_in_table_ast_are_still_valid_text():
+    table_ast = {"caption": "😀", "😀": [{"text": "𝄞"}]}
+    data = escaped_payload([table(table_ast)])
+    assert b"\\ud83d\\ude00" in data
+    [item] = execute(data).document["results"]
+    assert item["table_ast"] == table_ast
+
+
+def test_table_ast_validation_survives_pathological_in_process_structures():
+    cyclic: dict = {}
+    cyclic["self"] = cyclic
+    UnicodeRepairRequest.model_validate(request_body([table(cyclic)]))
+
+    deep: list = [LONE_SURROGATE]
+    for _ in range(100_000):
+        deep = [deep]
+    with pytest.raises(ValidationError):
+        UnicodeRepairRequest.model_validate(request_body([table({"deep": deep})]))
+
+
+@pytest.mark.parametrize(
+    ("elements", "language"),
+    [SURROGATE_REQUESTS["language"], SURROGATE_REQUESTS["cell"]],
+    ids=["language", "table_ast"],
+)
+def test_authenticated_rest_reports_lone_surrogates_as_invalid_input(
+    monkeypatch, elements, language
+):
+    algorithm = Mock()
+    monkeypatch.setattr(docstruct_text, "repair_unicode", algorithm)
+    monkeypatch.setattr("acessilia_toolbox.api.auth.TOOLBOX_API_KEY", "unicode-repair-test-key")
+    data = escaped_payload(elements, language=language)
+    with TestClient(
+        create_app(
+            CapabilityRegistry.from_directory(ROOT / "capabilities"),
+            ProviderRegistry([descriptor()]),
+        )
+    ) as client:
+        response = client.post(
+            f"/v1/capabilities/{CAPABILITY}:execute",
+            headers={"Authorization": "Bearer unicode-repair-test-key"},
+            files={"file": ("batch.json", data, "application/json")},
+        )
+    assert response.status_code == 400, response.text
+    assert response.json()["code"] == "invalid_input"
+    algorithm.assert_not_called()
