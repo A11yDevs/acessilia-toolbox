@@ -24,6 +24,23 @@ from acessilia_toolbox.operations.fusion_compare import (
 
 ROOT = Path(__file__).resolve().parents[1]
 
+#: The published error semantics of the contract (section 7, as amended in
+#: A11yDevs/acessilia-toolbox#290: the 12 MiB ceiling is a transport-style
+#: refusal, not a payload defect).
+DESCRIPTIONS: dict[str, str] = {
+    "fusion-compare-request": (
+        "A request serialized above 12 MiB is refused with 413 upload_too_large and "
+        "max_bytes in the details, like the sibling in-process capabilities; a request "
+        "within that ceiling that is structurally or semantically invalid is 400 "
+        "invalid_input with a stable reason."
+    ),
+    "fusion-compare-result": (
+        "Every result is total: an output that violates this contract is 502 "
+        "provider_output_invalid and a cancelled operation is 409 operation_cancelled; "
+        "no partial result is published."
+    ),
+}
+
 
 def outputs() -> dict[Path, str]:
     files: dict[Path, str] = {}
@@ -36,6 +53,7 @@ def outputs() -> dict[Path, str]:
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "$id": f"urn:a11y-devs:schema:{name}:1.0.0",
             "type": "object",
+            "description": DESCRIPTIONS[name],
             **adapter.json_schema(),
         }
         files[ROOT / "schemas" / f"{name}@1.json"] = (

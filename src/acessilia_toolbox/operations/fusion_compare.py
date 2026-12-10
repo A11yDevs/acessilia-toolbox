@@ -368,7 +368,7 @@ class Element(FusionDTO):
 
 
 class PageSize(FusionDTO):
-    """The page geometry the box normalization needs (A6: width and height)."""
+    """The page geometry the box normalization needs (contract section 6)."""
 
     width: float = Field(gt=0)
     height: float = Field(gt=0)

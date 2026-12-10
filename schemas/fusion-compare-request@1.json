@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:a11y-devs:schema:fusion-compare-request:1.0.0",
   "type": "object",
+  "description": "A request serialized above 12 MiB is refused with 413 upload_too_large and max_bytes in the details, like the sibling in-process capabilities; a request within that ceiling that is structurally or semantically invalid is 400 invalid_input with a stable reason.",
   "$defs": {
     "BoundingBox": {
       "additionalProperties": false,
@@ -231,7 +232,7 @@
     },
     "PageSize": {
       "additionalProperties": false,
-      "description": "The page geometry the box normalization needs (A6: width and height).",
+      "description": "The page geometry the box normalization needs (contract section 6).",
       "properties": {
         "width": {
           "exclusiveMinimum": 0,

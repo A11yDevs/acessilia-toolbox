@@ -400,6 +400,40 @@ def test_schemas_are_generated_from_the_operational_dtos():
         assert path.read_text(encoding="utf-8") == content
 
 
+def test_published_contract_surfaces_state_the_amended_byte_limit():
+    """The approved amendment must be visible, not implied (contract section 7).
+
+    The 12 MiB ceiling is a 413 ``upload_too_large``; a request within it that is
+    structurally or semantically invalid is a 400 ``invalid_input`` with a reason.
+    """
+    import yaml
+
+    manifest = yaml.safe_load((ROOT / "capabilities/document.fusion.compare.yaml").read_text())
+    description = manifest["description"]
+    assert "413" in description
+    assert "upload_too_large" in description
+    assert "400" in description
+    assert "invalid_input" in description
+    assert "reason" in description
+
+    request_schema = _request_schema()
+    assert "413 upload_too_large" in request_schema["description"]
+    assert "400 invalid_input" in request_schema["description"]
+    result_schema = _result_schema()
+    assert "502 provider_output_invalid" in result_schema["description"]
+    assert "409 operation_cancelled" in result_schema["description"]
+
+    doc = (ROOT / "docs/fusion-compare.md").read_text(encoding="utf-8")
+    assert "`upload_too_large` (413), `max_bytes` in the details" in doc
+    assert "element/page/depth/length limit exceeded" in doc
+    assert "`invalid_input` (400), with `reason` in the details" in doc
+
+    contract = json.loads((ROOT / "contract/toolbox-contract.json").read_text())
+    entry = next(c for c in contract["capabilities"] if c["id"] == "document.fusion.compare")
+    assert entry["input"]["media_types"] == ["application/json"]
+    assert entry["execution"]["deterministic"] is True
+
+
 # --- skeleton_order -----------------------------------------------------------
 
 

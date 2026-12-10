@@ -16,7 +16,13 @@ description: >-
   it sends, and ``binding`` echoes it. This capability never modifies, replaces
   or adopts elements: it returns evidence and a recommendation only. The caller
   owns adoption, splice, ID generation, renumbering, replanning and the
-  calibrated-pair guard (A11yDevs/acessilia#1130).
+  calibrated-pair guard (A11yDevs/acessilia#1130). A request serialized above
+  12 MiB is refused with 413 ``upload_too_large`` and ``max_bytes`` in the
+  details, like the sibling in-process capabilities, because the caller's
+  recovery is to split the batch; a request within that ceiling that is
+  structurally or semantically invalid is 400 ``invalid_input`` with a stable
+  ``reason`` (contract section 7, as amended in
+  A11yDevs/acessilia-toolbox#290).
 
 input:
   schema: artifact/fusion-compare-request@1
