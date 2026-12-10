@@ -1,0 +1,284 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:a11y-devs:schema:fusion-compare-request:1.0.0",
+  "type": "object",
+  "$defs": {
+    "FusionBoundingBox": {
+      "additionalProperties": false,
+      "properties": {
+        "left": {
+          "title": "Left",
+          "type": "number"
+        },
+        "top": {
+          "title": "Top",
+          "type": "number"
+        },
+        "right": {
+          "title": "Right",
+          "type": "number"
+        },
+        "bottom": {
+          "title": "Bottom",
+          "type": "number"
+        },
+        "coord_origin": {
+          "default": "TOPLEFT",
+          "enum": [
+            "TOPLEFT",
+            "BOTTOMLEFT",
+            "UNKNOWN"
+          ],
+          "title": "Coord Origin",
+          "type": "string"
+        }
+      },
+      "required": [
+        "left",
+        "top",
+        "right",
+        "bottom"
+      ],
+      "title": "FusionBoundingBox",
+      "type": "object"
+    },
+    "FusionContext": {
+      "additionalProperties": false,
+      "properties": {
+        "document_id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Document Id",
+          "type": "string"
+        },
+        "revision": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Revision",
+          "type": "string"
+        },
+        "primary_provider": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Primary Provider",
+          "type": "string"
+        },
+        "secondary_provider": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Secondary Provider",
+          "type": "string"
+        },
+        "input_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Input Digest",
+          "type": "string"
+        }
+      },
+      "required": [
+        "document_id",
+        "revision",
+        "primary_provider",
+        "secondary_provider",
+        "input_digest"
+      ],
+      "title": "FusionContext",
+      "type": "object"
+    },
+    "FusionPage": {
+      "additionalProperties": false,
+      "properties": {
+        "page_number": {
+          "minimum": 1,
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "primary_size": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Primary Size"
+        },
+        "secondary_size": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Secondary Size"
+        },
+        "primary_elements": {
+          "items": {
+            "$ref": "#/$defs/StructuredElement"
+          },
+          "maxItems": 2000,
+          "title": "Primary Elements",
+          "type": "array"
+        },
+        "secondary_elements": {
+          "items": {
+            "$ref": "#/$defs/StructuredElement"
+          },
+          "maxItems": 2000,
+          "title": "Secondary Elements",
+          "type": "array"
+        }
+      },
+      "required": [
+        "page_number",
+        "primary_elements",
+        "secondary_elements"
+      ],
+      "title": "FusionPage",
+      "type": "object"
+    },
+    "StructuredElement": {
+      "additionalProperties": true,
+      "description": "A primary or secondary page element, already extracted by Core.\n\nOpen by design (``additionalProperties: true``, per the accepted\ncontract): Core may pass extra fields -- such as ``table_ast`` for\n``table_select`` -- that other operations do not interpret.",
+      "properties": {
+        "id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "type": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Type",
+          "type": "string"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "maxLength": 12582912,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text"
+        },
+        "reading_order": {
+          "minimum": 1,
+          "title": "Reading Order",
+          "type": "integer"
+        },
+        "page_number": {
+          "minimum": 1,
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "hierarchy_level": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Hierarchy Level",
+          "type": "integer"
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FusionBoundingBox"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "metadata": {
+          "additionalProperties": true,
+          "title": "Metadata",
+          "type": "object"
+        },
+        "table_ast": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "items": {},
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Table Ast"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "reading_order",
+        "page_number"
+      ],
+      "title": "StructuredElement",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "contract": {
+      "const": "fusion-compare@1",
+      "title": "Contract",
+      "type": "string"
+    },
+    "operation": {
+      "enum": [
+        "skeleton_order",
+        "table_select",
+        "rescue_omitted",
+        "judge_prefilter"
+      ],
+      "title": "Operation",
+      "type": "string"
+    },
+    "strategy": {
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Strategy",
+      "type": "string"
+    },
+    "dry_run": {
+      "default": false,
+      "title": "Dry Run",
+      "type": "boolean"
+    },
+    "context": {
+      "$ref": "#/$defs/FusionContext"
+    },
+    "pages": {
+      "items": {
+        "$ref": "#/$defs/FusionPage"
+      },
+      "maxItems": 2000,
+      "title": "Pages",
+      "type": "array"
+    }
+  },
+  "required": [
+    "contract",
+    "operation",
+    "strategy",
+    "context",
+    "pages"
+  ],
+  "title": "FusionCompareRequest"
+}

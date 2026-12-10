@@ -1,0 +1,46 @@
+id: document.fusion.compare
+version: 1
+description: >-
+  Execute one deterministic dual-source fusion-comparison operation,
+  discriminated by the ``operation`` field: ``skeleton_order`` (follow the
+  secondary provider's reading order), ``table_select`` (recommend which
+  provider's table to keep), ``rescue_omitted`` (find secondary-only text
+  lost in fusion/routing) or ``judge_prefilter`` (decide whether a page
+  needs a VLM pairwise judge). Per decision D-F2-3, ``agreement_route`` is
+  explicitly retired and is not part of this capability. Technical
+  thresholds are calibrated under an opaque, versioned ``strategy`` in the
+  Toolbox; the caller never sees or sets an individual threshold. This
+  capability never modifies, replaces or adopts elements: it returns
+  evidence and a recommendation only. The caller owns adoption, splice, ID
+  generation, replanning and the calibrated-pair guard
+  (A11yDevs/acessilia#1130). All operations are pure and stateless:
+  ``dry_run=true`` (detection) runs the exact same engine as
+  ``dry_run=false`` (application-time evidence) and returns identical
+  evidence. Degraded pages -- no secondary side, no match, divergent
+  providers -- are reported as evidence, never as errors.
+
+input:
+  schema: artifact/fusion-compare-request@1
+  media_types:
+    - application/json
+
+output:
+  schema: artifact/fusion-compare-result@1
+  media_types:
+    - application/json
+
+execution:
+  deterministic: true
+  idempotent: true
+  cacheable: true
+  timeout_hint_seconds: 60
+
+semantics:
+  requires:
+    - structured
+  produces:
+    - fusion_compared
+
+providers:
+  - id: docstruct-fusion
+    version: "1.1.0+"
