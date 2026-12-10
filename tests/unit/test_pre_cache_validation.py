@@ -628,6 +628,33 @@ def test_a_streaming_adapter_with_a_validator_does_not_start(
     assert "second" not in str(refused.value)
 
 
+def _streaming_validating_factory(descriptor: ProviderDescriptor) -> StreamingValidatingAdapter:
+    """A non-class entry in ``ADAPTERS``, like the two dataset factories (#306)."""
+    return StreamingValidatingAdapter(descriptor)
+
+
+@pytest.mark.parametrize("required", [True, False], ids=["declared", "undeclared"])
+@pytest.mark.parametrize("start", [check_catalogue, create_app])
+def test_a_streaming_adapter_built_by_a_factory_with_a_validator_does_not_start(
+    monkeypatch, start: Callable[..., object], required: bool
+):
+    """A factory function in ``ADAPTERS`` carries no flags itself; the guard must
+    inspect the adapter instance it returns, whether or not the manifest
+    declares pre-cache validation."""
+    providers = _stub_providers(
+        monkeypatch, first=_streaming_validating_factory, second=ValidatingAdapter
+    )
+
+    with pytest.raises(ConfigurationError) as refused:
+        start(_manifest(required=required), providers)
+
+    assert str(refused.value).endswith(
+        "demo.echo@1: provider first registers a pre-cache validator "
+        "but takes streaming input, which is not supported"
+    )
+    assert "second" not in str(refused.value)
+
+
 @pytest.mark.parametrize(
     ("adapter", "required"),
     [

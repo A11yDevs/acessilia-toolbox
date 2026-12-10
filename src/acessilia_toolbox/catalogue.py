@@ -43,12 +43,16 @@ version it serves: streamed input cannot be validated before the cache (#306).
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from pathlib import Path
+
+import httpx
 
 from acessilia_toolbox.core.capability import CapabilityRegistry
 from acessilia_toolbox.core.errors import ConfigurationError
 from acessilia_toolbox.core.pre_cache_validation import registers_validator
 from acessilia_toolbox.core.provider import (
+    ProviderAdapter,
     ProviderDescriptor,
     ProviderRegistry,
     implemented_version_violation,
@@ -75,6 +79,27 @@ __all__ = [
 #: Input schemas published for a strict request DTO. A cacheable capability
 #: version that takes one has rules a cache hit would otherwise skip.
 _STRICT_REQUEST_SCHEMA = re.compile(r"artifact/[a-z0-9_-]+-request@[0-9]+")
+
+
+def _effective_adapter(
+    factory: Callable[[ProviderDescriptor], ProviderAdapter], descriptor: ProviderDescriptor
+) -> object:
+    """The object whose pre-cache flags govern ``descriptor`` (#306).
+
+    A class entry in ``ADAPTERS`` declares ``pre_cache_validated`` and
+    ``supports_streaming_input`` on the class itself. A factory entry declares
+    them on the adapter instance it builds, not on the factory function, so the
+    guard must construct that instance the same way
+    ``test_provider_adapter_contracts.py`` does for a non-class factory.
+    """
+    if isinstance(factory, type):
+        return factory
+    adapter = factory(descriptor)
+    backend = getattr(adapter, "_provider", None)
+    client = getattr(backend, "_http", None)
+    if isinstance(client, httpx.Client):
+        client.close()
+    return adapter
 
 
 def _binding_violations(
@@ -128,6 +153,7 @@ def validation_coverage_violations(
     required validator.
     """
     violations: list[str] = []
+    effective_adapters: dict[str, object] = {}
     for manifest in capabilities.manifests():
         declared = manifest.execution.pre_cache_validation
         schema = manifest.input.schema_ref
@@ -141,9 +167,13 @@ def validation_coverage_violations(
                 f"{schema}: it must declare execution.pre_cache_validation"
             )
         for descriptor in providers.for_capability(manifest.id):
-            adapter = ADAPTERS.get(descriptor.id)
-            if adapter is None:
+            factory = ADAPTERS.get(descriptor.id)
+            if factory is None:
                 continue
+            adapter = effective_adapters.get(descriptor.id)
+            if adapter is None:
+                adapter = _effective_adapter(factory, descriptor)
+                effective_adapters[descriptor.id] = adapter
             registered = registers_validator(adapter, manifest)
             if registered and getattr(adapter, "supports_streaming_input", False):
                 violations.append(
