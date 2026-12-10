@@ -104,20 +104,17 @@ python scripts/derive_providers_config.py --check
   counts. Deeper input is rejected during request validation with
   `invalid_input` (400), reason `depth`, in both modes, before the algorithm
   runs.
-- That rejection is not repeated on a cache hit, because the depth check lives
-  in the request DTO the adapter parses only after the executor has read the
-  cache. The ordering is latent, not a live exposure: with the provider version
-  in the cache key, an entry written before `1.1.1` that carries an over-deep
-  payload is never read again, and a `1.1.1` entry can only be written after
-  this validation accepts the payload. Making capability input validation
-  precede cache reuse is tracked in
-  [#302](https://github.com/A11yDevs/acessilia-toolbox/issues/302).
+- The whole request contract, including the byte limit and this depth limit, is
+  checked before the execution cache is read
+  ([pre-cache validation](capability-model.md#pre-cache-validation),
+  [#302](https://github.com/A11yDevs/acessilia-toolbox/issues/302)), so a cache
+  entry is never returned for a request that these rules reject. Older entries
+  need no flush: an entry for a rejected payload is unreachable and expires
+  with the cache's own TTL or eviction, and entries for accepted payloads keep
+  their keys.
 - Provider `docstruct-text` is `1.1.1`. The provider version is part of the
-  cache key, so the bump is a cache identity change: results written by any
-  build before the bump are unreachable, and a repeat request is recomputed and
-  then rejected. One provider serves both capabilities, so the bump also orphans
-  warm entries for `document.text.normalize@1`; that is harmless, only wider
-  than the immediate need, and needs no cache flush.
+  cache key; the `1.1.1` bump predates pre-cache validation and orphaned the
+  entries written before the depth limit, for both capabilities it serves.
 - The adapter parsing/computation budget/hint is **5 seconds**, or a lower
   provider timeout, following the same budget/admission model as
   `document.text.normalize@1`.

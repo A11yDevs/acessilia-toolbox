@@ -9,9 +9,10 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, BinaryIO, Literal, Protocol, runtime_checkable
+from typing import Any, BinaryIO, ClassVar, Literal, Protocol, runtime_checkable
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -170,6 +171,55 @@ class VersionedStreamingProviderAdapter(
         parameters: Mapping[str, Any] | None = None,
         capability_version: int = 1,
     ) -> Any: ...
+
+
+@dataclass(frozen=True)
+class ValidatedRequest:
+    """A request body that its adapter has already parsed and accepted.
+
+    Opaque to the executor, which only carries it from ``validate_request`` to
+    ``execute_validated``: ``value`` is the adapter's own request DTO.
+    """
+
+    capability_id: str
+    capability_version: int
+    value: object
+    #: Time spent parsing, so the adapter's execution budget still covers it.
+    validation_seconds: float = 0.0
+
+
+class PreCacheValidatingAdapter(_ProviderMetadata, Protocol):
+    """An adapter whose request contract is checked before the cache is read.
+
+    ``pre_cache_validated`` names the ``(capability id, version)`` pairs it
+    validates. For those, the executor calls ``validate_request`` before it
+    reads or writes the execution cache and, on a miss, ``execute_validated``
+    with the result: the body is parsed once and ``execute`` is not called.
+
+    ``validate_request`` applies the rules of the request contract only,
+    including its size and depth limits, and raises the capability's typed
+    ``ToolboxError`` for a rejected request. It never calls the provider's
+    runtime and always returns a ``ValidatedRequest``: there is no "not
+    checked" answer for a pair the adapter declares.
+
+    Bytes only. A streamed input is materialized within the in-memory limit
+    before this call, and an adapter with ``supports_streaming_input`` cannot
+    declare any pair.
+    """
+
+    pre_cache_validated: ClassVar[frozenset[tuple[str, int]]]
+
+    def validate_request(
+        self,
+        capability_id: str,
+        capability_version: int,
+        payload: bytes,
+        *,
+        media_type: str,
+        parameters: Mapping[str, Any] | None = None,
+    ) -> ValidatedRequest: ...
+
+    def execute_validated(self, request: ValidatedRequest) -> Any: ...
 
 
 class ProviderRegistry:

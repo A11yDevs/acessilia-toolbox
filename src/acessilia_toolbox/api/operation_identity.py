@@ -68,7 +68,7 @@ def execution_binding(
         {
             "route": "capability.execute",
             "capability": manifest.key,
-            "contract": manifest.binding_data(),
+            "contract": manifest.identity_binding(),
             "provider": descriptor.model_dump(mode="json"),
             "input": source,
             "parameters": parameters,

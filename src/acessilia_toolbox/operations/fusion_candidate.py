@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from dataclasses import dataclass
 from importlib.metadata import version
 from typing import Any, Literal, cast
 
@@ -243,6 +244,38 @@ def _dual_candidate(
     }
 
 
+Structure = tuple[list[PageDescriptor], list[ManifestElement]]
+
+
+@dataclass(frozen=True)
+class ParsedFusionCandidate:
+    """A request that passed every rule of the ``fusion-candidate@1`` contract."""
+
+    request: FusionRequest
+    primary: Structure
+    secondary: Structure | None
+
+
+def parse_fusion_candidate(payload: bytes) -> ParsedFusionCandidate:
+    """Decode, bound, bind and validate a request, without composing anything.
+
+    Covers the envelope, the digest binding, the strategy and both source
+    structures with their count limits, so a caller can refuse a request before
+    it consults any cache.
+    """
+    request = _request(payload)
+    _policy(request.context.strategy)
+    return ParsedFusionCandidate(
+        request=request,
+        primary=_validate_structure(request.primary.structure),
+        secondary=(
+            _validate_structure(request.secondary.structure)
+            if request.context.mode == "dual" and request.secondary is not None
+            else None
+        ),
+    )
+
+
 def compose_fusion_candidate(
     payload: bytes,
     *,
@@ -256,18 +289,29 @@ def compose_fusion_candidate(
     """
     if check_cancelled is not None:
         check_cancelled()
-    request = _request(payload)
+    return compose_parsed_fusion_candidate(
+        parse_fusion_candidate(payload), check_cancelled=check_cancelled
+    )
+
+
+def compose_parsed_fusion_candidate(
+    parsed: ParsedFusionCandidate,
+    *,
+    check_cancelled: Callable[[], None] | None = None,
+) -> bytes:
+    """``compose_fusion_candidate`` for an already parsed request."""
+    request = parsed.request
     versions = _versions()
     policy = _policy(request.context.strategy)
-    primary_pages, primary_elements = _validate_structure(request.primary.structure)
+    primary_pages, primary_elements = parsed.primary
     if check_cancelled is not None:
         check_cancelled()
 
     if request.context.mode == "mono":
         candidate = _mono_candidate(primary_pages, primary_elements)
     else:
-        assert request.secondary is not None
-        secondary_pages, secondary_elements = _validate_structure(request.secondary.structure)
+        assert parsed.secondary is not None
+        secondary_pages, secondary_elements = parsed.secondary
         if check_cancelled is not None:
             check_cancelled()
         candidate = _dual_candidate(

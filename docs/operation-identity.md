@@ -24,7 +24,7 @@ existing outcome; it exposes neither the digest nor its source material.
 | Field | Matching rule |
 |---|---|
 | Route | Artifact upload and capability execution are distinct, even for `artifact.store`. |
-| Capability | Resolved id/version and manifest binding data. |
+| Capability | Resolved id/version and manifest binding data, except `execution.pre_cache_validation`, which does not change what a request asks for. |
 | Provider | Resolved descriptor, including version and configuration. |
 | Uploaded input | Exact content bytes, effective filename and media type. |
 | Referenced input | Canonical `sha256:` id; the equivalent bare digest matches. |

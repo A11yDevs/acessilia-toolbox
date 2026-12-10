@@ -3468,6 +3468,11 @@
                         "exclusiveMinimum": 0.0,
                         "title": "Timeout Hint Seconds",
                         "default": 120
+                    },
+                    "pre_cache_validation": {
+                        "type": "boolean",
+                        "title": "Pre Cache Validation",
+                        "default": false
                     }
                 },
                 "additionalProperties": false,

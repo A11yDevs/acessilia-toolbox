@@ -744,7 +744,7 @@ async def _execute_capability_durable(
             provider_id=descriptor.id,
             capability_version=manifest.version,
             contract_binding={
-                **manifest.binding_data(),
+                **manifest.identity_binding(),
                 **({"uploaded_input": dict(source)} if source.get("kind") != "artifact" else {}),
             },
             provider_binding=descriptor.model_dump(mode="json"),

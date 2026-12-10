@@ -7,6 +7,7 @@ execute method that accepts bytes from one that also accepts BinaryIO.
 from collections.abc import Callable
 
 from acessilia_toolbox.core.provider import (
+    PreCacheValidatingAdapter,
     ProviderAdapter,
     ProviderDescriptor,
     StreamingProviderAdapter,
@@ -99,4 +100,10 @@ VERSIONED_STREAMING: tuple[
     Callable[[ProviderDescriptor], VersionedStreamingProviderAdapter], ...
 ] = (
     PyMuPDFProvider,
+)
+PRE_CACHE_VALIDATING: tuple[Callable[[ProviderDescriptor], PreCacheValidatingAdapter], ...] = (
+    DocstructFusionProvider,
+    DocstructRepetitionProvider,
+    DocstructStructureProvider,
+    DocstructTextProvider,
 )

@@ -16,7 +16,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from importlib.metadata import version
 from time import perf_counter
-from typing import Any, ClassVar, Generic, TypeVar
+from typing import Any, ClassVar, Generic, TypeVar, cast
 
 from pydantic import BaseModel, ValidationError
 
@@ -32,6 +32,7 @@ from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import (
     ProviderDescriptor,
     ProviderHealth,
+    ValidatedRequest,
     require_implemented_version,
 )
 from acessilia_toolbox.operations.text_batch import MAX_EXECUTION_SECONDS, MAX_PAYLOAD_BYTES
@@ -169,16 +170,42 @@ class _TextBatchProvider(ABC, Generic[RequestT, ResultT]):
         parameters: Mapping[str, Any] | None = None,
         capability_version: int = 1,
     ) -> ExtractionResult:
+        return self.execute_validated(
+            self.validate_request(
+                capability_id,
+                capability_version,
+                payload,
+                media_type=media_type,
+                parameters=parameters,
+            )
+        )
+
+    def validate_request(
+        self,
+        capability_id: str,
+        capability_version: int,
+        payload: bytes,
+        *,
+        media_type: str,
+        parameters: Mapping[str, Any] | None = None,
+    ) -> ValidatedRequest:
         if capability_id != self.capability or capability_version != 1:
             raise ProviderExecutionError(f"unsupported {self.slug} capability/version")
         if media_type != "application/json":
             raise UnsupportedMediaTypeError(f"{self.label} requires application/json")
         if parameters:
             raise InvalidInputError(f"{self.label} accepts no execution parameters")
-        started_at, started = datetime.now(UTC), perf_counter()
+        started = perf_counter()
         request = self._parse(payload)
+        return ValidatedRequest(
+            capability_id, capability_version, request, perf_counter() - started
+        )
+
+    def execute_validated(self, request: ValidatedRequest) -> ExtractionResult:
+        started_at = datetime.now(UTC)
+        started = perf_counter() - request.validation_seconds
         try:
-            result = self._run(request)
+            result = self._run(cast("RequestT", request.value))
         except Exception as exc:
             raise ProviderExecutionError(
                 f"{self.label} failed", provider=self.descriptor.id
@@ -221,38 +248,57 @@ class DocstructTextProvider:
     provider dispatches on ``capability_id`` itself: the two capabilities
     have different request/result DTOs, so they cannot share one generic
     ``_parse``/``_run`` pair, but they do share version reporting and the
-    timing/timeout wrapper, factored into ``_run_capability``.
+    timing/timeout wrapper: ``_operation`` picks the pair per capability.
     """
 
     version = VERSION
     implemented_version = VERSION
+    pre_cache_validated: ClassVar[frozenset[tuple[str, int]]] = frozenset(
+        {(CAPABILITY, 1), (UNICODE_REPAIR_CAPABILITY, 1)}
+    )
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         require_implemented_version(descriptor, self.implemented_version)
         self.descriptor = descriptor
 
-    def _run_capability(
+    def _operation(
+        self, capability_id: str
+    ) -> tuple[str, Callable[[bytes], BaseModel], Callable[[Any], BaseModel]]:
+        """Label, request parser and algorithm of one served capability."""
+        if capability_id == CAPABILITY:
+            return "text normalization", parse_request, normalize_text
+        if capability_id == UNICODE_REPAIR_CAPABILITY:
+            return "unicode repair", parse_unicode_repair_request, repair_unicode
+        raise ProviderExecutionError(f"unsupported docstruct-text capability: {capability_id!r}")
+
+    def validate_request(
         self,
         capability_id: str,
+        capability_version: int,
         payload: bytes,
         *,
         media_type: str,
-        parameters: Mapping[str, Any] | None,
-        capability_version: int,
-        label: str,
-        parse: Callable[[bytes], BaseModel],
-        run: Callable[[Any], BaseModel],
-    ) -> ExtractionResult:
+        parameters: Mapping[str, Any] | None = None,
+    ) -> ValidatedRequest:
+        label, parse, _ = self._operation(capability_id)
         if capability_version != 1:
             raise ProviderExecutionError(f"unsupported {label} capability/version")
         if media_type != "application/json":
             raise UnsupportedMediaTypeError(f"{label} requires application/json")
         if parameters:
             raise InvalidInputError(f"{label} accepts no execution parameters")
-        started_at, started = datetime.now(UTC), perf_counter()
+        started = perf_counter()
         request = parse(payload)
+        return ValidatedRequest(
+            capability_id, capability_version, request, perf_counter() - started
+        )
+
+    def execute_validated(self, request: ValidatedRequest) -> ExtractionResult:
+        label, _, run = self._operation(request.capability_id)
+        started_at = datetime.now(UTC)
+        started = perf_counter() - request.validation_seconds
         try:
-            result = run(request)
+            result = run(request.value)
         except Exception as exc:
             raise ProviderExecutionError(f"{label} failed", provider=self.descriptor.id) from exc
         duration = perf_counter() - started
@@ -265,7 +311,7 @@ class DocstructTextProvider:
             completed_at=datetime.now(UTC),
             duration_ms=round(duration * 1000),
             version=self.version,
-            configuration={"capability": capability_id},
+            configuration={"capability": request.capability_id},
         )
 
     def execute(
@@ -278,29 +324,15 @@ class DocstructTextProvider:
         parameters: Mapping[str, Any] | None = None,
         capability_version: int = 1,
     ) -> ExtractionResult:
-        if capability_id == CAPABILITY:
-            return self._run_capability(
+        return self.execute_validated(
+            self.validate_request(
                 capability_id,
+                capability_version,
                 payload,
                 media_type=media_type,
                 parameters=parameters,
-                capability_version=capability_version,
-                label="text normalization",
-                parse=parse_request,
-                run=normalize_text,
             )
-        if capability_id == UNICODE_REPAIR_CAPABILITY:
-            return self._run_capability(
-                capability_id,
-                payload,
-                media_type=media_type,
-                parameters=parameters,
-                capability_version=capability_version,
-                label="unicode repair",
-                parse=parse_unicode_repair_request,
-                run=repair_unicode,
-            )
-        raise ProviderExecutionError(f"unsupported docstruct-text capability: {capability_id!r}")
+        )
 
     def versions(self) -> dict[str, str]:
         return {
@@ -329,6 +361,9 @@ class DocstructRepetitionProvider(
     implemented_version = REPETITION_VERSION
     label = "repetition guard"
     slug = "repetition-guard"
+    pre_cache_validated: ClassVar[frozenset[tuple[str, int]]] = frozenset(
+        {(REPETITION_CAPABILITY, 1)}
+    )
 
     def _parse(self, payload: bytes) -> RepetitionGuardRequest:
         return _parse_batch(payload, RepetitionGuardRequest, self.label, self.slug)

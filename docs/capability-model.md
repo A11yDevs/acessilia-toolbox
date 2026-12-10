@@ -93,6 +93,7 @@ execution:
   idempotent: true       # no effect beyond the first execution if repeated?
   cacheable: true        # may be stored in cache?
   timeout_hint_seconds: 600  # expected duration; a hint, not the client's timeout
+  pre_cache_validation: false  # request body checked before the cache is read?
 
 semantics:
   requires:
@@ -330,6 +331,7 @@ What each field promises:
 | `execution.deterministic` | The same logical input, parameters, provider implementation and effective configuration give the same logical output. Request ids, timestamps and durations are operational provenance, outside this promise. |
 | `execution.cacheable` | The Toolbox may reuse a previous successful result with the same execution cache key. This permission does not imply determinism. |
 | `execution.timeout_hint_seconds` | The expected duration. A hint for clients, not a timeout they must use. |
+| `execution.pre_cache_validation` | The request body has a contract that every provider of the version validates before the execution cache is read, so a cached result is never returned for a request the current contract rejects. `false` (the default) promises nothing about when the body is checked. See [Pre-cache validation](#pre-cache-validation). |
 | `output.by_reference` | The result is a binary in the artifact store, returned by id. |
 | `output.media_types` | For a by-reference output, the media types of the referenced binary (`pdf.render@2`: `image/png`). |
 
@@ -571,6 +573,50 @@ When registering an adapter, add its factory to the appropriate typed tuples in
 signatures, while `tests/unit/test_provider_adapter_contracts.py` checks that
 the classification covers `ADAPTERS`, including inherited streaming flags and
 factory wrappers. See the [developer workflow](dev-workflow.md).
+
+#### Pre-cache validation
+
+A cache hit never reaches the provider. A rule that only the adapter's request
+parser knows (a size or depth limit, a strict request DTO) must therefore be
+applied before the cache is read, or a warm entry is served for a request the
+contract rejects.
+
+A capability declares that coverage mandatory with
+`execution.pre_cache_validation: true`. An adapter provides it by implementing
+`PreCacheValidatingAdapter` from `core.provider`:
+
+- `pre_cache_validated`, the `(capability id, version)` pairs it validates;
+- `validate_request(...)`, which parses the bytes once and returns a
+  `ValidatedRequest`, or raises the capability's typed client error;
+- `execute_validated(request)`, which runs the parsed request.
+
+The executor calls `validate_request` after resolving the provider and before it
+fingerprints the input, probes provider versions or touches the cache. On a miss
+it calls `execute_validated` with the returned value, so the body is not parsed
+again; `execute` remains for direct callers and must go through the same two
+steps. It runs for `no_cache` requests too. Validation belongs to the selected
+provider: providers whose request contracts differ validate differently, so the
+same input can be accepted by one and refused by another.
+
+Only rules of the request contract belong in the validator. Rules that come from
+a provider's configuration or runtime stay in execution; moving one to the
+validator changes what clients may send and needs a compatibility analysis.
+
+Validators receive bytes. A streamed upload is materialized within
+`TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES` first, and an adapter with
+`supports_streaming_input` cannot register a validator.
+
+The configuration is refused at startup when a declared capability has a
+configured provider whose adapter registers no validator, or when a cacheable
+capability takes an `artifact/<name>-request@N` input without declaring the
+flag. The executor refuses the same gap at run time for adapters built by other
+factories. Every cacheable capability is also classified in
+`tests/unit/test_pre_cache_validation.py`, so a new one fails the tests until
+someone decides.
+
+A rejection logs `pre_cache_validation_rejected` on
+`acessilia_toolbox.core.executor` with the capability id and version, provider,
+reason code and operation id, never the input.
 
 ### 5.3 Register the adapter in the `ADAPTERS` dict
 

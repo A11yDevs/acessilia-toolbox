@@ -1,7 +1,8 @@
 """Capability execution.
 
 Validates the request against the capability manifest, resolves a provider,
-runs it, normalizes the output and records provenance.
+validates the request body before the cache is read, runs the provider,
+normalizes the output and records provenance.
 """
 
 from __future__ import annotations
@@ -31,7 +32,8 @@ from acessilia_toolbox.core.input_memory import check_in_memory_size, read_in_me
 from acessilia_toolbox.core.loggers import EXECUTOR_LOGGER
 from acessilia_toolbox.core.operations import CancellableOperation, ensure_not_cancelled
 from acessilia_toolbox.core.output_validation import OutputValidator
-from acessilia_toolbox.core.provider import ProviderRegistry
+from acessilia_toolbox.core.pre_cache_validation import validate_before_cache
+from acessilia_toolbox.core.provider import PreCacheValidatingAdapter, ProviderRegistry
 from acessilia_toolbox.core.request_validation import validate_input
 from acessilia_toolbox.core.result_builder import CapabilityResult, build_result
 from acessilia_toolbox.core.version_constraints import (
@@ -94,6 +96,15 @@ class CapabilityExecutor:
             ensure_not_cancelled(operation)
             raise
         ensure_not_cancelled(operation)
+        # Before any cache access: a hit must not outlive the request contract.
+        payload, validated = validate_before_cache(
+            dispatch,
+            manifest,
+            payload,
+            media_type=media_type,
+            parameters=parameters,
+            operation=operation,
+        )
         prepared = prepare_execution_input(
             payload,
             manifest=manifest,
@@ -129,14 +140,19 @@ class CapabilityExecutor:
                 return cached
 
         ensure_not_cancelled(operation)
-        extraction = invoke_provider(
-            dispatch,
-            manifest,
-            prepared.payload,
-            filename=filename,
-            media_type=media_type,
-            parameters=parameters,
-        )
+        if validated is None:
+            extraction = invoke_provider(
+                dispatch,
+                manifest,
+                prepared.payload,
+                filename=filename,
+                media_type=media_type,
+                parameters=parameters,
+            )
+        else:
+            extraction = cast(PreCacheValidatingAdapter, dispatch.adapter).execute_validated(
+                validated
+            )
         # The provider may have completed after the cancel arrived: its result
         # must not be normalized, stored, cached or returned.
         ensure_not_cancelled(operation)
