@@ -18,7 +18,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from importlib.metadata import version
 from time import perf_counter
-from typing import Any
+from typing import Any, ClassVar, cast
 
 from acessilia_toolbox import __version__ as toolbox_version
 from acessilia_toolbox.core.errors import (
@@ -33,6 +33,7 @@ from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import (
     ProviderDescriptor,
     ProviderHealth,
+    ValidatedRequest,
     require_implemented_version,
 )
 from acessilia_toolbox.operations.structure_repair import (
@@ -86,6 +87,7 @@ class DocstructStructureProvider:
 
     implemented_version = VERSION
     version_policy = "fixed"
+    pre_cache_validated: ClassVar[frozenset[tuple[str, int]]] = frozenset({(CAPABILITY, 1)})
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         require_implemented_version(descriptor, self.implemented_version)
@@ -101,6 +103,25 @@ class DocstructStructureProvider:
         parameters: Mapping[str, Any] | None = None,
         capability_version: int = 1,
     ) -> ExtractionResult:
+        return self.execute_validated(
+            self.validate_request(
+                capability_id,
+                capability_version,
+                payload,
+                media_type=media_type,
+                parameters=parameters,
+            )
+        )
+
+    def validate_request(
+        self,
+        capability_id: str,
+        capability_version: int,
+        payload: bytes,
+        *,
+        media_type: str,
+        parameters: Mapping[str, Any] | None = None,
+    ) -> ValidatedRequest:
         if capability_id != CAPABILITY or capability_version != 1:
             raise ProviderExecutionError(
                 f"unsupported structure-repair capability/version: "
@@ -111,11 +132,18 @@ class DocstructStructureProvider:
         if parameters:
             raise InvalidInputError("structure repair accepts no execution parameters")
 
-        started_at = datetime.now(UTC)
         started = perf_counter()
         request = parse_structure_repair_request(payload)
+        return ValidatedRequest(
+            capability_id, capability_version, request, perf_counter() - started
+        )
+
+    def execute_validated(self, request: ValidatedRequest) -> ExtractionResult:
+        repair = cast("StructureRepairRequest", request.value)
+        started_at = datetime.now(UTC)
+        started = perf_counter() - request.validation_seconds
         try:
-            result = repair_structure(request)
+            result = repair_structure(repair)
         except ToolboxError:
             raise
         except Exception as exc:
@@ -138,7 +166,10 @@ class DocstructStructureProvider:
             version=reported["provider"],
             version_verified=True,
             reported_components=reported_components,
-            configuration={"capability": capability_id, "operation": request.operation},
+            configuration={
+                "capability": request.capability_id,
+                "operation": repair.operation,
+            },
         )
 
     def reported_versions(self) -> dict[str, str]:

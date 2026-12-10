@@ -39,6 +39,10 @@ class CapabilityExecution(StrictModel):
     idempotent: bool = True
     cacheable: bool = True
     timeout_hint_seconds: int = Field(default=120, gt=0)
+    #: The request body has a contract that every provider of this version must
+    #: validate before the execution cache is read (#302). Declaring it makes the
+    #: coverage mandatory: a provider without a validator does not start.
+    pre_cache_validation: bool = Field(default=False, strict=True)
 
 
 class CapabilitySemantics(StrictModel):
@@ -99,6 +103,17 @@ class CapabilityManifest(StrictModel):
             "output": self.output.model_dump(mode="json", by_alias=True),
             "execution": self.execution.model_dump(mode="json"),
         }
+
+    def identity_binding(self) -> dict[str, Any]:
+        """``binding_data`` as the private operation identity binds it.
+
+        ``pre_cache_validation`` says when the Toolbox checks a request, not
+        what the request asks for. Leaving it out keeps the identity of
+        operations retained by an earlier build, so their retries still join.
+        """
+        data = self.binding_data()
+        del data["execution"]["pre_cache_validation"]
+        return data
 
 
 class CapabilityRegistry:

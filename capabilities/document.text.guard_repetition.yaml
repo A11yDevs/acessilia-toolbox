@@ -25,6 +25,7 @@ execution:
   idempotent: false
   cacheable: true
   timeout_hint_seconds: 5
+  pre_cache_validation: true
 
 semantics:
   requires:

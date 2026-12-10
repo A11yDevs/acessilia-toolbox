@@ -31,7 +31,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from importlib.metadata import version
 from time import perf_counter
-from typing import Any
+from typing import Any, ClassVar, cast
 
 from pydantic import ValidationError
 
@@ -49,9 +49,15 @@ from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import (
     ProviderDescriptor,
     ProviderHealth,
+    ValidatedRequest,
     require_implemented_version,
 )
-from acessilia_toolbox.operations.fusion_candidate import REVISION, compose_fusion_candidate
+from acessilia_toolbox.operations.fusion_candidate import (
+    REVISION,
+    ParsedFusionCandidate,
+    compose_parsed_fusion_candidate,
+    parse_fusion_candidate,
+)
 from acessilia_toolbox.operations.fusion_compare import (
     COMPOSITION as COMPARE_COMPOSITION,
 )
@@ -175,6 +181,9 @@ class DocstructFusionProvider:
 
     implemented_version = VERSION
     version_policy = "fixed"
+    pre_cache_validated: ClassVar[frozenset[tuple[str, int]]] = frozenset(
+        {(CAPABILITY, 1), (COMPARE_CAPABILITY, 1)}
+    )
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         require_implemented_version(descriptor, self.implemented_version)
@@ -190,32 +199,62 @@ class DocstructFusionProvider:
         parameters: Mapping[str, Any] | None = None,
         capability_version: int = 1,
     ) -> ExtractionResult:
+        return self.execute_validated(
+            self.validate_request(
+                capability_id,
+                capability_version,
+                payload,
+                media_type=media_type,
+                parameters=parameters,
+            )
+        )
+
+    def validate_request(
+        self,
+        capability_id: str,
+        capability_version: int,
+        payload: bytes,
+        *,
+        media_type: str,
+        parameters: Mapping[str, Any] | None = None,
+    ) -> ValidatedRequest:
+        request: ParsedFusionCandidate | FusionCompareRequest
+        started = perf_counter()
         if capability_id == CAPABILITY:
-            return self._execute_candidate(payload, media_type=media_type, parameters=parameters)
-        if capability_id == COMPARE_CAPABILITY:
+            if media_type != "application/json":
+                raise UnsupportedMediaTypeError("fusion-candidate requires application/json")
+            if parameters:
+                raise InvalidInputError("fusion-candidate accepts no execution parameters")
+            request = parse_fusion_candidate(payload)
+        elif capability_id == COMPARE_CAPABILITY:
             if capability_version != 1:
                 raise ProviderExecutionError(
                     f"unsupported fusion-compare capability/version: "
                     f"{capability_id}@{capability_version}"
                 )
-            return self._execute_compare(payload, media_type=media_type, parameters=parameters)
-        raise ProviderExecutionError(f"unsupported fusion capability: {capability_id}")
+            if media_type != "application/json":
+                raise UnsupportedMediaTypeError("fusion-compare requires application/json")
+            if parameters:
+                raise InvalidInputError(
+                    "fusion-compare accepts no execution parameters",
+                    reason="parameters_not_accepted",
+                )
+            request = parse_fusion_compare_request(payload)
+        else:
+            raise ProviderExecutionError(f"unsupported fusion capability: {capability_id}")
+        return ValidatedRequest(
+            capability_id, capability_version, request, perf_counter() - started
+        )
 
-    def _execute_candidate(
-        self,
-        payload: bytes,
-        *,
-        media_type: str,
-        parameters: Mapping[str, Any] | None,
-    ) -> ExtractionResult:
-        if media_type != "application/json":
-            raise UnsupportedMediaTypeError("fusion-candidate requires application/json")
-        if parameters:
-            raise InvalidInputError("fusion-candidate accepts no execution parameters")
+    def execute_validated(self, request: ValidatedRequest) -> ExtractionResult:
+        if request.capability_id == CAPABILITY:
+            return self._execute_candidate(request)
+        return self._execute_compare(request)
 
+    def _execute_candidate(self, validated: ValidatedRequest) -> ExtractionResult:
         started_at = datetime.now(UTC)
-        started_clock = perf_counter()
-        result = compose_fusion_candidate(payload)
+        started_clock = perf_counter() - validated.validation_seconds
+        result = compose_parsed_fusion_candidate(cast("ParsedFusionCandidate", validated.value))
         completed_at = datetime.now(UTC)
 
         return ExtractionResult(
@@ -228,25 +267,11 @@ class DocstructFusionProvider:
             configuration={"capability": CAPABILITY, "composition": REVISION},
         )
 
-    def _execute_compare(
-        self,
-        payload: bytes,
-        *,
-        media_type: str,
-        parameters: Mapping[str, Any] | None,
-    ) -> ExtractionResult:
-        if media_type != "application/json":
-            raise UnsupportedMediaTypeError("fusion-compare requires application/json")
-        if parameters:
-            raise InvalidInputError(
-                "fusion-compare accepts no execution parameters",
-                reason="parameters_not_accepted",
-            )
-
+    def _execute_compare(self, validated: ValidatedRequest) -> ExtractionResult:
         require_docstruct_pin()
+        request = cast("FusionCompareRequest", validated.value)
         started_at = datetime.now(UTC)
-        started = perf_counter()
-        request = parse_fusion_compare_request(payload)
+        started = perf_counter() - validated.validation_seconds
         try:
             result = compare_fusion(request)
         except ToolboxError:

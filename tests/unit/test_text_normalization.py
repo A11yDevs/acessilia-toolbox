@@ -245,7 +245,8 @@ def test_algorithm_failure_and_expired_budget_publish_no_partial_result(monkeypa
     with pytest.raises(ProviderExecutionError):
         execute(payload())
     monkeypatch.setattr(docstruct_text, "normalize_text", original)
-    clock = iter([0.0, 6.0])
+    # Half the time in parsing, half in the algorithm: the budget covers both.
+    clock = iter([0.0, 3.0, 10.0, 13.0])
     monkeypatch.setattr(docstruct_text, "perf_counter", lambda: next(clock))
     with pytest.raises(ProviderTimeoutError):
         execute(payload())
@@ -259,7 +260,8 @@ def test_configured_timeout_and_cap_are_respected(monkeypatch, configured, elaps
     provider = DocstructTextProvider(
         descriptor().model_copy(update={"timeout_seconds": configured})
     )
-    clock = iter([10.0, 10.0 + elapsed])
+    # Half the time in parsing, half in the algorithm: the budget covers both.
+    clock = iter([10.0, 10.0 + elapsed / 2, 20.0, 20.0 + elapsed / 2])
     monkeypatch.setattr(docstruct_text, "perf_counter", lambda: next(clock))
     if times_out:
         with pytest.raises(ProviderTimeoutError):
@@ -289,7 +291,8 @@ def test_executor_timeout_does_not_publish_and_retry_uses_original_input(monkeyp
 
     original = "a-\nb-\nc"
     request_bytes = payload(original)
-    clock = iter([0.0, 1.5, 2.0, 2.5])
+    # (parse, algorithm) per execution: 0.75 + 0.75 exceeds 1.0 s only together.
+    clock = iter([0.0, 0.75, 10.0, 10.75, 20.0, 20.25, 30.0, 30.25])
     monkeypatch.setattr(docstruct_text, "perf_counter", lambda: next(clock))
     algorithm = Mock(wraps=docstruct_text.normalize_text)
     monkeypatch.setattr(docstruct_text, "normalize_text", algorithm)

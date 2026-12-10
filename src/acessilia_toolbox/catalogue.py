@@ -30,14 +30,22 @@ This is a static check of the configuration. It does not prove the version a
 remote service reports at run time (A11yDevs/acessilia-toolbox#210).
 Consumers keep validating the versions they pin (the Acessilia SDK checks the
 provenance).
+
+The same check covers pre-cache input validation (#302): a capability version
+that declares ``execution.pre_cache_validation`` needs a registered validator in
+every configured provider's adapter, and a cacheable version taking a strict
+request contract (``artifact/<name>-request@N``) must declare it, so the rule
+cannot become optional by omission.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from acessilia_toolbox.core.capability import CapabilityRegistry
 from acessilia_toolbox.core.errors import ConfigurationError
+from acessilia_toolbox.core.pre_cache_validation import registers_validator
 from acessilia_toolbox.core.provider import (
     ProviderDescriptor,
     ProviderRegistry,
@@ -58,8 +66,13 @@ __all__ = [
     "load_catalogue",
     "manifest_provider_constraint",
     "satisfies",
+    "validation_coverage_violations",
     "verify_runtime_version",
 ]
+
+#: Input schemas published for a strict request DTO. A cacheable capability
+#: version that takes one has rules a cache hit would otherwise skip.
+_STRICT_REQUEST_SCHEMA = re.compile(r"artifact/[a-z0-9_-]+-request@[0-9]+")
 
 
 def _binding_violations(
@@ -102,12 +115,50 @@ def catalogue_violations(
     return violations
 
 
+def validation_coverage_violations(
+    capabilities: CapabilityRegistry, providers: ProviderRegistry
+) -> list[str]:
+    """Every capability version whose pre-cache validation is not covered (#302).
+
+    A provider id without an adapter in ``ADAPTERS`` is skipped: it cannot be
+    executed with them, and the executor refuses any adapter that lacks the
+    required validator.
+    """
+    violations: list[str] = []
+    for manifest in capabilities.manifests():
+        if not manifest.execution.pre_cache_validation:
+            schema = manifest.input.schema_ref
+            if manifest.execution.cacheable and _STRICT_REQUEST_SCHEMA.fullmatch(schema):
+                violations.append(
+                    f"{manifest.key} is cacheable and takes the strict request contract "
+                    f"{schema}: it must declare execution.pre_cache_validation"
+                )
+            continue
+        for descriptor in providers.for_capability(manifest.id):
+            adapter = ADAPTERS.get(descriptor.id)
+            if adapter is None:
+                continue
+            if not registers_validator(adapter, manifest):
+                violations.append(
+                    f"{manifest.key} requires pre-cache validation and provider "
+                    f"{descriptor.id} registers no validator for it"
+                )
+    return violations
+
+
 def check_catalogue(capabilities: CapabilityRegistry, providers: ProviderRegistry) -> None:
-    """Refuse a catalogue whose provider versions disagree (#190)."""
+    """Refuse a catalogue whose provider versions disagree (#190) or that leaves
+    required pre-cache validation uncovered (#302).
+    """
     violations = catalogue_violations(capabilities, providers)
     if violations:
         raise ConfigurationError(
             "provider versions disagree with the catalogue: " + "; ".join(violations)
+        )
+    uncovered = validation_coverage_violations(capabilities, providers)
+    if uncovered:
+        raise ConfigurationError(
+            "pre-cache input validation is not covered: " + "; ".join(uncovered)
         )
 
 

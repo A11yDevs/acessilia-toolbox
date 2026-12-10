@@ -244,6 +244,7 @@ def test_a_minimal_manifest_publishes_its_defaults_everywhere(tmp_path: Path) ->
             "idempotent": True,
             "cacheable": True,
             "timeout_hint_seconds": 120,
+            "pre_cache_validation": False,
         },
     }
     for interface, blocks in published.items():

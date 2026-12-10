@@ -573,12 +573,17 @@ def test_unsupported_parameters_are_rejected_before_composition(monkeypatch):
     case = next(c for c in POSITIVE if c["name"] == "mono-single-source")
     algorithm_called = []
     monkeypatch.setattr(
-        docstruct_fusion, "compose_fusion_candidate",
+        docstruct_fusion, "compose_parsed_fusion_candidate",
         lambda *a, **k: algorithm_called.append(True) or b"{}",
     )
     with pytest.raises(InvalidInputError):
         execute(payload_for(case), parameters={"strategy_override": "aggressive"})
     assert not algorithm_called
+    # The patched name is the one the adapter runs, so the guard above can fail.
+    DocstructFusionProvider(descriptor()).execute(
+        CAPABILITY, payload_for(case), filename="fusion.json", media_type="application/json"
+    )
+    assert algorithm_called == [True]
 
 
 # --- Provider versions, provenance and cache identity (#275 / AR-01) -----

@@ -795,7 +795,8 @@ def test_algorithm_failure_and_timeout_publish_no_partial_result(monkeypatch):
     with pytest.raises(ProviderExecutionError):
         execute(valid)
     monkeypatch.setattr(docstruct_structure, "repair_structure", original)
-    clock = iter([0.0, 31.0])
+    # Half the time in parsing, half in the algorithm: the budget covers both.
+    clock = iter([0.0, 15.5, 100.0, 115.5])
     monkeypatch.setattr(docstruct_structure, "perf_counter", lambda: next(clock))
     with pytest.raises(ProviderTimeoutError):
         execute(valid)

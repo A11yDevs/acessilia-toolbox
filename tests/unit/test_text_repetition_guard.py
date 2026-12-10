@@ -234,7 +234,8 @@ def test_algorithm_failure_and_expired_budget_publish_no_partial_result(monkeypa
     with pytest.raises(ProviderExecutionError, match="repetition guard failed"):
         execute(payload())
     monkeypatch.setattr(docstruct_text, "guard_repetition", original)
-    clock = iter([0.0, 6.0])
+    # Half the time in parsing, half in the algorithm: the budget covers both.
+    clock = iter([0.0, 3.0, 10.0, 13.0])
     monkeypatch.setattr(docstruct_text, "perf_counter", lambda: next(clock))
     with pytest.raises(ProviderTimeoutError):
         execute(payload())

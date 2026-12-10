@@ -172,6 +172,7 @@ def test_manifest_is_published_and_consistent():
         "idempotent": True,
         "cacheable": True,
         "timeout_hint_seconds": 60,
+        "pre_cache_validation": True,
     }
     assert manifest["providers"] == [{"id": "docstruct-fusion", "version": "1.1.0+"}]
     assert "dry_run" not in manifest["description"]
@@ -1475,7 +1476,8 @@ def test_algorithm_failure_and_timeout_publish_no_partial_result(monkeypatch):
         execute(valid)
     monkeypatch.setattr(docstruct_fusion, "compare_fusion", original)
 
-    clock = iter([0.0, 61.0])
+    # Half the time in parsing, half in the algorithm: the budget covers both.
+    clock = iter([0.0, 30.5, 100.0, 130.5])
     monkeypatch.setattr(docstruct_fusion, "perf_counter", lambda: next(clock))
     with pytest.raises(ProviderTimeoutError):
         execute(valid)

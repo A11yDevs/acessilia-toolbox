@@ -24,7 +24,7 @@ privado junto ao resultado existente; não expõe o digest nem seu material de o
 | Campo | Regra de correspondência |
 |---|---|
 | Rota | Upload de artefato e execução de capacidade são distintos, inclusive para `artifact.store`. |
-| Capacidade | Id/versão resolvidos e dados de vinculação do manifesto. |
+| Capacidade | Id/versão resolvidos e dados de vinculação do manifesto, exceto `execution.pre_cache_validation`, que não altera o que a requisição pede. |
 | Provider | Descritor resolvido, incluindo versão e configuração. |
 | Entrada enviada | Bytes exatos, nome efetivo do arquivo e tipo de mídia. |
 | Entrada referenciada | Id canônico `sha256:`; o digest equivalente sem prefixo corresponde. |

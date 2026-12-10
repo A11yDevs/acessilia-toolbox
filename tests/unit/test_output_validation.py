@@ -176,13 +176,14 @@ def test_cached_normalization_counts_use_existing_dto_invariants(monkeypatch, no
     from acessilia_toolbox.providers.docstruct_text import CAPABILITY, DocstructTextProvider
 
     calls = []
-    original = DocstructTextProvider.execute
+    # The executor runs a validating adapter through execute_validated.
+    original = DocstructTextProvider.execute_validated
 
-    def observe(self, *args, **kwargs):
+    def observe(self, request):
         calls.append(True)
-        return original(self, *args, **kwargs)
+        return original(self, request)
 
-    monkeypatch.setattr(DocstructTextProvider, "execute", observe)
+    monkeypatch.setattr(DocstructTextProvider, "execute_validated", observe)
     cache = DictCache()
     runtime = normalization_executor(cache=cache)
     request = {"filename": "batch.json", "media_type": "application/json"}

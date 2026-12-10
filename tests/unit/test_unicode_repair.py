@@ -478,7 +478,8 @@ def test_algorithm_failure_and_expired_budget_publish_no_partial_result(monkeypa
     with pytest.raises(ProviderExecutionError):
         execute(payload([prose("e1", "x")]))
     monkeypatch.setattr(docstruct_text, "repair_unicode", original)
-    clock = iter([0.0, 6.0])
+    # Half the time in parsing, half in the algorithm: the budget covers both.
+    clock = iter([0.0, 3.0, 10.0, 13.0])
     monkeypatch.setattr(docstruct_text, "perf_counter", lambda: next(clock))
     with pytest.raises(ProviderTimeoutError):
         execute(payload([prose("e1", "x")]))
@@ -803,42 +804,90 @@ def execute_capability(data: bytes, cache: MemoryExecutionCache) -> CapabilityRe
 
 
 @pytest.mark.parametrize("depth", [MAX_TABLE_AST_DEPTH + 1, 200])
-def test_an_over_deep_payload_is_served_from_a_warm_cache_entry(monkeypatch, depth):
-    """DEFECT, tracked in #302: a cache hit is not re-validated.
+def test_a_warm_cache_entry_never_serves_an_over_deep_payload(monkeypatch, depth):
+    """Regression for #302: the contract is checked before the cache is read.
 
-    Depth validation lives in ``UnicodeRepairRequest``, which the adapter parses
-    only after ``CapabilityExecutor`` has read the cache, so a warm entry would
-    be served for exactly the payloads the limit is meant to reject. This is a
-    historical hazard, not a live exposure: provider version 1.1.1 is a cache
-    identity change, so no entry written before the bump is read again, and a
-    1.1.1 entry can only be written after this validation accepts the payload.
-    The entry is written here by lifting the limit inside the same build, so the
-    cache key is unchanged; the published Redis cache keeps entries seven days.
-
-    The window starts at the limit and ends where the write exhausts ``deepcopy``
-    recursion, measured here at about 250 levels.
-
-    This test pins the latent ordering, which ``docs/unicode-repair.md`` states.
-    When input validation moves ahead of the cache read
-    (https://github.com/A11yDevs/acessilia-toolbox/issues/302), invert it to
-    expect the 400.
+    The entry is seeded as a build without the limit would have: same provider
+    identity, so the same cache key. Before #302 the second call returned it
+    with ``cache_hit=True``.
     """
     data = nested_table_payload(depth, "objects")
-    with pytest.raises(ValidationError, match="exceeds 64 container levels"):
-        UnicodeRepairRequest.model_validate(json.loads(data))
     cache = MemoryExecutionCache()
 
     with monkeypatch.context() as build_without_the_limit:
-        # A build without the limit accepted this payload and cached its result.
         build_without_the_limit.setattr(
             "acessilia_toolbox.operations.unicode_repair.MAX_TABLE_AST_DEPTH", 10**6
         )
-        cold = execute_capability(data, cache)
-    assert cold.provenance.cache_hit is False
+        seeded = execute_capability(data, cache)
+    assert seeded.provenance.cache_hit is False
     assert list(cache.entries) == cache.reads  # written under the read key
+    reads, entries = list(cache.reads), dict(cache.entries)
 
-    # The limit is back, the payload is over it, and the warm entry is served.
-    warm = execute_capability(data, cache)
-    assert warm.provenance.cache_hit is True
-    assert cache.reads == [cache.reads[0], cache.reads[0]]
-    assert warm.document == cold.document
+    with pytest.raises(InvalidInputError) as rejected:
+        execute_capability(data, cache)
+    assert rejected.value.http_status == 400
+    assert rejected.value.code == "invalid_input"
+    assert rejected.value.details == {"reason": "depth"}
+    assert cache.reads == reads  # the entry was never looked up
+    assert cache.entries == entries  # and nothing was written
+
+    # The entry is still there and its key still matches: the rejection is the
+    # validation, not a miss.
+    with monkeypatch.context() as build_without_the_limit:
+        build_without_the_limit.setattr(
+            "acessilia_toolbox.operations.unicode_repair.MAX_TABLE_AST_DEPTH", 10**6
+        )
+        again = execute_capability(data, cache)
+    assert again.provenance.cache_hit is True
+    assert again.document == seeded.document
+
+
+@pytest.mark.parametrize("depth", [MAX_TABLE_AST_DEPTH + 1, 200])
+def test_a_warm_cache_entry_never_serves_an_over_deep_upload_over_rest(monkeypatch, depth):
+    """The REST route hands the executor a stream, not bytes (#302)."""
+    monkeypatch.setattr("acessilia_toolbox.api.auth.TOOLBOX_API_KEY", "unicode-repair-test-key")
+    data = nested_table_payload(depth, "objects")
+    cache = MemoryExecutionCache()
+    app = create_app(
+        CapabilityRegistry.from_directory(ROOT / "capabilities"),
+        ProviderRegistry([descriptor()]),
+        cache=cache,
+    )
+
+    def post(client):
+        return client.post(
+            f"/v1/capabilities/{CAPABILITY}:execute",
+            headers={"Authorization": "Bearer unicode-repair-test-key"},
+            files={"file": ("batch.json", data, "application/json")},
+        )
+
+    with TestClient(app) as client:
+        with monkeypatch.context() as build_without_the_limit:
+            build_without_the_limit.setattr(
+                "acessilia_toolbox.operations.unicode_repair.MAX_TABLE_AST_DEPTH", 10**6
+            )
+            seeded = post(client)
+        assert seeded.status_code == 200, seeded.text
+        reads, entries = list(cache.reads), dict(cache.entries)
+        assert len(entries) == 1
+        response = post(client)
+
+    assert response.status_code == 400, response.text
+    assert response.json()["details"] == {"reason": "depth"}
+    assert cache.reads == reads
+    assert cache.entries == entries
+
+
+@pytest.mark.parametrize("depth", [MAX_TABLE_AST_DEPTH + 1, 200])
+def test_a_cold_cache_rejects_the_same_payload_the_same_way(monkeypatch, depth):
+    algorithm = Mock()
+    monkeypatch.setattr(docstruct_text, "repair_unicode", algorithm)
+    cache = MemoryExecutionCache()
+
+    with pytest.raises(InvalidInputError) as rejected:
+        execute_capability(nested_table_payload(depth, "objects"), cache)
+
+    assert (rejected.value.http_status, rejected.value.details) == (400, {"reason": "depth"})
+    assert cache.reads == []
+    assert cache.entries == {}
+    algorithm.assert_not_called()
