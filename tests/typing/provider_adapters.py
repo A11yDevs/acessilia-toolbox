@@ -111,5 +111,7 @@ PRE_CACHE_VALIDATING: tuple[Callable[[ProviderDescriptor], PreCacheValidatingAda
     DocstructFusionProvider,
     DocstructRepetitionProvider,
     DocstructStructureProvider,
+    DocstructTablesProvider,
     DocstructTextProvider,
+    DocstructVisualProvider,
 )

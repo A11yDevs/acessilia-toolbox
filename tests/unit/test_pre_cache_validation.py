@@ -18,6 +18,8 @@ from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
+from tests.fixtures.docstruct_envelope import payload as envelope_payload
+from tests.fixtures.docstruct_envelope import sample as envelope_sample
 from tests.unit import test_fusion_candidate_capability as candidate_cases
 from tests.unit import test_fusion_compare as compare_cases
 from tests.unit import test_text_normalization as normalize_cases
@@ -44,7 +46,7 @@ from acessilia_toolbox.core.provider import (
     ProviderRegistry,
     ValidatedRequest,
 )
-from acessilia_toolbox.operations import fusion_candidate
+from acessilia_toolbox.operations import docstruct_envelope, fusion_candidate
 from acessilia_toolbox.providers import (
     ADAPTERS,
     create_adapter,
@@ -63,6 +65,8 @@ REPETITION = "document.text.guard_repetition"
 STRUCTURE = "document.structure.repair"
 COMPARE = "document.fusion.compare"
 CANDIDATE = "document.fusion.candidate"
+TABLES = "document.table.normalize"
+VISUAL = "document.visual.context"
 
 
 class MemoryCache:
@@ -144,6 +148,21 @@ CASES = [
         COMPARE,
         _compare_payload,
         _shrink(docstruct_fusion, "MAX_REQUEST_BYTES"),
+        UploadTooLargeError,
+        413,
+    ),
+    # The two strict-envelope C-10 capabilities share one byte limit (#1135).
+    Case(
+        TABLES,
+        lambda: envelope_payload(envelope_sample("assess_garble")),
+        _shrink(docstruct_envelope, "MAX_REQUEST_BYTES"),
+        UploadTooLargeError,
+        413,
+    ),
+    Case(
+        VISUAL,
+        lambda: envelope_payload(envelope_sample("analyze_ownership")),
+        _shrink(docstruct_envelope, "MAX_REQUEST_BYTES"),
         UploadTooLargeError,
         413,
     ),
@@ -302,7 +321,16 @@ def test_a_rejection_is_deterministic():
 #: before the cache.
 VALIDATED_BEFORE_THE_CACHE = {
     f"{capability}@1"
-    for capability in (CANDIDATE, COMPARE, STRUCTURE, REPETITION, NORMALIZE, UNICODE)
+    for capability in (
+        CANDIDATE,
+        COMPARE,
+        STRUCTURE,
+        REPETITION,
+        NORMALIZE,
+        UNICODE,
+        TABLES,
+        VISUAL,
+    )
 }
 #: No strict request DTO: media inputs, loose JSON read by the provider, or rules
 #: that belong to the provider's configuration or runtime and are not promoted.
@@ -367,6 +395,26 @@ def test_a_declared_capability_without_a_validator_does_not_start(monkeypatch):
     for start in (check_catalogue, create_app):
         with pytest.raises(ConfigurationError, match="registers no validator"):
             start(CAPABILITIES, PROVIDERS)
+
+
+def test_the_catalogue_accepts_the_two_c10_capabilities():
+    """Cacheable strict contracts, so both declare the validation and deliver it."""
+    for capability in (TABLES, VISUAL):
+        assert CAPABILITIES.get(capability, 1).execution.pre_cache_validation is True
+
+    check_catalogue(CAPABILITIES, PROVIDERS)
+    assert validation_coverage_violations(CAPABILITIES, PROVIDERS) == []
+
+
+@pytest.mark.parametrize("capability", [TABLES, VISUAL])
+def test_an_invalid_c10_request_reaches_neither_the_cache_nor_the_provider(capability: str):
+    cache = MemoryCache()
+
+    with pytest.raises(InvalidInputError) as rejected:
+        run(cache, capability, b'{"contract": "not-this-contract"}')
+
+    assert rejected.value.http_status == 400
+    assert (cache.reads, cache.writes) == ([], [])
 
 
 @pytest.mark.parametrize("cacheable", [True, False])
