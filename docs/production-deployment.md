@@ -49,6 +49,18 @@ identity during startup; exact equality is intentional.
 | `pure-text`, `pure-code`, `pure-accessibility`, `pure-chem` | `1.0` | `1.0.0` |
 | `pure-media-inspect` | `1.1` | `1.1.0` |
 | `homr` | `0.1` | `0.1.0` |
+| `docstruct-text` | `1.1.0` | `1.1.1` |
+
+`docstruct-text` 1.1.1 is a cache-identity change, not a contract change: its
+capabilities, manifests, schemas and the published contract are unchanged, and
+the manifests still bind it to `1.0.0+` and `1.1.0+`. The descriptor must
+nevertheless state exactly `1.1.1`; a mounted registry that still pins `1.1.0`
+fails the same exact-identity startup check and must be updated before rollout.
+The bump also makes every cache entry written before it unreachable:
+`document.text.repair_unicode` results computed before the `table_ast` depth
+limit (`docs/unicode-repair.md`) are recomputed on demand, and
+`document.text.normalize` entries cold-start for the same reason. No cache
+flush is required.
 
 1. Inventory the actual `TOOLBOX_PROVIDERS_CONFIG` and mounted files in each
    deployment. Back up the previous image digest and matching configuration
