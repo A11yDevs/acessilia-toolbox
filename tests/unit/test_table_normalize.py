@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from docstruct.tables.ast import effective_section_row_widths
+from docstruct.tables.text_rows import rows_from_visual_table_text
 from tests.fixtures.docstruct_envelope import (
     TABLES,
     ast,
@@ -21,12 +22,18 @@ from tests.fixtures.docstruct_envelope import (
 
 from acessilia_toolbox.core.errors import InvalidInputError
 from acessilia_toolbox.operations import table_normalize
-from acessilia_toolbox.operations.table_normalize import exceeds_grid_limits
+from acessilia_toolbox.operations.table_normalize import exceeds_grid_limits, text_grid_cells
 
 
 def rejected(body: dict[str, Any]) -> None:
     with pytest.raises(InvalidInputError):
         execute_bytes(TABLES, payload(body))
+
+
+def over_limit(body: dict[str, Any]) -> None:
+    with pytest.raises(InvalidInputError) as raised:
+        execute_bytes(TABLES, payload(body))
+    assert raised.value.details["reason"] == "limit_exceeded"
 
 
 # -- assess_garble ------------------------------------------------------------
@@ -153,11 +160,19 @@ def hostile_rowspans() -> dict[str, Any]:
             True,
         ),
         (hostile_rowspans(), True),
+        (ast(["a"] * 1000, *[["a"]] * 99), False),
+        (ast(["a"] * 1000, *[["a"]] * 100), True),
+        (ast(*[[]] * 5000, ["a"] * 1000), False),
     ],
-    ids=["row-at-limit", "row-over", "grid-at-limit", "grid-over", "sections-sum", "rowspans"],
+    ids=["row-at-limit", "row-over", "grid-at-limit", "grid-over", "sections-sum", "rowspans",
+         "jagged-at-limit", "jagged-over", "cell-less-rows"],
 )
 def test_grid_limits(tree: dict[str, Any], over: bool) -> None:
     assert exceeds_grid_limits(tree) is over
+
+
+def _grid(widths: list[int]) -> int:
+    return sum(1 for width in widths if width) * max(widths, default=0)
 
 
 def test_grid_walker_places_spans_as_docstruct_does(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -173,7 +188,11 @@ def test_grid_walker_places_spans_as_docstruct_does(monkeypatch: pytest.MonkeyPa
             }
             for _ in range(rng.randint(1, 6))
         ]
-        total = sum(effective_section_row_widths(rows))
+        # Rows times columns, as received and with cell-less rows normalized away.
+        total = max(
+            _grid(effective_section_row_widths(placement))
+            for placement in (rows, [row for row in rows if row["cells"]])
+        )
         monkeypatch.setattr(table_normalize, "MAX_GRID_CELLS", total)
         assert exceeds_grid_limits({"body": rows}) is False, rows
         if total:
@@ -216,6 +235,145 @@ def test_cell_count_limit_rejects_the_request(operation: str) -> None:
         body = table_request(operation, id="t", text="a|b\n" * 50_001)
 
     rejected(body)
+
+
+#: One row of 1,000 cells and 100 rows of one: 1,100 cells, a 101,000-cell grid.
+JAGGED = [["w"] * 1000, *[["w"]] * 100]
+WIDE_SPAN = {"body": [{"cells": [{"text": "w", "colspan": 1000}]}] * 101}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        table_request(
+            "assess_garble",
+            placeholder_text="p",
+            tables=[{"id": "t", "text": None, "table_ast": ast(*JAGGED)}],
+        ),
+        table_request(
+            "backfill_from_text", id="t", text="\n".join(["a|" * 1000, *["a|b"] * 100])
+        ),
+        table_request("compare_reread", id="t", misread_ast=ast(["a"]), candidate_rows=JAGGED),
+        table_request("compare_reread", id="t", misread_ast=ast(*JAGGED), candidate_rows=[]),
+        table_request("compare_reread", id="t", misread_ast=WIDE_SPAN, candidate_rows=[]),
+    ],
+    ids=["assess-ast", "backfill-text", "compare-candidate", "compare-misread",
+         "compare-misread-spans"],
+)
+def test_every_rejecting_operation_counts_the_logical_grid(body: dict[str, Any]) -> None:
+    over_limit(body)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        {"table_ast": ast(*JAGGED)},
+        {"structured_rows": [{"cells": [cell(text) for text in row]} for row in JAGGED]},
+    ],
+    ids=["table-ast", "structured-rows"],
+)
+def test_normalize_reports_a_jagged_grid_over_the_limit(source: dict[str, Any]) -> None:
+    result = run(structured_request() | source)
+
+    assert result["error_reason"] == "table_limits_exceeded"
+    assert result["table_ast"] is None
+
+
+def test_a_grid_at_the_limit_is_accepted():
+    result = compare(ast(*JAGGED[:100]), JAGGED[:100])
+
+    assert (result["misread_columns"], result["candidate_columns"]) == (1000, 1000)
+
+
+# -- text is bounded before it is parsed --------------------------------------
+
+
+def forbid_docstruct(monkeypatch: pytest.MonkeyPatch) -> None:
+    def called(*args: object, **kwargs: object) -> None:
+        raise AssertionError("docstruct was called before the limit was enforced")
+
+    for name in (
+        "linearize_table_for_text",
+        "normalize_table_ast",
+        "raw_rows_from_table_ast",
+        "rows_from_visual_table_text",
+        "table_ast_column_count",
+        "table_ast_from_rows",
+        "table_ast_from_structured_rows",
+        "table_ast_has_structured_content",
+        "table_garble_reason",
+    ):
+        monkeypatch.setattr(table_normalize, name, called)
+
+
+@pytest.mark.parametrize("operation", ["assess_garble", "backfill_from_text"])
+@pytest.mark.parametrize("delimiter", ["|", "\t", ";", ","], ids=["pipe", "tab", "semi", "comma"])
+def test_oversized_text_is_refused_before_any_docstruct_call(
+    monkeypatch: pytest.MonkeyPatch, operation: str, delimiter: str
+) -> None:
+    text = f"a{delimiter}b\n" * 150_000  # 300,000 cells in under 1,000,000 characters
+    if operation == "assess_garble":
+        # A sound table comes first: the batch is bounded before it is read.
+        body = table_request(
+            operation,
+            placeholder_text="p",
+            tables=[
+                {"id": "ok", "text": "a|b\nc|d", "table_ast": ast(["a", "b"])},
+                {"id": "big", "text": text, "table_ast": None},
+            ],
+        )
+    else:
+        body = table_request(operation, id="t", text=text)
+    forbid_docstruct(monkeypatch)
+
+    over_limit(body)
+
+
+@pytest.mark.parametrize("operation", ["assess_garble", "backfill_from_text"])
+def test_the_text_limit_is_the_grid_not_the_length(
+    monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    def body(text: str) -> dict[str, Any]:
+        if operation == "backfill_from_text":
+            return table_request(operation, id="t", text=text)
+        tables = [{"id": "t", "text": text, "table_ast": None}]
+        return table_request(operation, placeholder_text="p", tables=tables)
+
+    monkeypatch.setattr(table_normalize, "MAX_GRID_CELLS", 4)
+
+    run(body("a|b\n|---|---|\nc|d"))
+    run(body("prose, with a comma\n" * 1))
+    over_limit(body("a|b\nc|d\ne|f"))
+    over_limit(body("a|b|c\nd|e"))
+
+
+def _parsed_grid(text: str) -> int:
+    rows = rows_from_visual_table_text(text.strip())
+    return len(rows) * max((len(row) for row in rows), default=0)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "| a | b |\n| --- | :--: |\n| c | d |",
+        "- | -\n- | -",
+        "a\tb\tc\nd,e\tf\ng",
+        "a;b, x\nc;d, y",
+        "a,b,c\r\nd,e,f\u2028g,h",
+        "x|y\none;two;three\nfour;five;six",
+        "|||\n | \n;;;",
+    ],
+)
+def test_the_text_count_matches_the_docstruct_parser(text: str) -> None:
+    assert text_grid_cells(text) == _parsed_grid(text)
+
+
+def test_the_text_count_matches_the_docstruct_parser_on_random_text():
+    rng = random.Random(1135)
+    alphabet = ["a", "b", " ", "|", "\t", ";", ",", "\n", "-", "--", ":", "\r", "\x0c"]
+    for _ in range(5000):
+        text = "".join(rng.choices(alphabet, k=rng.randint(0, 40)))
+        assert text_grid_cells(text) == _parsed_grid(text), repr(text)
 
 
 # -- backfill_from_text -------------------------------------------------------

@@ -52,9 +52,12 @@ A fixed pipeline, in this order:
 | `is_confirmed_logo` | With `described=false` it means "not discarded by the text", not "confirmed". |
 | `scene_text_residue` | The scene text the image must still carry beyond `text`. With `described=false`, all meaningful fragments. |
 
+The collapse is opt-in. `collapse_repetition` is required and has no schema
+default; send `false` unless the collapse is needed. Its input is bounded and it
+is slow near that bound: see [Latency](#latency).
+
 Collapsing is not idempotent over its own output: apply the result once and do
-not send it again with `collapse_repetition=true`. A caller that wants only the
-sentence removal sends `false`.
+not send it again with `collapse_repetition=true`.
 
 `scene_text_residue` follows docstruct's current behaviour, including the known
 defect A11yDevs/acessilia#658 (a transcribed scene can drop a short fragment the
@@ -79,11 +82,13 @@ characters.
 | `pages` / `elements` | 2,000 / 20,000 |
 | `scene_text` / `surrounding_text` / `mentioned_elements` | 5,000 / 64 / 1,000 items of 10,000 characters |
 | `description` / element `text` | 100,000 / 1,000,000 characters |
-| Execution | 30 s |
+| With `collapse_repetition=true`: `description` plus every `scene_text` and `surrounding_text` entry | 100,000 characters in total |
+| Execution budget | 30 s |
 
 | Condition | Error |
 |---|---|
 | Invalid JSON or schema, duplicate key or id, non-finite number, lone surrogate, item limit, parameters | `invalid_input` (400) |
+| Collapse input over its total | `invalid_input` (400), `details.reason` = `limit_exceeded` |
 | Request over 8 MiB | `upload_too_large` (413) |
 | Not `application/json` | `unsupported_media_type` (415) |
 | Result off its schema / unexpected failure | `provider_output_invalid` / `provider_execution_failed` (502) |
@@ -93,12 +98,29 @@ characters.
 
 No result is ever partial.
 
-The 30 s budget is checked between pages and pictures and after execution.
-docstruct's functions cannot be interrupted, so a request inside every limit can
-still occupy a worker far past the budget before it returns `provider_timeout`.
-The known case is `collapse_repetition=true` with a description that repeats a
-word its sources repeat too: the cost grows with the product of both lengths
-(about 17 s for 100 description tokens against a 100,000-token source). Many
-fragments against a very long description are also costly. Send
-`collapse_repetition=false` when the collapse is not needed, and treat this
-capability as one for trusted callers until docstruct bounds that cost.
+## Latency
+
+The 30 s budget is **not** a latency guarantee. It is checked between pages and
+pictures and between steps, and docstruct's functions cannot be interrupted: a
+call that has started runs to its end, and only then does the request return
+`provider_timeout`.
+
+The collapse is the known slow case. Its cost is finite because its input is
+bounded, but it grows with the product of the description length and the source
+length. The worst case is a description that repeats a word its sources repeat
+just as often. Measured on one developer machine with docstruct 0.6.0, the input
+split evenly between description and source:
+
+| Total characters | Collapse time |
+|---|---|
+| 8,000 | 13 s |
+| 16,000 | about 1 min |
+| 32,000 | 6 min |
+| 100,000 (the limit) | 40 to 60 min (extrapolated, not run) |
+
+So a request within every limit can occupy a worker far past 30 s. Inputs that
+collapse, and short descriptions, are much cheaper, but a caller must not rely on
+that for untrusted text. Cancellation does not stop a collapse already running.
+
+Sentence removal and the residue are not bounded by the collapse limit; many
+fragments against a very long description are also costly.

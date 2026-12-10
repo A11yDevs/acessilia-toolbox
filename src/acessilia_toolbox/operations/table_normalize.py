@@ -12,7 +12,8 @@ with the caller:
 - ``compare_reread``: the metrics of a candidate rereading of a misread table.
 
 A table is limited to 1,000 summed column spans per row and 100,000 logical
-grid cells, checked before any projection: ``normalize_structured`` reports
+grid cells (rows times columns of the normalized grid), checked before any
+projection or text parsing: ``normalize_structured`` reports
 ``table_limits_exceeded``, the other operations reject the request.
 
 See ``docs/table-normalize.md``.
@@ -70,6 +71,7 @@ MAX_GRID_CELLS = 100_000
 
 _TABLE_WORD = re.compile(r"\w{2,}")
 _SECTIONS = ("header", "body", "footer")
+_SEPARATOR_PART = re.compile(r":?-{2,}:?")
 
 Scope = Literal["none", "row", "col", "rowgroup", "colgroup"]
 GarbleReason = Literal["collapsed_rows", "duplicated_cells"]
@@ -335,16 +337,15 @@ TableNormalizeResultAdapter: TypeAdapter[_Result] = TypeAdapter(
 # -- Limits -------------------------------------------------------------------
 
 
-def exceeds_grid_limits(table_ast: Mapping[str, Any]) -> bool:
-    """Whether a table's logical grid is over the limits, without projecting it.
+def _placement_over_limits(sections: Iterable[Sequence[Mapping[str, Any]]]) -> bool:
+    """Place spans as docstruct does and stop at the first row over a limit.
 
-    Places spans as docstruct does, section by section, but stops at the first
-    row over a limit, so a hostile span combination never builds a huge grid.
+    A hostile span combination therefore never builds a huge grid.
     """
-    total = 0
-    for name in _SECTIONS:
+    rows = columns = 0
+    for section in sections:
         carried: dict[int, int] = {}
-        for row in table_ast.get(name) or []:
+        for row in section:
             cells = row.get("cells") or []
             if sum(cell.get("colspan", 1) for cell in cells) > MAX_ROW_COLSPAN:
                 return True
@@ -370,23 +371,73 @@ def exceeds_grid_limits(table_ast: Mapping[str, Any]) -> bool:
                     if rowspan > 1:
                         following[column] = rowspan - 1
                 cursor += colspan
-            total += max(occupied, default=-1) + 1
-            if total > MAX_GRID_CELLS:
-                return True
+            if occupied:
+                rows += 1
+                columns = max(columns, max(occupied) + 1)
+                if rows * columns > MAX_GRID_CELLS:
+                    return True
             carried = following
     return False
+
+
+def exceeds_grid_limits(table_ast: Mapping[str, Any]) -> bool:
+    """Whether a table is over the limits, without projecting it.
+
+    The logical grid is rows times columns. It is counted on the normalized
+    placement (rows without cells dropped, as docstruct normalizes them) and on
+    the AST as received, where such a row under a row span still takes columns.
+    """
+    received = [table_ast.get(name) or [] for name in _SECTIONS]
+    normalized = [[row for row in section if row.get("cells")] for section in received]
+    return _placement_over_limits(normalized) or (
+        normalized != received and _placement_over_limits(received)
+    )
+
+
+def _delimited_grid_cells(lines: Sequence[str], delimiter: str) -> int:
+    """Grid cells docstruct's parser would build from ``lines`` with ``delimiter``."""
+    rows = columns = 0
+    for line in lines:
+        if delimiter not in line or (delimiter != "|" and "|" in line):
+            continue
+        if delimiter == "|":
+            line = line.strip("|")
+            parts = line.replace(" ", "")
+            if parts and all(_SEPARATOR_PART.fullmatch(part) for part in parts.split("|")):
+                continue
+        width = sum(1 for part in line.split(delimiter) if part.strip())
+        if width >= 2:
+            rows += 1
+            columns = max(columns, width)
+    return rows * columns
+
+
+def text_grid_cells(text: str | None) -> int:
+    """Grid cells of the table ``text`` parses to, counted without parsing it.
+
+    Follows the delimiter precedence of docstruct's ``rows_from_visual_table_text``
+    and keeps no cell, so an oversized text is refused before the table is built.
+    """
+    lines = [line.strip() for line in (text or "").strip().splitlines()]
+    for delimiter in ("|", "\t"):
+        if (cells := _delimited_grid_cells(lines, delimiter)) >= 4:
+            return cells
+    cells = max(_delimited_grid_cells(lines, delimiter) for delimiter in (";", ","))
+    return cells if cells >= 4 else 0
 
 
 def _too_large() -> InvalidInputError:
     return InvalidInputError(
         "table exceeds the cell limits",
+        reason="limit_exceeded",
         max_cells=MAX_GRID_CELLS,
         max_row_colspan=MAX_ROW_COLSPAN,
     )
 
 
-def _check_cell_count(rows: Iterable[Sequence[object]]) -> None:
-    if sum(len(row) for row in rows) > MAX_GRID_CELLS:
+def _check_rows_grid(rows: Sequence[Sequence[object]]) -> None:
+    widths = [len(row) for row in rows if row]
+    if len(widths) * max(widths, default=0) > MAX_GRID_CELLS:
         raise _too_large()
 
 
@@ -403,12 +454,18 @@ def _assess_garble(
     binding: Binding,
     check_deadline: Callable[[], None],
 ) -> AssessGarbleResult:
+    # Every table is bounded before docstruct sees any of them.
+    for target, source in zip(request.tables, raw["tables"], strict=True):
+        check_deadline()
+        ast = source["table_ast"]
+        if (ast is not None and exceeds_grid_limits(ast)) or (
+            text_grid_cells(target.text) > MAX_GRID_CELLS
+        ):
+            raise _too_large()
     assessments: list[GarbleAssessment] = []
     for target, source in zip(request.tables, raw["tables"], strict=True):
         check_deadline()
         ast = source["table_ast"]
-        if ast is not None and exceeds_grid_limits(ast):
-            raise _too_large()
         structured = table_ast_has_structured_content(
             ast, placeholder=request.placeholder_text
         )
@@ -432,8 +489,9 @@ def _assess_garble(
 
 
 def _backfill_from_text(request: BackfillFromTextRequest, binding: Binding) -> BackfillResult:
+    if text_grid_cells(request.text) > MAX_GRID_CELLS:
+        raise _too_large()
     rows = _rows_from_text(request.text)
-    _check_cell_count(rows)
     ast = table_ast_from_rows(rows) if rows else None
     if ast is None:
         rows = []
@@ -538,10 +596,9 @@ def _compare_reread(
     request: CompareRereadRequest, raw: Mapping[str, Any], binding: Binding
 ) -> CompareResult:
     candidate: list[list[str]] = raw["candidate_rows"]
-    _check_cell_count(candidate)
-    _check_cell_count(
-        row["cells"] for name in _SECTIONS for row in raw["misread_ast"].get(name, [])
-    )
+    _check_rows_grid(candidate)
+    if exceeds_grid_limits(raw["misread_ast"]):
+        raise _too_large()
     misread = raw_rows_from_table_ast(raw["misread_ast"])
     candidate_words = _words(candidate)
     misread_words = _words(misread)
@@ -594,4 +651,5 @@ __all__ = [
     "TableNormalizeResultAdapter",
     "exceeds_grid_limits",
     "run_table_normalize",
+    "text_grid_cells",
 ]

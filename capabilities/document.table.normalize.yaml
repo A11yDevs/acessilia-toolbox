@@ -9,7 +9,14 @@ description: >-
   linearizability check) or ``compare_reread`` (metrics of a candidate
   rereading of a misread table). The capability returns evidence only: the
   caller owns replacement, review and workflow decisions
-  (A11yDevs/acessilia#1135).
+  (A11yDevs/acessilia#1135). A table is limited to 100000 logical grid cells,
+  rows times columns of the normalized grid, in every operation:
+  ``assess_garble`` (each table_ast and the table each text parses to; the
+  whole request is ``invalid_input``), ``backfill_from_text`` (the table the
+  text parses to, counted before parsing; ``invalid_input``),
+  ``normalize_structured`` (received or built AST; reported as
+  ``table_limits_exceeded``) and ``compare_reread`` (candidate_rows and
+  misread_ast; ``invalid_input``).
 
 input:
   schema: artifact/table-normalize-request@1

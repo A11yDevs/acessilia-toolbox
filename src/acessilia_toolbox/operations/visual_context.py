@@ -61,6 +61,10 @@ MAX_CONTEXT_ITEM_CHARS = 160
 #: ``repetition_collapsed``; changing them changes ``composition``.
 COLLAPSE_REPS = 5
 COLLAPSE_MAX_N = 12
+#: Characters of ``description`` plus every ``scene_text`` and
+#: ``surrounding_text`` entry accepted when ``collapse_repetition`` is true.
+#: docstruct's collapse cannot be interrupted, so its input is bounded instead.
+MAX_COLLAPSE_INPUT_CHARS = 100_000
 
 ElementType = Literal[
     "title",
@@ -394,6 +398,16 @@ def _squash(text: str) -> str:
     return " ".join(text.split())
 
 
+def _check_collapse_input(request: DeduplicateDescriptionRequest) -> None:
+    sources = (*request.scene_text, *request.surrounding_text)
+    if len(request.description) + sum(map(len, sources)) > MAX_COLLAPSE_INPUT_CHARS:
+        raise InvalidInputError(
+            "input is too large to collapse repetition",
+            reason="limit_exceeded",
+            max_collapse_input_chars=MAX_COLLAPSE_INPUT_CHARS,
+        )
+
+
 def _deduplicate_description(
     request: DeduplicateDescriptionRequest,
     binding: Binding,
@@ -401,6 +415,7 @@ def _deduplicate_description(
 ) -> DeduplicateResult:
     base, cut = request.description, 0
     if request.collapse_repetition:
+        _check_collapse_input(request)
         # Repetition the source itself shows is legitimate and is kept.
         refs = [
             token_norm(" ".join(request.scene_text)).split(),
@@ -451,6 +466,7 @@ __all__ = [
     "COLLAPSE_REPS",
     "COMPOSITION",
     "CONTRACT",
+    "MAX_COLLAPSE_INPUT_CHARS",
     "MAX_ELEMENTS",
     "MAX_PAGES",
     "AnalyzeOwnershipRequest",

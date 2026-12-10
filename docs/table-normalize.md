@@ -78,19 +78,33 @@ As in [`document.visual.context@1`](visual-context.md#binding), with
 |---|---|
 | Request | 8 MiB |
 | Tables per `assess_garble` | 500 |
-| Cells per table | 100,000 |
+| Cells per table, on the logical grid | 100,000 |
 | Summed `colspan` of a row | 1,000 |
 | `rowspan` / `colspan` | 10,000 / 1,000 |
-| Execution | 30 s |
+| Execution budget | 30 s |
 
-A table's cells are counted on its logical grid (the sum of the row widths,
-carried row spans included) and checked before any projection:
+The cell limit always counts the **logical grid: rows times columns** of the
+normalized table, columns being its widest row with `colspan` and carried
+`rowspan` applied. It is not the number of cells sent: one row of 1,000 cells
+above 100 rows of one cell is 1,100 cells but a grid of 101,000. A row that
+occupies no column is not counted. An AST row with no cells under a `rowspan` is
+dropped by normalization yet occupies columns as received, so both placements
+are checked and the larger one decides.
 
-- `normalize_structured` answers `table_limits_exceeded`;
-- `assess_garble` rejects the whole request with `invalid_input`, so a caller
-  batching many tables should drop a table over the limits first;
-- `compare_reread` and `backfill_from_text` project no grid and count literal
-  cells (for a backfill, the parsed ones), rejecting over 100,000.
+| Operation | What is counted | When | Over the limit |
+|---|---|---|---|
+| `assess_garble` | each `table_ast`, and the table each `text` would parse to | before any table of the batch is read | the whole request is `invalid_input` |
+| `backfill_from_text` | the table `text` would parse to | before parsing | `invalid_input` |
+| `normalize_structured` | the received AST, or the one built from `structured_rows` (footer rows from `notes` included) | before any projection | result with `error_reason=table_limits_exceeded` |
+| `compare_reread` | `candidate_rows` and `misread_ast` | before any projection | `invalid_input` |
+
+The row `colspan` limit applies to every AST above. The rejections carry
+`details.reason` = `limit_exceeded`. A text is counted line by line with the
+delimiter precedence of the parser, without building the table. Drop a table
+over the limits before batching it into `assess_garble`.
+
+The budget is checked between the tables of a batch and after execution.
+docstruct's functions cannot be interrupted, so it is not a latency guarantee.
 
 The other errors are those of
 [`document.visual.context@1`](visual-context.md#limits-and-errors). No result is

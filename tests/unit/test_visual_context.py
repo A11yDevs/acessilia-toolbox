@@ -20,6 +20,8 @@ from tests.fixtures.docstruct_envelope import (
 )
 
 from acessilia_toolbox.core.errors import InvalidInputError
+from acessilia_toolbox.operations import visual_context
+from acessilia_toolbox.operations.visual_context import MAX_COLLAPSE_INPUT_CHARS
 
 FRAGMENTS = json.loads(
     (ROOT / "tests/fixtures/visual_context/deduplicate_description_oracle.json").read_text(
@@ -358,3 +360,53 @@ def test_whitespace_only_rejoining_is_not_reported_as_deduplication():
 
     assert result["text"] == "Um mural colorido. Há pessoas ao redor."
     assert result["deduplicated"] is False
+
+
+def collapse_request(description: int, scene: int, surrounding: int, **overrides: Any):
+    """A dedup request with that many characters in each of the three inputs."""
+
+    def entries(total: int) -> list[str]:
+        return ["x" * min(10_000, total - start) for start in range(0, total, 10_000)]
+
+    return dedup_request(
+        "d" * description,
+        scene_text=entries(scene),
+        surrounding_text=entries(surrounding),
+        **{"collapse_repetition": True, **overrides},
+    )
+
+
+@pytest.mark.parametrize(
+    "sizes",
+    [(100_000, 1, 0), (100_000, 0, 1), (1, 100_000, 0), (1, 0, 100_000), (40_000, 30_000, 30_001)],
+    ids=["plus-scene", "plus-surrounding", "scene", "surrounding", "all-three"],
+)
+def test_oversized_collapse_input_is_refused_before_any_work(
+    monkeypatch: pytest.MonkeyPatch, sizes: tuple[int, int, int]
+) -> None:
+    def called(*args: object, **kwargs: object) -> None:
+        raise AssertionError("work started on an input over the collapse limit")
+
+    for name in (
+        "collapse",
+        "token_norm",
+        "deduplicate_picture_description",
+        "is_confirmed_logo_description",
+        "scene_text_residue",
+    ):
+        monkeypatch.setattr(visual_context, name, called)
+
+    with pytest.raises(InvalidInputError) as raised:
+        execute_bytes(VISUAL, payload(collapse_request(*sizes)))
+
+    assert raised.value.details == {
+        "reason": "limit_exceeded",
+        "max_collapse_input_chars": MAX_COLLAPSE_INPUT_CHARS,
+    }
+
+
+def test_collapse_runs_at_the_input_limit_and_the_limit_is_only_for_collapsing():
+    assert MAX_COLLAPSE_INPUT_CHARS == 100_000
+    assert run(collapse_request(40_000, 30_000, 30_000))["repetition_collapsed"] is False
+    over = collapse_request(40_000, 30_000, 30_001, collapse_repetition=False)
+    assert run(over)["repetition_collapsed"] is False

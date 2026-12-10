@@ -8,7 +8,11 @@ description: >-
   removal of sentences that only re-transcribe surrounding text, logo
   confirmation and the scene-text residue). The capability returns evidence
   only: it never mutates elements, calls a model or decides what the caller
-  adopts (A11yDevs/acessilia#1135).
+  adopts (A11yDevs/acessilia#1135). ``collapse_repetition`` is opt-in (send
+  ``false`` unless needed); when ``true``, ``description`` plus every
+  ``scene_text`` and ``surrounding_text`` entry may total 100000 characters,
+  else ``invalid_input``. That bounds the cost but not to the 30 s budget: the
+  collapse cannot be interrupted and a worst-case input runs for minutes.
 
 input:
   schema: artifact/visual-context-request@1
