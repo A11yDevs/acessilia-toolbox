@@ -53,8 +53,8 @@ A fixed pipeline, in this order:
 | `scene_text_residue` | The scene text the image must still carry beyond `text`. With `described=false`, all meaningful fragments. |
 
 The collapse is opt-in. `collapse_repetition` is required and has no schema
-default; send `false` unless the collapse is needed. Its input is bounded and it
-is slow near that bound: see [Latency](#latency).
+default; send `false` unless the collapse is needed. Its input is bounded to
+8,000 characters and it is slow near that bound: see [Latency](#latency).
 
 Collapsing is not idempotent over its own output: apply the result once and do
 not send it again with `collapse_repetition=true`.
@@ -82,7 +82,7 @@ characters.
 | `pages` / `elements` | 2,000 / 20,000 |
 | `scene_text` / `surrounding_text` / `mentioned_elements` | 5,000 / 64 / 1,000 items of 10,000 characters |
 | `description` / element `text` | 100,000 / 1,000,000 characters |
-| With `collapse_repetition=true`: `description` plus every `scene_text` and `surrounding_text` entry | 100,000 characters in total |
+| With `collapse_repetition=true`: `description` plus every `scene_text` and `surrounding_text` entry | 8,000 characters in total |
 | Execution budget | 30 s |
 
 | Condition | Error |
@@ -105,22 +105,32 @@ pictures and between steps, and docstruct's functions cannot be interrupted: a
 call that has started runs to its end, and only then does the request return
 `provider_timeout`.
 
-The collapse is the known slow case. Its cost is finite because its input is
-bounded, but it grows with the product of the description length and the source
-length. The worst case is a description that repeats a word its sources repeat
-just as often. Measured on one developer machine with docstruct 0.6.0, the input
-split evenly between description and source:
+The collapse is the known slow case. Its cost grows with the product of the
+description's token count and the source token count, so doubling the input
+roughly quadruples the time; 500 eight-character words cost about a second where
+2,000 one-character tokens cost tens of seconds. The 8,000-character limit is
+calibrated on that curve: at the limit a mixed input takes about 20 s, at 16,000
+about a minute and at 32,000 about six minutes. A caller with longer input must
+split it before asking for the collapse (a repetition that crosses a split is not
+seen as one run), or send `false`.
 
-| Total characters | Collapse time |
-|---|---|
-| 8,000 | 13 s |
-| 16,000 | about 1 min |
-| 32,000 | 6 min |
-| 100,000 (the limit) | 40 to 60 min (extrapolated, not run) |
+Measured with docstruct 0.6.0 on one developer laptop that was also running other
+work; the rows at the limit are two runs each. The expensive input is a
+description that repeats a token its sources repeat at least as often:
 
-So a request within every limit can occupy a worker far past 30 s. Inputs that
-collapse, and short descriptions, are much cheaper, but a caller must not rely on
-that for untrusted text. Cancellation does not stop a collapse already running.
+| Total characters | Input | Collapse time |
+|---|---|---|
+| 8,000 (the limit) | description and one source entry, half each, one repeated word | about 1 s |
+| 8,000 (the limit) | description and one source entry, half each, one-character tokens | 19.6 s and 20.9 s (13 s on a quieter host in an earlier round) |
+| 8,000 (the limit) | 4,000 of description, 4,000 one-character source entries (slowest shape found) | 33.5 s and 47.2 s |
+| 16,000 | half each, one-character tokens | about 1 min |
+| 32,000 | half each, one-character tokens | about 6 min (344 s) |
+
+The calibration bounds the order of magnitude, not the wall clock: the slowest
+shape found passes the 30 s budget at the limit, and a slower or busier host
+slows every row. Such a request still returns `provider_timeout` and no result,
+because the deadline is checked after the collapse. Cancellation does not stop a
+collapse already running.
 
 Sentence removal and the residue are not bounded by the collapse limit; many
 fragments against a very long description are also costly.

@@ -378,7 +378,7 @@ def collapse_request(description: int, scene: int, surrounding: int, **overrides
 
 @pytest.mark.parametrize(
     "sizes",
-    [(100_000, 1, 0), (100_000, 0, 1), (1, 100_000, 0), (1, 0, 100_000), (40_000, 30_000, 30_001)],
+    [(8_000, 1, 0), (8_000, 0, 1), (1, 8_000, 0), (1, 0, 8_000), (3_000, 2_500, 2_501)],
     ids=["plus-scene", "plus-surrounding", "scene", "surrounding", "all-three"],
 )
 def test_oversized_collapse_input_is_refused_before_any_work(
@@ -405,8 +405,26 @@ def test_oversized_collapse_input_is_refused_before_any_work(
     }
 
 
-def test_collapse_runs_at_the_input_limit_and_the_limit_is_only_for_collapsing():
-    assert MAX_COLLAPSE_INPUT_CHARS == 100_000
-    assert run(collapse_request(40_000, 30_000, 30_000))["repetition_collapsed"] is False
-    over = collapse_request(40_000, 30_000, 30_001, collapse_repetition=False)
-    assert run(over)["repetition_collapsed"] is False
+@pytest.mark.parametrize(
+    "sizes",
+    [(8_000, 0, 0), (1, 7_999, 0), (1, 0, 7_999), (3_000, 2_500, 2_500)],
+    ids=["description", "scene", "surrounding", "all-three"],
+)
+def test_collapse_runs_on_exactly_the_input_limit(
+    monkeypatch: pytest.MonkeyPatch, sizes: tuple[int, int, int]
+) -> None:
+    calls = []
+    real = visual_context.collapse
+    monkeypatch.setattr(
+        visual_context, "collapse", lambda *args: calls.append(args) or real(*args)
+    )
+
+    assert (MAX_COLLAPSE_INPUT_CHARS, sum(sizes)) == (8_000, 8_000)
+    assert run(collapse_request(*sizes))["repetition_collapsed"] is False
+    assert len(calls) == 1
+
+
+def test_the_collapse_limit_does_not_apply_without_collapsing():
+    body = collapse_request(3_000, 2_500, 2_501, collapse_repetition=False)
+
+    assert run(body)["repetition_collapsed"] is False
