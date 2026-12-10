@@ -45,6 +45,7 @@ from pathlib import Path
 
 from acessilia_toolbox.core.capability import CapabilityRegistry
 from acessilia_toolbox.core.errors import ConfigurationError
+from acessilia_toolbox.core.pre_cache_validation import registers_validator
 from acessilia_toolbox.core.provider import (
     ProviderDescriptor,
     ProviderRegistry,
@@ -137,7 +138,7 @@ def validation_coverage_violations(
             adapter = ADAPTERS.get(descriptor.id)
             if adapter is None:
                 continue
-            if (manifest.id, manifest.version) not in getattr(adapter, "pre_cache_validated", ()):
+            if not registers_validator(adapter, manifest):
                 violations.append(
                     f"{manifest.key} requires pre-cache validation and provider "
                     f"{descriptor.id} registers no validator for it"

@@ -484,6 +484,26 @@ def test_an_undeclared_capability_keeps_the_generic_route():
     assert len(cache.reads) == 1
 
 
+@pytest.mark.parametrize(
+    ("required", "error", "message"),
+    [
+        (False, ProviderExecutionError, "plain execute reached"),
+        (True, ConfigurationError, "registers no validator"),
+    ],
+)
+def test_only_a_real_set_is_a_validator_declaration(required, error, message):
+    """A bare ``Mock()`` answers any attribute; it declares no validator."""
+    adapter = Mock()
+    adapter.execute.side_effect = ProviderExecutionError("plain execute reached")
+    adapter.versions.return_value = {"provider": "1"}
+    runner = _stub_executor(lambda _: adapter, MemoryCache(), required=required)
+
+    with pytest.raises(error, match=message):
+        _echo(runner)
+
+    adapter.validate_request.assert_not_called()
+
+
 def test_a_registered_validator_runs_even_when_not_declared_mandatory():
     with pytest.raises(InvalidInputError):
         _echo(_stub_executor(ValidatingAdapter, MemoryCache(), required=False), b"bad")

@@ -18,7 +18,7 @@ on every path.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Set
 from typing import Any, BinaryIO, cast
 
 from acessilia_toolbox.core.capability import CapabilityManifest
@@ -34,6 +34,16 @@ REJECTION_EVENT = "pre_cache_validation_rejected"
 #: A ``reason`` detail is logged only when it has the shape of a fixed code, so
 #: nothing taken from the request body reaches the log.
 _REASON_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+
+
+def registers_validator(adapter: object, manifest: CapabilityManifest) -> bool:
+    """Whether the adapter, or adapter class, validates this capability version.
+
+    Only a real set is a declaration, so a double that answers every attribute
+    does not claim a validator it lacks.
+    """
+    declared = getattr(adapter, "pre_cache_validated", None)
+    return isinstance(declared, Set) and (manifest.id, manifest.version) in declared
 
 
 def validate_before_cache(
@@ -53,7 +63,7 @@ def validate_before_cache(
     """
     adapter = dispatch.adapter
     provider_id = dispatch.descriptor.id
-    if (manifest.id, manifest.version) not in getattr(adapter, "pre_cache_validated", ()):
+    if not registers_validator(adapter, manifest):
         if manifest.execution.pre_cache_validation:
             raise ConfigurationError(
                 f"{manifest.key} requires pre-cache validation and provider "
