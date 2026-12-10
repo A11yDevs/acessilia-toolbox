@@ -75,6 +75,28 @@ OverlayOutcome = Literal[
 _ELIGIBLE_BLOCK_TYPES = frozenset({"prose", "heading", "table"})
 
 
+def _require_utf8(value: object) -> None:
+    """Raise ``ValueError`` on any string, nested or not, without a UTF-8 identity.
+
+    JSON can escape unpaired surrogates, which cannot be encoded. The walk uses
+    an explicit stack and visits each container once, so neither deep nesting
+    nor a self-referencing structure can crash or stall it.
+    """
+    pending = [value]
+    seen: set[int] = set()
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            item.encode("utf-8")
+        elif isinstance(item, (dict, list, tuple)) and id(item) not in seen:
+            seen.add(id(item))
+            if isinstance(item, dict):
+                pending.extend(item.keys())
+                pending.extend(item.values())
+            else:
+                pending.extend(item)
+
+
 class RepairPolicy(OperationalDTO):
     standalone_spacing_min: int = Field(ge=0, le=MAX_ELEMENTS)
     allow_standalone_override: bool | None
@@ -90,12 +112,10 @@ class UnicodeRepairElement(OperationalDTO):
     table_ast: dict[str, Any] | None = None
     overlay_already_resolved: bool = False
 
-    @field_validator("id", "text")
+    @field_validator("id", "text", "table_ast")
     @classmethod
-    def valid_unicode(cls, value: str | None) -> str | None:
-        if value is not None:
-            # JSON can escape unpaired surrogates, which have no UTF-8 identity.
-            value.encode("utf-8")
+    def valid_unicode(cls, value: object) -> object:
+        _require_utf8(value)
         return value
 
     def fingerprint(self) -> str:
@@ -108,6 +128,12 @@ class UnicodeRepairRequest(OperationalDTO):
     language: str = Field(min_length=1, max_length=32)
     policy: RepairPolicy
     elements: tuple[UnicodeRepairElement, ...] = Field(max_length=MAX_ELEMENTS)
+
+    @field_validator("language")
+    @classmethod
+    def valid_unicode(cls, value: str) -> str:
+        _require_utf8(value)
+        return value
 
     @field_validator("elements", mode="before")
     @classmethod
