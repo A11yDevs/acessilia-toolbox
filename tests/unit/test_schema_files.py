@@ -253,28 +253,30 @@ def test_math_schema_latex_description_covers_both_capability_versions(name: str
     assert is_version_neutral_latex_description(name, _load_latex_description(name))
 
 
-@pytest.mark.parametrize(
-    ("name", "description"),
-    [
-        (
-            "mathml@1.json",
-            "Per the capability Manifest, when converting from latex, @2 emits "
-            "normalize_named_operators(bare_latex(expression)) while @1 preserves the "
-            "original LaTeX input.",
-        ),
-        (
-            "verbalized@1.json",
-            "Defined by the capability Manifest: @2 carries "
-            "normalize_named_operators(bare_latex(expression)), whereas @1 keeps the "
-            "original LaTeX input unchanged.",
-        ),
-    ],
-)
-def test_latex_description_guard_accepts_reworded_paraphrases(
-    name: str,
-    description: str,
-) -> None:
-    assert is_version_neutral_latex_description(name, description)
+_REWORDED_LATEX_DESCRIPTIONS: dict[str, str] = {
+    "mathml@1.json": (
+        "Per the capability Manifest, when converting from latex, @2 emits "
+        "normalize_named_operators(bare_latex(expression)) while @1 preserves the "
+        "original LaTeX input."
+    ),
+    "verbalized@1.json": (
+        "Defined by the capability Manifest: @2 carries "
+        "normalize_named_operators(bare_latex(expression)), whereas @1 keeps the "
+        "original LaTeX input unchanged."
+    ),
+}
+
+
+def _without_marker(description: str, marker: str) -> str:
+    # Match case-insensitively when the guard does so (``manifest``) so a
+    # capitalized rewording does not leave a stale marker after removal.
+    flags = re.IGNORECASE if marker == "manifest" else 0
+    return re.sub(re.escape(marker), "", description, flags=flags)
+
+
+@pytest.mark.parametrize("name", MATH_SCHEMA_STRUCTURES)
+def test_latex_description_guard_accepts_reworded_paraphrases(name: str) -> None:
+    assert is_version_neutral_latex_description(name, _REWORDED_LATEX_DESCRIPTIONS[name])
 
 
 @pytest.mark.parametrize(
@@ -294,8 +296,21 @@ def test_latex_description_guard_rejects_pre_293_wording(
 @pytest.mark.parametrize("name", MATH_SCHEMA_STRUCTURES)
 @pytest.mark.parametrize("marker", ["@1", "@2", _LATEX_FORMULA, "manifest"])
 def test_latex_description_guard_rejects_missing_marker(name: str, marker: str) -> None:
-    mutated = _load_latex_description(name).replace(marker, "")
+    mutated = _without_marker(_load_latex_description(name), marker)
 
+    assert not is_version_neutral_latex_description(name, mutated)
+
+
+@pytest.mark.parametrize("name", MATH_SCHEMA_STRUCTURES)
+@pytest.mark.parametrize("manifest_word", ["Manifest", "MANIFEST"])
+def test_latex_description_guard_handles_capitalized_manifest(
+    name: str,
+    manifest_word: str,
+) -> None:
+    reworded = _REWORDED_LATEX_DESCRIPTIONS[name].replace("Manifest", manifest_word)
+    assert is_version_neutral_latex_description(name, reworded)
+
+    mutated = _without_marker(reworded, "manifest")
     assert not is_version_neutral_latex_description(name, mutated)
 
 
