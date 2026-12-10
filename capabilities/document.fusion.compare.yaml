@@ -1,0 +1,51 @@
+id: document.fusion.compare
+version: 1
+description: >-
+  Execute one deterministic dual-source fusion-comparison operation,
+  discriminated by the ``operation`` field: ``skeleton_order`` (follow the
+  secondary provider's reading order), ``table_select`` (recommend which
+  provider's table to keep), ``rescue_omitted`` (find secondary-only text the
+  manifest page lacks) or ``judge_prefilter`` (decide whether a page's two
+  transcriptions diverge enough to need the VLM judge). Per decision D-F2-3,
+  ``agreement_route`` is retired and is not part of this capability. Each page
+  carries a strict element projection (``id``, ``type``, ``text``,
+  ``parent_id``, ``bbox``, ``table_ast``) in reading order; the page geometry
+  travels as ``width``/``height`` and technical thresholds are calibrated under
+  an opaque, versioned ``strategy``, so the caller never sees or sets an
+  individual threshold. ``context.input_digest`` binds the request to the pages
+  it sends, and ``binding`` echoes it. This capability never modifies, replaces
+  or adopts elements: it returns evidence and a recommendation only. The caller
+  owns adoption, splice, ID generation, renumbering, replanning and the
+  calibrated-pair guard (A11yDevs/acessilia#1130). A request serialized above
+  12 MiB is refused with 413 ``upload_too_large`` and ``max_bytes`` in the
+  details, like the sibling in-process capabilities, because the caller's
+  recovery is to split the batch; a request within that ceiling that is
+  structurally or semantically invalid is 400 ``invalid_input`` with a stable
+  ``reason`` (contract section 7, as amended in
+  A11yDevs/acessilia-toolbox#290).
+
+input:
+  schema: artifact/fusion-compare-request@1
+  media_types:
+    - application/json
+
+output:
+  schema: artifact/fusion-compare-result@1
+  media_types:
+    - application/json
+
+execution:
+  deterministic: true
+  idempotent: true
+  cacheable: true
+  timeout_hint_seconds: 60
+
+semantics:
+  requires:
+    - structured
+  produces:
+    - fusion_compared
+
+providers:
+  - id: docstruct-fusion
+    version: "1.1.0+"

@@ -128,6 +128,7 @@ EXPECTED_EXECUTION_FLAGS: dict[tuple[str, int], tuple[bool, bool, bool]] = {
     ("document.export.docx", 1): (True, True, True),
     ("document.export.pdf_ua", 1): (True, True, True),
     ("document.fusion.candidate", 1): (True, True, True),
+    ("document.fusion.compare", 1): (True, True, True),
     ("document.layout.analyze", 1): (True, True, True),
     ("document.ocr", 1): (False, True, True),
     ("document.ocr.page", 1): (False, True, True),
