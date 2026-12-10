@@ -9,6 +9,7 @@ import importlib.metadata
 import importlib.util
 import json
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock
 
 import jsonschema
@@ -25,10 +26,13 @@ from acessilia_toolbox.core.errors import (
     UnsupportedMediaTypeError,
     UploadTooLargeError,
 )
+from acessilia_toolbox.core.executor import CapabilityExecutor
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
+from acessilia_toolbox.core.result_builder import CapabilityResult
 from acessilia_toolbox.operations.unicode_repair import (
     MAX_ELEMENTS,
     MAX_REQUEST_BYTES,
+    MAX_TABLE_AST_DEPTH,
     UnicodeRepairRequest,
     UnicodeRepairResult,
     repair_unicode,
@@ -668,3 +672,173 @@ def test_authenticated_rest_reports_lone_surrogates_as_invalid_input(
     assert response.status_code == 400, response.text
     assert response.json()["code"] == "invalid_input"
     algorithm.assert_not_called()
+
+
+# --- table_ast nesting is bounded (#294) ------------------------------------
+
+SHAPES = ("objects", "arrays", "mixed")
+
+
+def nested_json(levels: int, shape: str, leaf: str = "") -> str:
+    """JSON text of ``levels`` chained containers around ``leaf`` (may be empty).
+
+    Text, not a structure: ``json.dumps`` recurses on the deepest cases.
+    """
+    opening, closing = [], []
+    for level in range(levels):
+        is_object = shape == "objects" or (shape == "mixed" and level % 2 == 0)
+        # An object needs a key only when it holds something.
+        holds = level < levels - 1 or bool(leaf)
+        opening.append(("{" + ('"k":' if holds else "")) if is_object else "[")
+        closing.append("}" if is_object else "]")
+    return "".join(opening) + leaf + "".join(reversed(closing))
+
+
+def nested_table_payload(depth: int, shape: str, *, leaf: str = "", mode: str = "repair") -> bytes:
+    """A table batch whose ``table_ast`` object is level 1 of ``depth`` levels."""
+    table_ast = {
+        "body": [{"cells": [{"text": "cafe\u0301"}]}],
+        "metadata": "@deep@",
+    }
+    data = payload([table(table_ast)], mode=mode).decode()
+    return data.replace('"@deep@"', nested_json(depth - 1, shape, leaf)).encode()
+
+
+def container_depth(value: object) -> int:
+    if isinstance(value, dict):
+        return 1 + max(map(container_depth, value.values()), default=0)
+    if isinstance(value, list):
+        return 1 + max(map(container_depth, value), default=0)
+    return 0
+
+
+@pytest.mark.parametrize("leaf", ["", '"x"'], ids=["empty", "leaf"])
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("mode", ["detect", "repair"])
+def test_table_ast_at_the_depth_limit_succeeds_end_to_end(mode, shape, leaf):
+    data = nested_table_payload(MAX_TABLE_AST_DEPTH, shape, leaf=leaf, mode=mode)
+    sent = json.loads(data)["elements"][0]["table_ast"]
+    assert MAX_TABLE_AST_DEPTH == container_depth(sent) == 64
+    [item] = execute(data).document["results"]
+    assert item["edited"] is (mode == "repair")
+    expected = "caf\u00e9" if mode == "repair" else "cafe\u0301"
+    assert item["table_ast"]["body"][0]["cells"][0]["text"] == expected
+    assert item["table_ast"]["metadata"] == sent["metadata"]
+
+
+@pytest.mark.parametrize("leaf", ["", '"x"'], ids=["empty", "leaf"])
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("mode", ["detect", "repair"])
+def test_table_ast_one_level_over_the_limit_fails_validation(mode, shape, leaf):
+    data = nested_table_payload(MAX_TABLE_AST_DEPTH + 1, shape, leaf=leaf, mode=mode)
+    with pytest.raises(ValidationError, match="exceeds 64 container levels"):
+        UnicodeRepairRequest.model_validate(json.loads(data))
+
+
+@pytest.mark.parametrize("deep_first", [True, False])
+def test_the_depth_limit_applies_to_every_path_to_a_shared_container(deep_first):
+    shared: list = [[]]
+    deep: object = shared
+    for _ in range(MAX_TABLE_AST_DEPTH - 2):
+        deep = [deep]
+    entries = [("deep", deep), ("shallow", shared)]
+    table_ast = dict(entries if deep_first else reversed(entries))
+    with pytest.raises(ValidationError):
+        UnicodeRepairRequest.model_validate(request_body([table(table_ast)]))
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("depth", [MAX_TABLE_AST_DEPTH + 1, 256, 5_000])
+def test_over_deep_table_ast_is_invalid_input_before_the_algorithm(monkeypatch, depth, shape):
+    algorithm = Mock()
+    monkeypatch.setattr(docstruct_text, "repair_unicode", algorithm)
+    monkeypatch.setattr("acessilia_toolbox.api.auth.TOOLBOX_API_KEY", "unicode-repair-test-key")
+    data = nested_table_payload(depth, shape)
+    reason = "table_ast exceeds 64 container levels"
+    with pytest.raises(InvalidInputError, match=reason):
+        execute(data)
+    with TestClient(
+        create_app(
+            CapabilityRegistry.from_directory(ROOT / "capabilities"),
+            ProviderRegistry([descriptor()]),
+        )
+    ) as client:
+        response = client.post(
+            f"/v1/capabilities/{CAPABILITY}:execute",
+            headers={"Authorization": "Bearer unicode-repair-test-key"},
+            files={"file": ("batch.json", data, "application/json")},
+        )
+    assert response.status_code == 400, response.text
+    assert response.json()["code"] == "invalid_input"
+    assert response.json()["message"] == f"invalid unicode-repair request: {reason}"
+    assert response.json()["details"] == {"reason": "depth"}
+    algorithm.assert_not_called()
+
+
+class MemoryExecutionCache:
+    """Dict-backed ``ExecutionCache`` that records the keys it was asked for."""
+
+    def __init__(self) -> None:
+        self.entries: dict[str, dict[str, Any]] = {}
+        self.reads: list[str] = []
+
+    def get(self, key: str) -> dict[str, Any] | None:
+        self.reads.append(key)
+        return self.entries.get(key)
+
+    def put(self, key: str, value: dict[str, Any]) -> None:
+        self.entries[key] = value
+
+
+def execute_capability(data: bytes, cache: MemoryExecutionCache) -> CapabilityResult:
+    """Run the capability through the real executor, as the REST route does."""
+    return CapabilityExecutor(
+        CapabilityRegistry.from_directory(ROOT / "capabilities"),
+        ProviderRegistry.from_file(ROOT / "providers-config.yaml"),
+        create_adapter,
+        cache=cache,
+    ).execute(
+        CAPABILITY, data, filename="batch.json", media_type="application/json"
+    )
+
+
+@pytest.mark.parametrize("depth", [MAX_TABLE_AST_DEPTH + 1, 200])
+def test_an_over_deep_payload_is_served_from_a_warm_cache_entry(monkeypatch, depth):
+    """DEFECT, tracked in #302: a cache hit is not re-validated.
+
+    Depth validation lives in ``UnicodeRepairRequest``, which the adapter parses
+    only after ``CapabilityExecutor`` has read the cache, so a warm entry would
+    be served for exactly the payloads the limit is meant to reject. This is a
+    historical hazard, not a live exposure: provider version 1.1.1 is a cache
+    identity change, so no entry written before the bump is read again, and a
+    1.1.1 entry can only be written after this validation accepts the payload.
+    The entry is written here by lifting the limit inside the same build, so the
+    cache key is unchanged; the published Redis cache keeps entries seven days.
+
+    The window starts at the limit and ends where the write exhausts ``deepcopy``
+    recursion, measured here at about 250 levels.
+
+    This test pins the latent ordering, which ``docs/unicode-repair.md`` states.
+    When input validation moves ahead of the cache read
+    (https://github.com/A11yDevs/acessilia-toolbox/issues/302), invert it to
+    expect the 400.
+    """
+    data = nested_table_payload(depth, "objects")
+    with pytest.raises(ValidationError, match="exceeds 64 container levels"):
+        UnicodeRepairRequest.model_validate(json.loads(data))
+    cache = MemoryExecutionCache()
+
+    with monkeypatch.context() as build_without_the_limit:
+        # A build without the limit accepted this payload and cached its result.
+        build_without_the_limit.setattr(
+            "acessilia_toolbox.operations.unicode_repair.MAX_TABLE_AST_DEPTH", 10**6
+        )
+        cold = execute_capability(data, cache)
+    assert cold.provenance.cache_hit is False
+    assert list(cache.entries) == cache.reads  # written under the read key
+
+    # The limit is back, the payload is over it, and the warm entry is served.
+    warm = execute_capability(data, cache)
+    assert warm.provenance.cache_hit is True
+    assert cache.reads == [cache.reads[0], cache.reads[0]]
+    assert warm.document == cold.document

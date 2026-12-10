@@ -99,6 +99,25 @@ python scripts/derive_providers_config.py --check
   **8,388,608 bytes** for the entire serialized request. The adapter checks
   the byte limit before JSON decoding; element count/id length are model
   checks after parsing.
+- `table_ast` nests at most **64 object/array containers** on any path, the
+  `table_ast` object itself being level 1; an empty innermost container
+  counts. Deeper input is rejected during request validation with
+  `invalid_input` (400), reason `depth`, in both modes, before the algorithm
+  runs.
+- That rejection is not repeated on a cache hit, because the depth check lives
+  in the request DTO the adapter parses only after the executor has read the
+  cache. The ordering is latent, not a live exposure: with the provider version
+  in the cache key, an entry written before `1.1.1` that carries an over-deep
+  payload is never read again, and a `1.1.1` entry can only be written after
+  this validation accepts the payload. Making capability input validation
+  precede cache reuse is tracked in
+  [#302](https://github.com/A11yDevs/acessilia-toolbox/issues/302).
+- Provider `docstruct-text` is `1.1.1`. The provider version is part of the
+  cache key, so the bump is a cache identity change: results written by any
+  build before the bump are unreachable, and a repeat request is recomputed and
+  then rejected. One provider serves both capabilities, so the bump also orphans
+  warm entries for `document.text.normalize@1`; that is harmless, only wider
+  than the immediate need, and needs no cache flush.
 - The adapter parsing/computation budget/hint is **5 seconds**, or a lower
   provider timeout, following the same budget/admission model as
   `document.text.normalize@1`.

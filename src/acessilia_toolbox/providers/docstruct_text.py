@@ -18,7 +18,7 @@ from importlib.metadata import version
 from time import perf_counter
 from typing import Any, ClassVar, Generic, TypeVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from acessilia_toolbox import __version__ as toolbox_version
 from acessilia_toolbox.core.errors import (
@@ -48,6 +48,7 @@ from acessilia_toolbox.operations.unicode_repair import (
     MAX_REQUEST_BYTES as UNICODE_REPAIR_MAX_BYTES,
 )
 from acessilia_toolbox.operations.unicode_repair import (
+    TABLE_AST_DEPTH_ERROR,
     UnicodeRepairRequest,
     repair_unicode,
 )
@@ -56,8 +57,12 @@ CAPABILITY = "document.text.normalize"
 UNICODE_REPAIR_CAPABILITY = "document.text.repair_unicode"
 #: ``docstruct-text`` has served ``document.text.normalize`` since 1.0.0;
 #: 1.1.0 adds ``document.text.repair_unicode`` alongside it, so a consumer
-#: pinned to ``1.0.0+`` for normalize keeps working unchanged.
-VERSION = "1.1.0"
+#: pinned to ``1.0.0+`` for normalize keeps working unchanged. 1.1.1 is a
+#: cache-identity bump, not a contract change: the provider version enters the
+#: execution cache key, so it makes results produced before the unicode-repair
+#: ``table_ast`` depth limit unreachable (#294). Both capabilities share this
+#: provider, so their warm entries are orphaned together.
+VERSION = "1.1.1"
 REPETITION_CAPABILITY = "document.text.guard_repetition"
 REPETITION_VERSION = "1.0.0"
 
@@ -80,6 +85,21 @@ def _reject_constant(value: str) -> None:
     raise ValueError("non-finite JSON constant")
 
 
+def _invalid_request(slug: str, exc: Exception) -> InvalidInputError:
+    """Map a parse failure, naming only the one reason it may disclose.
+
+    Every other failure keeps the generic message: the exception text can carry
+    input, and the depth reason is a fixed, published string.
+    """
+    message = f"invalid {slug} request"
+    if isinstance(exc, ValidationError) and any(
+        error["msg"].endswith(TABLE_AST_DEPTH_ERROR)
+        for error in exc.errors(include_input=False, include_url=False)
+    ):
+        return InvalidInputError(f"{message}: {TABLE_AST_DEPTH_ERROR}", reason="depth")
+    return InvalidInputError(message)
+
+
 def _parse_batch(
     payload: bytes, model: type[Batch], noun: str, slug: str, *, max_bytes: int = MAX_PAYLOAD_BYTES
 ) -> Batch:
@@ -96,7 +116,7 @@ def _parse_batch(
         )
         return model.model_validate(raw)
     except (ValueError, RecursionError) as exc:
-        raise InvalidInputError(f"invalid {slug} request") from exc
+        raise _invalid_request(slug, exc) from exc
 
 
 def parse_request(payload: bytes) -> NormalizationRequest:

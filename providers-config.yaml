@@ -296,7 +296,7 @@ providers:
       - application/json
 
   - id: docstruct-text
-    version: "1.1.0"
+    version: "1.1.1"
     transport: in_process
     timeout_seconds: 5
     capabilities:

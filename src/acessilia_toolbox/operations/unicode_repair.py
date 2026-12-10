@@ -60,6 +60,8 @@ COMPOSITION = "unicode-repair/1.0.0"
 MAX_ELEMENTS = 2_000
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
 MAX_TEXT_LENGTH = MAX_REQUEST_BYTES
+MAX_TABLE_AST_DEPTH = 64  # Object/array containers, including the table_ast object.
+TABLE_AST_DEPTH_ERROR = f"table_ast exceeds {MAX_TABLE_AST_DEPTH} container levels"
 
 BlockType = Literal["prose", "heading", "table", "formula", "other"]
 RepairMode = Literal["detect", "repair"]
@@ -76,25 +78,39 @@ _ELIGIBLE_BLOCK_TYPES = frozenset({"prose", "heading", "table"})
 
 
 def _require_utf8(value: object) -> None:
-    """Raise ``ValueError`` on any string, nested or not, without a UTF-8 identity.
+    """Raise ``ValueError`` on non-UTF-8 strings or containers nested too deep.
 
-    JSON can escape unpaired surrogates, which cannot be encoded. The walk uses
-    an explicit stack and visits each container once, so neither deep nesting
-    nor a self-referencing structure can crash or stall it.
+    JSON can escape unpaired surrogates, which cannot be encoded. Containers
+    (only ``table_ast`` has any) are limited to ``MAX_TABLE_AST_DEPTH`` levels
+    on any path, the outermost being level 1. The walk is depth-first over an
+    explicit stack: a reference back to an ancestor is not followed, and a
+    shared container is walked again only when reached deeper than before, so
+    neither deep nesting nor a self-referencing structure can crash or stall it.
     """
-    pending = [value]
-    seen: set[int] = set()
+    pending = [(value, 1)]
+    path: list[int] = []  # ids of the current container's ancestors
+    ancestors: set[int] = set()
+    walked: dict[int, int] = {}  # container id -> deepest level walked
     while pending:
-        item = pending.pop()
+        item, depth = pending.pop()
         if isinstance(item, str):
             item.encode("utf-8")
-        elif isinstance(item, (dict, list, tuple)) and id(item) not in seen:
-            seen.add(id(item))
+        elif isinstance(item, (dict, list, tuple)):
+            while len(path) >= depth:
+                ancestors.remove(path.pop())
+            key = id(item)
+            if key in ancestors or walked.get(key, 0) >= depth:
+                continue
+            if depth > MAX_TABLE_AST_DEPTH:
+                raise ValueError(TABLE_AST_DEPTH_ERROR)
+            walked[key] = depth
+            path.append(key)
+            ancestors.add(key)
             if isinstance(item, dict):
-                pending.extend(item.keys())
-                pending.extend(item.values())
+                pending.extend((child, depth + 1) for child in item)
+                pending.extend((child, depth + 1) for child in item.values())
             else:
-                pending.extend(item)
+                pending.extend((child, depth + 1) for child in item)
 
 
 class RepairPolicy(OperationalDTO):
