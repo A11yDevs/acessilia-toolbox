@@ -11,13 +11,21 @@ accepted F2/F3 design for #804; OD-05 bumps the shared provider to
   own typed errors (``ToolboxError`` subclasses with their own
   code/http_status), so they propagate unwrapped: wrapping them again here
   would collapse the distinct recovery outcomes the composition deliberately
-  defines.
+  defines. The Docstruct runtime version is checked in
+  ``compose_parsed_fusion_candidate``, after ``parse_fusion_candidate`` has
+  validated the envelope, the strategy and both source structures, so an
+  invalid request reports its own code (422) rather than the runtime's
+  ``fusion_candidate_invalid``.
 - ``compare_fusion`` (``acessilia_toolbox.operations.fusion_compare``, new
-  with this capability) is a pure, pydantic-validated discriminated contract:
-  this adapter bounds and strictly decodes the request, refuses an unpinned
-  Docstruct release, verifies ``context.input_digest`` over the ``pages``
-  value exactly as sent, wraps unexpected failures in
-  ``ProviderExecutionError``, and lets ``ToolboxError`` subclasses (raised by
+  with this capability) is a pure, pydantic-validated discriminated contract.
+  ``validate_request`` bounds and strictly decodes the request and verifies
+  ``context.input_digest`` over the ``pages`` value exactly as sent; the
+  Docstruct pin is checked afterwards, at the start of ``execute_validated``.
+  A request defect therefore wins over the pin refusal: an invalid request is
+  ``invalid_input`` (400) or ``upload_too_large`` (413) even when the installed
+  Docstruct is outside the pin, and only a request that passes validation is
+  ``provider_unavailable`` (503). Unexpected failures are wrapped in
+  ``ProviderExecutionError``, and ``ToolboxError`` subclasses (raised by
   validation or by the pure engine) propagate unwrapped.
 
 This adapter adds no retry, fallback or additional execution boundary of its

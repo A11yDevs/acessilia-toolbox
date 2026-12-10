@@ -41,8 +41,19 @@ class CapabilityExecution(StrictModel):
     timeout_hint_seconds: int = Field(default=120, gt=0)
     #: The request body has a contract that every provider of this version must
     #: validate before the execution cache is read (#302). Declaring it makes the
-    #: coverage mandatory: a provider without a validator does not start.
-    pre_cache_validation: bool = Field(default=False, strict=True)
+    #: coverage mandatory: a provider without a validator does not start. The
+    #: description is published, so the documented flag cannot drift from the
+    #: meaning docs/capability-model.md gives it (see #305).
+    pre_cache_validation: bool = Field(
+        default=False,
+        strict=True,
+        description=(
+            "The request body has a contract that every provider of this version "
+            "validates before the execution cache is read, so a cached result is "
+            "never returned for a request the current contract rejects. False (the "
+            "default) promises nothing about when the body is checked."
+        ),
+    )
 
 
 class CapabilitySemantics(StrictModel):

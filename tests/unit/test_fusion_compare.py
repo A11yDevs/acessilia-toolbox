@@ -1468,6 +1468,45 @@ def test_unpinned_docstruct_is_provider_unavailable(monkeypatch):
     assert exc_info.value.http_status == 503
 
 
+def test_unpinned_docstruct_still_reports_an_invalid_request_as_the_request_error(monkeypatch):
+    """A request defect wins over the pin refusal (#302, documented in #305).
+
+    The validator decodes, bounds and digest-checks the body with Toolbox code
+    and never calls Docstruct, so the request is judged before the deployment
+    is: an invalid body is 400 ``invalid_input`` or 413 ``upload_too_large``
+    even when the installed Docstruct is outside the pin, and only a request
+    that passes validation reports 503. Without this pin the documented
+    precedence could invert again without any test noticing.
+    """
+    monkeypatch.setattr(
+        docstruct_fusion,
+        "require_docstruct_pin",
+        Mock(side_effect=ProviderUnavailableError("unpinned", expected="0.6.0", installed="9.9.9")),
+    )
+    provider = DocstructFusionProvider(descriptor())
+
+    def run(data: bytes):
+        return provider.execute(
+            COMPARE_CAPABILITY, data, filename="fusion.json", media_type="application/json"
+        )
+
+    with pytest.raises(InvalidInputError) as malformed:
+        run(b"{}")
+    assert malformed.value.code == "invalid_input"
+    assert malformed.value.http_status == 400
+
+    with pytest.raises(UploadTooLargeError) as oversized:
+        run(b"{" + b" " * MAX_REQUEST_BYTES + b"}")
+    assert oversized.value.code == "upload_too_large"
+    assert oversized.value.http_status == 413
+
+    # The same deployment still refuses a valid request with the pin error.
+    valid = payload(request_for("judge_prefilter", [page(1, primary=[], secondary=[])]))
+    with pytest.raises(ProviderUnavailableError) as pinned:
+        run(valid)
+    assert pinned.value.http_status == 503
+
+
 def test_algorithm_failure_and_timeout_publish_no_partial_result(monkeypatch):
     valid = payload(request_for("judge_prefilter", [page(1, primary=[], secondary=[])]))
     original = docstruct_fusion.compare_fusion

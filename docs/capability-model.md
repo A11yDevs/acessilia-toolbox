@@ -331,7 +331,7 @@ What each field promises:
 | `execution.deterministic` | The same logical input, parameters, provider implementation and effective configuration give the same logical output. Request ids, timestamps and durations are operational provenance, outside this promise. |
 | `execution.cacheable` | The Toolbox may reuse a previous successful result with the same execution cache key. This permission does not imply determinism. |
 | `execution.timeout_hint_seconds` | The expected duration. A hint for clients, not a timeout they must use. |
-| `execution.pre_cache_validation` | The request body has a contract that every provider of the version validates before the execution cache is read, so a cached result is never returned for a request the current contract rejects. `false` (the default) promises nothing about when the body is checked. See [Pre-cache validation](#pre-cache-validation). |
+| `execution.pre_cache_validation` | The request body has a contract that every provider of the version validates before the execution cache is read, so a cached result is never returned for a request the current contract rejects. Omitting it publishes `false`, which promises nothing about when the body is checked: a warm entry may answer a request the current contract would reject. See [Pre-cache validation](#pre-cache-validation). |
 | `output.by_reference` | The result is a binary in the artifact store, returned by id. |
 | `output.media_types` | For a by-reference output, the media types of the referenced binary (`pdf.render@2`: `image/png`). |
 
@@ -602,9 +602,30 @@ Only rules of the request contract belong in the validator. Rules that come from
 a provider's configuration or runtime stay in execution; moving one to the
 validator changes what clients may send and needs a compatibility analysis.
 
+Because the validator runs first, the error it raises wins over a fault the
+provider only detects afterwards. A client error wins when `validate_request`
+can reach its verdict from the request and the Toolbox's own contract code
+alone. A runtime or configuration fault detected by the provider adapter is
+checked afterwards, in `execute_validated`, so it surfaces only for requests
+that passed validation, unless the validation verdict itself depends on the
+faulty component, in which case the fault wins. Gates the executor runs before
+the validator are unchanged.
+
+The visible consequence: on a deployment whose provider dependency is unusable,
+a request that is itself invalid is still judged as such. For
+`document.fusion.compare@1` an invalid body against a Docstruct release outside
+the pin is the request's `invalid_input` (400) or `upload_too_large` (413), and
+only a valid request is `provider_unavailable` (503); see
+[fusion compare](fusion-compare.md). `document.fusion.candidate@1` keeps `422`
+either way, but the code can be the request's rather than the runtime's; see
+[fusion candidate](fusion-candidate-f1b.md).
+
 Validators receive bytes. A streamed upload is materialized within
 `TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES` first, and an adapter with
-`supports_streaming_input` cannot register a validator.
+`supports_streaming_input` cannot register a validator. The combination fails
+closed: the executor refuses it with `configuration_error` when a request
+reaches validation, and refusing it at startup is tracked in
+[A11yDevs/acessilia-toolbox#306](https://github.com/A11yDevs/acessilia-toolbox/issues/306).
 
 The configuration is refused at startup when a declared capability has a
 configured provider whose adapter registers no validator, or when a cacheable
