@@ -11,6 +11,15 @@ This guide covers two ways to run the Acessilia Toolbox with Docker:
 - Git
 - Python 3.11+ (for development outside the container)
 
+### macOS support
+
+For macOS, only arm64 (Apple silicon) is a supported development target; Intel
+macOS (x86_64) is not. On x86_64 macOS, a locked `uv sync` with the `dev` or
+`music` extra (`dev` includes `music`) fails because the locked
+`onnxruntime` 1.30.0 publishes no wheel for that platform. Use arm64 macOS
+(the `onnxruntime` wheel requires macOS 14 or later) or the containerised
+[test image](#inside-the-container), which installs the `dev` extra on Linux.
+
 ---
 
 ## 1. Agile development with Docker Compose
