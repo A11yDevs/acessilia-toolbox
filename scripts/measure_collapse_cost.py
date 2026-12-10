@@ -52,6 +52,10 @@ WORST_SHARE = 2 / 3
 CLOCK_TOLERANCE = 0.005
 #: Below this the two clocks are the same reading and the ratio is not reported.
 MEANINGFUL = 0.05
+#: A call cheaper than this is batched so its published value is above resolution.
+RESOLUTION = 0.05
+#: Calls per batched sample.
+BATCH = 200
 
 
 @dataclass(frozen=True)
@@ -77,24 +81,40 @@ def entries(count: int) -> list[str]:
     return ["a"] * count
 
 
+def timed(description: str, refs: list[list[str]], repetitions: int) -> dict[str, float]:
+    """Time ``repetitions`` collapse calls and return per-call wall clock and CPU."""
+    cpu_start = time.process_time()
+    wall_start = time.perf_counter()
+    cut = 0.0
+    for _ in range(repetitions):
+        _, cut = collapse(description, refs, COLLAPSE_REPS, COLLAPSE_MAX_N)
+    wall = (time.perf_counter() - wall_start) / repetitions
+    cpu = (time.process_time() - cpu_start) / repetitions
+    # Both clocks are read around the same interval, so the wall clock covers the
+    # CPU time; only the resolution of the two clocks allows a per-call tolerance.
+    if wall + CLOCK_TOLERANCE < cpu:  # pragma: no cover - measurement defect
+        raise AssertionError("wall clock below its own CPU time")
+    return {
+        "wall": round(wall, 4),
+        "cpu": round(cpu, 4),
+        "cut": float(cut),
+        "repetitions": float(repetitions),
+    }
+
+
 def sample(spec: Spec) -> dict[str, float]:
-    """One paired wall clock and CPU measurement of a single collapse call."""
+    """One paired wall clock and CPU sample of the collapse on this spec."""
     refs = [
         token_norm(" ".join(spec.scene)).split(),
         token_norm(" ".join(spec.surrounding)).split(),
     ]
-    cpu_start = time.process_time()
-    wall_start = time.perf_counter()
-    _, cut = collapse(spec.description, refs, COLLAPSE_REPS, COLLAPSE_MAX_N)
-    wall = time.perf_counter() - wall_start
-    cpu = time.process_time() - cpu_start
-    # Both clocks are read around the same call, so the wall clock covers the CPU
-    # time. They differ in resolution, so a call of a few milliseconds can show a
-    # few microseconds more CPU than wall; anything larger means the interval was
-    # measured wrong.
-    if wall + CLOCK_TOLERANCE < cpu:  # pragma: no cover - measurement defect
-        raise AssertionError("wall clock below its own CPU time")
-    return {"wall": round(wall, 3), "cpu": round(cpu, 3), "cut": float(cut)}
+    probe = timed(spec.description, refs, 1)
+    if probe["cpu"] >= RESOLUTION:
+        return probe
+    # A call this cheap is below the resolution of the two clocks, so it is measured
+    # as a batch and divided. The clocks then cover the batch rather than a single
+    # call, which keeps the published value a real number instead of a floor.
+    return timed(spec.description, refs, BATCH)
 
 
 def specs() -> list[Spec]:
@@ -187,18 +207,21 @@ def measure(runs: int) -> dict[str, list[dict[str, float]]]:
 def report(runs: int, limit: int) -> None:
     collected = measure(runs)
     print(f"MAX_COLLAPSE_INPUT_CHARS={limit} docstruct collapse cost, paired wall and CPU\n")
-    header = f"{'row':<38} {'total':>6} {'split':<62} {'refs':<30} {'cpu':>13} {'wall':>13}"
+    header = (
+        f"{'row':<38} {'total':>6} {'split':<62} {'refs':<30}"
+        f" {'cpu':>15} {'wall':>15} {'calls':>6}"
+    )
     print(header)
     for spec in specs():
         samples = sorted(collected[spec.label], key=lambda one: one["cpu"])
         fastest, slowest = samples[0], samples[-1]
-        cpu = f"{fastest['cpu']:.2f} / {slowest['cpu']:.2f}"
-        wall = f"{fastest['wall']:.2f} / {slowest['wall']:.2f}"
-        if slowest["cpu"] < MEANINGFUL:
-            cpu = wall = "<0.005"
+        cheap = slowest["cpu"] < MEANINGFUL
+        digits = 4 if cheap else 2
+        cpu = f"{fastest['cpu']:.{digits}f} / {slowest['cpu']:.{digits}f}"
+        wall = f"{fastest['wall']:.{digits}f} / {slowest['wall']:.{digits}f}"
         print(
             f"{spec.label:<38} {spec.total:>6} {spec.split:<62} {spec.refs_from:<30}"
-            f" {cpu:>13} {wall:>13}"
+            f" {cpu:>15} {wall:>15} {int(slowest['repetitions']):>6}"
         )
     ratios = [
         one["wall"] / one["cpu"]
@@ -206,17 +229,27 @@ def report(runs: int, limit: int) -> None:
         for one in samples
         if one["cpu"] >= MEANINGFUL
     ]
-    spreads = [
-        sorted(samples, key=lambda one: one["cpu"])[-1]["cpu"]
-        / sorted(samples, key=lambda one: one["cpu"])[0]["cpu"]
-        for samples in collected.values()
-    ]
-    print("\ncpu and wall are the fastest and the slowest sample of each row, from one run")
+    spreads = []
+    for samples in collected.values():
+        ordered = sorted(samples, key=lambda one: one["cpu"])
+        spreads.append(ordered[-1]["cpu"] / ordered[0]["cpu"])
+    print(
+        "\ncpu and wall are the fastest and the slowest sample of each row, from one"
+        " run; calls is the number of calls averaged per sample"
+    )
     print(
         f"wall clock over CPU time, samples above {MEANINGFUL} s:"
         f" {min(ratios):.2f} to {max(ratios):.2f}"
     )
-    print(f"slowest over fastest sample, per row: {min(spreads):.2f} to {max(spreads):.2f}")
+    print(f"cpu slowest over fastest sample, per row: {min(spreads):.2f} to {max(spreads):.2f}")
+    wall_spreads = []
+    for samples in collected.values():
+        ordered = sorted(samples, key=lambda one: one["wall"])
+        wall_spreads.append(ordered[-1]["wall"] / ordered[0]["wall"])
+    print(
+        f"wall slowest over fastest sample, per row:"
+        f" {min(wall_spreads):.2f} to {max(wall_spreads):.2f}"
+    )
     print(f"load average: {os.getloadavg()[0]:.2f}")
     print("use --json to print the samples")
 

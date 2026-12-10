@@ -13,14 +13,16 @@ description: >-
   ``scene_text`` and ``surrounding_text`` entry may total 6000 characters,
   else ``invalid_input``. That bound comes from the measured cost curve
   (``python scripts/measure_collapse_cost.py``): the slowest input shape found at
-  the limit takes 13.58 s of wall clock, and widening it by the 1.79 times spread
-  this host showed between samples stays inside the 30 s budget, which 7000 and
-  8000 characters do not. Two reservations are public here. First, the 30 s
-  execution limit is a calibration awaiting maintainer ratification for an
-  uninterruptible call; a hard wall-clock guarantee would need an interruptible or
-  cheaper ``collapse`` in docstruct, or a bound on tokens instead of characters.
-  Second, a slower host can still return ``provider_timeout``, so a caller must
-  split longer inputs or send ``false``.
+  the limit takes 13.58 s of wall clock, and widening it by the 1.81 times spread
+  the same run showed stays inside the 30 s budget, which 7000 and 8000 characters
+  do not. Two reservations are public here. First, the 30 s execution limit is a
+  calibration for an uninterruptible call, ratified by the maintainer on 2026-12-10
+  together with the calibration framing and with the fact that the boundary between
+  6000 and 7000 characters is not established by measurement; a hard wall-clock
+  guarantee is deferred future work needing an interruptible or cheaper
+  ``collapse`` in docstruct or a bound on tokens instead of characters. Second, a
+  slower host can still return ``provider_timeout``, so a caller must split longer
+  inputs or send ``false``.
 
 input:
   schema: artifact/visual-context-request@1

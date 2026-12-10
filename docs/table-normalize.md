@@ -89,7 +89,9 @@ normalized table, columns being its widest row with `colspan` and carried
 above 100 rows of one cell is 1,100 cells but a grid of 101,000. A row that
 occupies no column is not counted. An AST row with no cells under a `rowspan` is
 dropped by normalization yet occupies columns as received, so both placements
-are checked and the larger one decides.
+are checked and the larger one decides. The maintainer ratified this reading of
+the 100,000 cell limit, and its application to every operation below, on
+2026-12-10.
 
 | Operation | What is counted | When | Over the limit |
 |---|---|---|---|

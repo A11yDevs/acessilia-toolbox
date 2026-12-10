@@ -103,12 +103,14 @@ No result is ever partial.
 The 30 s budget is a **calibration, not a guarantee**: it is checked between
 pages and pictures and between steps, and docstruct's functions cannot be
 interrupted, so a call that has started runs to its end and the request only then
-returns `provider_timeout`. How the approved 30 s execution limit should be read
-for an uninterruptible call (`A7`, contract sections 2.7 and 2.8) is awaiting
-maintainer ratification. A hard wall-clock guarantee would need one of two
-changes outside this capability: an interruptible or cheaper `collapse` in
-docstruct, or a bound on tokens instead of characters, since the cost follows
-token counts and not characters.
+returns `provider_timeout`. The maintainer ratified on 2026-12-10 both this reading
+of the approved 30 s execution limit for an uninterruptible call (`A7`, contract
+sections 2.7 and 2.8) and the calibration framing below, including that the
+boundary between 6,000 and 7,000 characters is not established by measurement. A
+hard wall-clock guarantee is deferred future work: it would need an interruptible
+or cheaper `collapse` in docstruct, or a bound on tokens instead of characters
+since the cost follows token counts and not characters, and it is to be undertaken
+only if a real consumer needs it.
 
 ### The worst case
 
@@ -126,20 +128,23 @@ Measured at 6,000 characters, every other arrangement is cheaper:
 | description half (3,000 chars), sources 3,000 one-character entries | 8.82 / 12.76 s | 8.96 / 12.87 s |
 | **description two thirds (4,000 chars), sources 2,000 one-character entries** | **11.38 / 13.25 s** | **11.56 / 13.58 s** |
 | description two thirds, the same sources in `surrounding_text` | 10.23 / 12.61 s | 10.40 / 12.70 s |
-| description two thirds, sources split between `scene_text` and `surrounding_text` | the collapse cuts: below 0.005 s | below 0.005 s |
+| description two thirds, sources split between `scene_text` and `surrounding_text` | the collapse cuts: 0.0065 / 0.0099 s per call | 0.0065 / 0.0116 s per call |
 | description and one source entry, half each, eight-character words | 0.33 / 0.39 s | 0.33 / 0.39 s |
 
 The last two rows say why the bound has to be on this shape: splitting the sources
 between the two fields leaves no single list holding the run, so the collapse cuts
 immediately, and eight-character words carry a quarter of the tokens for the same
-characters.
+characters. A single call of the split row is below the resolution of the two
+clocks, so the harness times it as 200 calls and divides, which is where its
+per-call figures come from.
 
 ### The curve
 
 `python scripts/measure_collapse_cost.py` produces the table below with docstruct
-0.6.0: one `collapse` call per sample, wall clock and CPU read around the same
-call, refs built as the operation builds them, rows interleaved so all of them meet
-the same host conditions. CPU and wall are the fastest and the slowest sample of
+0.6.0: one `collapse` call per sample, or a batch of 200 divided by its size where
+a single call is below the resolution of the clocks, wall clock and CPU read around
+the same interval, refs built as the operation builds them, rows interleaved so all
+of them meet the same host conditions. CPU and wall are the fastest and the slowest sample of
 each row, taken from the same run, so every wall value covers its own CPU value;
 the ratio between the two was 1.00 to 1.08 over all samples above 0.05 s.
 
@@ -154,23 +159,29 @@ the ratio between the two was 1.00 to 1.08 over all samples above 0.05 s.
 ### How the limit is derived
 
 The slowest sample at 6,000 characters takes 13.58 s of wall clock, well inside
-the 30 s budget: the budget is 2.2 times that cost. The same host varied by up to
-1.79 times between the fastest and the slowest sample of one row in that run, so a
-repeat of the slowest sample under the worst variation this host showed would take
-13.58 x 1.79 = 24.3 s, still inside the budget. At 7,000 the same widening gives
-33.6 s and at 8,000 46.8 s, both outside it. 6,000 is therefore the largest of the
-levels measured here for which the slowest sample survives this host's own
+the 30 s budget: the budget is 2.2 times that cost. Within that run the largest
+spread the host showed between the fastest and the slowest sample of one row was
+1.81 times, on the wall clock of the 8,000 row, so a repeat of the slowest 6,000
+sample under the worst variation seen in the same run would take
+13.58 x 1.81 = 24.6 s, still inside the budget. At 7,000 the same widening gives
+34.0 s and at 8,000 47.3 s, both outside it. 6,000 is therefore the largest of the
+levels measured in that run for which the slowest sample survives the run's own
 variability. Where the boundary falls between 6,000 and 7,000 characters is not
 resolved by these measurements, and the published value stays at 6,000 rather than
 being moved on an interpolated figure. The spread grows with the level, which is
 the other reason not to place the bound where the fastest sample merely looks
 comfortable.
 
-An earlier run of the same script measured the same rows 10 to 45 percent faster,
-so the absolute numbers are this host's on this day and the derivation is the
-margin, not the value. Above the limit the cost keeps growing: a half-and-half
-input of one-character tokens measured about a minute of wall clock at 16,000
-characters and 344 s at 32,000 in earlier rounds.
+That derivation is a margin at one measured state, not a bound that any host keeps.
+Run-to-run variability is larger than the within-run spread: with the same script,
+the same rows and a busier machine, the slowest sample at 6,000 characters measured
+18.22 s of wall clock instead of 13.58 s, and the same rows have also come out 10 to
+45 percent faster than the table above. The absolute seconds are this host's on the
+day of the run, and the 30 s calibration is what it is: the bound keeps the cost of
+the shape finite and, on this host, inside the budget with margin, and a slower or
+busier host can still return `provider_timeout`. Above the limit the cost keeps
+growing: a half-and-half input of one-character tokens measured about a minute of
+wall clock at 16,000 characters and 344 s at 32,000 in earlier rounds.
 
 Such a request returns `provider_timeout` and no result, because the deadline is
 checked after the collapse. Cancellation does not stop a collapse already running.
