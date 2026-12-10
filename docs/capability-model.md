@@ -612,9 +612,9 @@ capability takes an `artifact/<name>-request@N` input without declaring the
 flag. It is also refused when a configured provider's adapter has
 `supports_streaming_input` and registers a validator for a capability version it
 serves, whether or not the manifest declares the flag. The executor refuses both
-at run time for adapters built by other factories. Every cacheable capability is also classified in
-`tests/unit/test_pre_cache_validation.py`, so a new one fails the tests until
-someone decides.
+at run time for adapters built by other factories. Every cacheable capability is
+also classified in `tests/unit/test_pre_cache_validation.py`, so a new one fails
+the tests until someone decides.
 
 A rejection logs `pre_cache_validation_rejected` on
 `acessilia_toolbox.core.executor` with the capability id and version, provider,
