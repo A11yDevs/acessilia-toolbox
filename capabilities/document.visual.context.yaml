@@ -11,12 +11,16 @@ description: >-
   adopts (A11yDevs/acessilia#1135). ``collapse_repetition`` is opt-in (send
   ``false`` unless needed); when ``true``, ``description`` plus every
   ``scene_text`` and ``surrounding_text`` entry may total 6000 characters,
-  else ``invalid_input``. That bound comes from the measured cost curve: 8.5 s of
-  CPU for the slowest input shape found, which stays inside the 30 s budget at
-  the wall-clock factor measured on the development host and does not at 8000
-  characters. It is a calibration, not a guarantee, since the collapse cannot be
-  interrupted, so a slower host can still return ``provider_timeout``; a caller
-  must split longer inputs or send ``false``.
+  else ``invalid_input``. That bound comes from the measured cost curve
+  (``python scripts/measure_collapse_cost.py``): the slowest input shape found at
+  the limit takes 13.58 s of wall clock, and widening it by the 1.79 times spread
+  this host showed between samples stays inside the 30 s budget, which 7000 and
+  8000 characters do not. Two reservations are public here. First, the 30 s
+  execution limit is a calibration awaiting maintainer ratification for an
+  uninterruptible call; a hard wall-clock guarantee would need an interruptible or
+  cheaper ``collapse`` in docstruct, or a bound on tokens instead of characters.
+  Second, a slower host can still return ``provider_timeout``, so a caller must
+  split longer inputs or send ``false``.
 
 input:
   schema: artifact/visual-context-request@1

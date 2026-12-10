@@ -100,51 +100,81 @@ No result is ever partial.
 
 ## Latency
 
-The 30 s budget is **not** a latency guarantee. It is checked between pages and
-pictures and between steps, and docstruct's functions cannot be interrupted: a
-call that has started runs to its end, and only then does the request return
-`provider_timeout`.
+The 30 s budget is a **calibration, not a guarantee**: it is checked between
+pages and pictures and between steps, and docstruct's functions cannot be
+interrupted, so a call that has started runs to its end and the request only then
+returns `provider_timeout`. How the approved 30 s execution limit should be read
+for an uninterruptible call (`A7`, contract sections 2.7 and 2.8) is awaiting
+maintainer ratification. A hard wall-clock guarantee would need one of two
+changes outside this capability: an interruptible or cheaper `collapse` in
+docstruct, or a bound on tokens instead of characters, since the cost follows
+token counts and not characters.
 
-The collapse is the known slow case, and its cost grows with its two token
-counts: doubling both the description and the source tokens roughly quadruples
-the time. The expensive shape is a description that repeats a token its sources
-repeat at least as often, so the collapse cuts nothing and every candidate
-n-gram pays a scan of the sources; 500 eight-character words cost less than a
-second where 2,000 one-character tokens cost seconds. A caller with more input
-than the limit must split it before asking for the collapse (a repetition that
-crosses a split is not seen as one run), or send `false`.
+### The worst case
 
-Measured with docstruct 0.6.0 on one developer laptop, two runs per row, with
-that expensive shape: a description of one-character tokens and one-character
-`scene_text` entries. CPU time is the reproducible figure; wall clock on the same
-host ran from 1 to 3 times the CPU time depending on what else the machine was
-doing.
+The collapse is the slow case, and its cost grows with its two token counts. It is
+only expensive when it *cannot* cut: the description repeats a token that one
+source list repeats at least as often, so no candidate n-gram is collapsed and
+every one of them pays a scan of the sources. Within a fixed character budget
+that shape costs most when both sides hold as many tokens as possible, which means
+one-character tokens, and when the description takes two thirds of the characters.
+Measured at 6,000 characters, every other arrangement is cheaper:
 
-| Total characters | CPU time | Wall clock observed |
+| Arrangement of the same 6,000 characters | CPU (fastest / slowest sample) | Wall clock (same samples) |
 |---|---|---|
-| 4,000 | 4.6 to 4.8 s | 3.6 to 5.3 s |
-| 5,000 | 6.6 to 7.2 s | 7.5 s, and 13.8 to 17.1 s while the host was loaded |
-| **6,000 (the limit)** | **7.8 to 8.5 s** | **8.2 to 12.3 s** |
-| 7,000 | 9.8 to 10.8 s | 10.1 to 11.6 s |
-| 8,000 | 14.8 to 15.2 s | 12.0 to 19.3 s, and 33.5 to 47.2 s while the host was loaded |
+| description one third (2,000 chars), sources 4,000 one-character `scene_text` entries | 6.38 / 10.72 s | 6.46 / 10.83 s |
+| description half (3,000 chars), sources 3,000 one-character entries | 8.82 / 12.76 s | 8.96 / 12.87 s |
+| **description two thirds (4,000 chars), sources 2,000 one-character entries** | **11.38 / 13.25 s** | **11.56 / 13.58 s** |
+| description two thirds, the same sources in `surrounding_text` | 10.23 / 12.61 s | 10.40 / 12.70 s |
+| description two thirds, sources split between `scene_text` and `surrounding_text` | the collapse cuts: below 0.005 s | below 0.005 s |
+| description and one source entry, half each, eight-character words | 0.33 / 0.39 s | 0.33 / 0.39 s |
 
-The limit is 6,000 because it is the largest round value whose measured CPU time
-(8.5 s) stays inside the 30 s budget at the worst wall-clock factor this host
-showed (3.1 times, taken from the loaded 8,000 row). At 8,000 the same factor
-puts the expensive shape at 47 s, over the budget, which is why 8,000 was not
-kept. The calibration is still not a guarantee: beyond a wall-clock factor of
-3.5, on a slower host or with a busier one, the expensive shape at the limit can
-exceed 30 s.
+The last two rows say why the bound has to be on this shape: splitting the sources
+between the two fields leaves no single list holding the run, so the collapse cuts
+immediately, and eight-character words carry a quarter of the tokens for the same
+characters.
+
+### The curve
+
+`python scripts/measure_collapse_cost.py` produces the table below with docstruct
+0.6.0: one `collapse` call per sample, wall clock and CPU read around the same
+call, refs built as the operation builds them, rows interleaved so all of them meet
+the same host conditions. CPU and wall are the fastest and the slowest sample of
+each row, taken from the same run, so every wall value covers its own CPU value;
+the ratio between the two was 1.00 to 1.08 over all samples above 0.05 s.
+
+| Total characters | Description | Sources and refs | CPU (fastest / slowest) | Wall clock (same samples) |
+|---|---|---|---|---|
+| 4,000 | 2,666 chars, 1,333 one-character tokens | 1,334 one-character `scene_text` entries | 5.39 / 5.73 s | 5.65 / 6.18 s |
+| 5,000 | 3,332 chars, 1,666 one-character tokens | 1,668 one-character `scene_text` entries | 8.98 / 9.17 s | 9.19 / 9.61 s |
+| **6,000 (the limit)** | **4,000 chars, 2,000 one-character tokens** | **2,000 one-character `scene_text` entries** | **11.38 / 13.25 s** | **11.56 / 13.58 s** |
+| 7,000 | 4,666 chars, 2,333 one-character tokens | 2,334 one-character `scene_text` entries | 13.12 / 18.59 s | 13.18 / 18.77 s |
+| 8,000 | 5,332 chars, 2,666 one-character tokens | 2,668 one-character `scene_text` entries | 14.38 / 25.82 s | 14.42 / 26.14 s |
+
+### How the limit is derived
+
+The slowest sample at 6,000 characters takes 13.58 s of wall clock, well inside
+the 30 s budget: the budget is 2.2 times that cost. The same host varied by up to 1.79 times between the
+fastest and the slowest sample of one row in that run, so a repeat of the slowest
+sample under the worst variation this host showed would take 13.58 x 1.79 = 24.3 s,
+still inside the budget. At 7,000 the same widening gives 33.6 s and at 8,000
+46.8 s, both outside it. 6,000 is therefore the largest measured level for which
+the slowest sample survives this host's own variability; the curve is not linear
+(higher levels show a larger spread), which is the other reason not to place the
+bound where the fastest sample merely looks comfortable.
+
+An earlier run of the same script measured the same rows 10 to 45 percent faster,
+so the absolute numbers are this host's on this day and the derivation is the
+margin, not the value. Above the limit the cost keeps growing: a half-and-half
+input of one-character tokens measured about a minute of wall clock at 16,000
+characters and 344 s at 32,000 in earlier rounds.
 
 Such a request returns `provider_timeout` and no result, because the deadline is
-checked after the collapse. Cancellation does not stop a collapse already
-running.
+checked after the collapse. Cancellation does not stop a collapse already running.
 
-Above the limit the same family grows steeply: earlier rounds measured a
-half-and-half input of one-character tokens at 16,000 characters at about a
-minute of wall clock and at 32,000 at 344 s, consistent with the same quadratic
-growth, so the bound is what keeps the cost finite for a caller that cannot
-wait.
+A caller with more input than the limit must split it before asking for the
+collapse (a repetition that crosses a split is not seen as one run), or send
+`false`.
 
 Sentence removal and the residue are not bounded by the collapse limit; many
 fragments against a very long description are also costly.
