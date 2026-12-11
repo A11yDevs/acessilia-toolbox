@@ -511,24 +511,123 @@ def test_the_provider_names_itself_and_the_shared_algorithm_version(tmp_path: Pa
     assert provenance["docstruct_version"] == DOCSTRUCT_VERSION
 
 
-def test_a_sibling_of_the_rapid_adapter_reports_its_own_identity(tmp_path: Path):
-    """PP-FormulaNet shares the transport, so the provenance names the caller's provider."""
+def test_an_unbound_sibling_refuses_the_new_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """PP-FormulaNet shares the transport but is not bound to @2: it fails loudly.
+
+    The provider is selected through the real registry and the real adapter
+    factory, so the whole dispatch path that used to serve the version is
+    exercised, and the refusal is local to the adapter: no sidecar is called.
+    """
+    from acessilia_toolbox.providers import create_adapter
     from acessilia_toolbox.providers.pp_formulanet import PPFormulaNetProvider
 
-    adapter = PPFormulaNetProvider(descriptor(id="pp-formulanet", version="1.0"))
-    transport = httpx.MockTransport(sidecar({"latex": "x + y"}))
-    adapter._client = lambda timeout=None: httpx.Client(  # type: ignore[method-assign]
-        transport=transport, base_url=adapter.base_url
-    )
-    result = recognize(executor_with(tmp_path, adapter)[0], provider_id="pp-formulanet")
+    calls: list[str] = []
 
-    assert result.document["provenance"]["provider"] == "pp-formulanet"
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        return sidecar({"latex": "x + y"})(request)
+
+    transport = httpx.MockTransport(handler)
+
+    def client(self: PPFormulaNetProvider, timeout: float | None = None) -> httpx.Client:
+        return httpx.Client(transport=transport, base_url=self.base_url)
+
+    monkeypatch.setattr(PPFormulaNetProvider, "_client", client)
+    executor = CapabilityExecutor(
+        CAPABILITIES,
+        ProviderRegistry([descriptor(id="pp-formulanet", version="1.0")]),
+        create_adapter,
+        store=FilesystemArtifactStore(tmp_path),
+    )
+
+    with pytest.raises(ProviderExecutionError) as refused:
+        recognize(executor, provider_id="pp-formulanet")
+
+    assert refused.value.http_status == 502
+    assert refused.value.details["provider"] == "pp-formulanet"
+    # The version probe runs before execution; the reading is never requested.
+    assert "/predict" not in calls
+
+
+def test_an_unbound_sibling_keeps_serving_version_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The refusal is version 2 only: @1 keeps its three providers."""
+    from acessilia_toolbox.providers import create_adapter
+    from acessilia_toolbox.providers.pp_formulanet import PPFormulaNetProvider
+
+    # Version 1 binds pp-formulanet to 1.0+, so the probe reports that line.
+    transport = httpx.MockTransport(sidecar({"latex": "x + y"}, version={"version": "1.0.0"}))
+
+    def client(self: PPFormulaNetProvider, timeout: float | None = None) -> httpx.Client:
+        return httpx.Client(transport=transport, base_url=self.base_url)
+
+    monkeypatch.setattr(PPFormulaNetProvider, "_client", client)
+    executor = CapabilityExecutor(
+        CAPABILITIES,
+        ProviderRegistry([descriptor(id="pp-formulanet", version="1.0")]),
+        create_adapter,
+        store=FilesystemArtifactStore(tmp_path),
+    )
+
+    result = recognize(executor, version=1, provider_id="pp-formulanet")
+
+    assert result.capability == "math.recognize@1"
+    assert result.provider == "pp-formulanet"
+    assert result.document["latex"] == "x + y"
+
+
+def test_every_registered_math_provider_states_its_version_2_decision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The @2 decision of all three math adapters, in one place.
+
+    ``math.recognize@2`` binds ``rapid-latex-ocr`` alone, so it serves the
+    version; the two providers the manifest does not bind refuse it with 502
+    instead of serving a reading nobody bound them to
+    (A11yDevs/acessilia#1131 §3.1). The registry's flat capability list is
+    registration, not selection, which is why the refusal lives in the adapters.
+    """
+    from acessilia_toolbox.providers import create_adapter
+    from acessilia_toolbox.providers.docling_math import DoclingMathProvider
+    from acessilia_toolbox.providers.pp_formulanet import PPFormulaNetProvider
+    from acessilia_toolbox.providers.rapid_latex_ocr import RapidLatexOcrProvider
+
+    transport = httpx.MockTransport(sidecar({"latex": "x + y"}))
+
+    def client(self: RapidLatexOcrProvider, timeout: float | None = None) -> httpx.Client:
+        return httpx.Client(transport=transport, base_url=self.base_url)
+
+    monkeypatch.setattr(RapidLatexOcrProvider, "_client", client)
+    monkeypatch.setattr(PPFormulaNetProvider, "_client", client)
+    monkeypatch.setattr(DoclingMathProvider, "_client", client)
+    bound = {binding.id for binding in CAPABILITIES.get("math.recognize", 2).providers}
+
+    decisions = {"rapid-latex-ocr": True, "docling-math": False, "pp-formulanet": False}
+    assert bound == {provider for provider, serves in decisions.items() if serves}
+
+    for provider_id, serves in decisions.items():
+        executor = CapabilityExecutor(
+            CAPABILITIES,
+            ProviderRegistry([descriptor(id=provider_id, version="0.1")]),
+            create_adapter,
+            store=FilesystemArtifactStore(tmp_path),
+        )
+        if serves:
+            result = recognize(executor, provider_id=provider_id)
+            assert result.provider == provider_id
+            continue
+        with pytest.raises(ProviderExecutionError) as refused:
+            recognize(executor, provider_id=provider_id)
+        assert refused.value.http_status == 502
+        assert refused.value.details["provider"] == provider_id
 
 
 def test_page_level_providers_refuse_the_new_version(tmp_path: Path):
     """docling-math answers a page of formulas, not a region; it fails loudly."""
     from acessilia_toolbox.providers.docling_math import DoclingMathProvider
-
     adapter = DoclingMathProvider(descriptor(id="docling-math", capabilities=["math.recognize"]))
     adapter._client = lambda timeout=None: httpx.Client(  # type: ignore[method-assign]
         transport=httpx.MockTransport(sidecar({"latex": "x + y"})), base_url="http://docling"
@@ -768,7 +867,7 @@ def test_a_disagreeing_reading_is_reported_with_a_low_score(tmp_path: Path):
     ).document
 
     score = document["candidates"][0]["text_layer_agreement"]
-    assert score is None or score < 0.5
+    assert score is not None and score < 0.5
 
 
 def test_outer_delimiters_are_stripped_from_the_reading(tmp_path: Path):

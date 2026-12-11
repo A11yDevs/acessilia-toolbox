@@ -159,9 +159,12 @@ timeout hint. Version 1 keeps its three providers
 (`rapid-latex-ocr`, `docling-math`, `pp-formulanet`) and its own selection
 unchanged. The provider registry's flat `capabilities` list is registration,
 not selection policy, so a caller names the provider for this version
-explicitly; `docling-math` answers a page of formulas rather than a region and
-refuses version 2 loudly instead of returning a reading that does not fulfil
-the contract.
+explicitly. The providers version 2 does not bind refuse it loudly instead of
+returning a reading that does not fulfil the contract: `docling-math` answers a
+page of formulas rather than a region, and `pp-formulanet` shares the
+`rapid-latex-ocr` transport and so inherits its code, which is exactly why it
+must not inherit an unbound version — both answer `502
+provider_execution_failed` naming the provider and the version.
 
 The cache key binds the effective input, the parameters, the provider version,
 its reported components and the shared `docstruct` version that ranks the

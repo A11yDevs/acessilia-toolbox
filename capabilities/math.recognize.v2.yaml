@@ -15,15 +15,17 @@ description: >-
   absence explicitly; an empty or missing LaTeX without that explicit statement
   is invalid provider output (HTTP 502), never an inferred absence. Evidence
   this capability cannot observe is not fabricated: target appears only when
-  region_target was supplied, and text_layer_agreement is absent when no hint
+  region_target was supplied, and text_layer_agreement is null when no hint
   was sent. This version is bound to rapid-latex-ocr, whose descriptor version
   stays 0.1 and whose reported /version is the provider_version, with the
   descriptor version only as fallback; version 1 keeps its three providers, its
   300-second hint and its artifact/latex@1 result unchanged. A caller selects
-  the provider explicitly for this version. Errors reuse the published
-  taxonomy: invalid input 400, unsupported media type 415, invalid provider
-  output 502, provider unavailable 503, and cancellation 409
-  operation_cancelled, which is terminal.
+  the provider explicitly for this version, and the providers version 2 does
+  not bind (docling-math and pp-formulanet) refuse it with a 502
+  provider_execution_failed instead of serving a reading that does not fulfil
+  it. Errors reuse the published taxonomy: invalid input 400, unsupported media
+  type 415, invalid provider output 502, provider unavailable 503, and
+  cancellation 409 operation_cancelled, which is terminal.
 
 input:
   # The image travels by reference or as an upload, never as an inline

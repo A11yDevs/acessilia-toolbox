@@ -20,10 +20,11 @@ Three rules live here, so one place owns them:
 - the provenance this capability can assert. The provider names itself, the
   version it reported and the shared algorithm version, and claims
   ``recognition_mode="remote_ocr"``. ``cache_hit`` and the ``cache_only`` mode
-  belong to the cache layer, which rewrites both in the stored document on a
-  hit (``acessilia_toolbox.core.cache_observed_fields``); ``crop_only`` and
-  ``vlm_fallback`` are the caller's own execution evidence and never appear in
-  a Toolbox result (§3.3, risk R10).
+  belong to the cache layer, which rewrites both in the served copy on a hit
+  (``acessilia_toolbox.core.cache_observed_fields``); the stored entry keeps the
+  values of the execution that produced it. ``crop_only`` and ``vlm_fallback``
+  are the caller's own execution evidence and never appear in a Toolbox result
+  (§3.3, risk R10).
 
 Candidate ranking, delimiter stripping, equation-number separation and
 text-layer comparison are the shared algorithms of ``acessilia-docstruct``
