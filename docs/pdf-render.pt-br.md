@@ -118,17 +118,18 @@ estão ausentes por contrato. `unusable_clip` é um motivo de erro, nunca um
 **Limite de entrada:** a versão 3 aceita um payload binário efetivo de no
 máximo 32 MiB (33.554.432 bytes). O limite é inclusivo e é verificado **antes**
 do cache de execução e do provider, então uma entrada quente não pode responder
-a uma requisição que o contrato recusaria. Um byte acima dele é `413` com o
-código estável `payload_too_large` e `details.max_bytes`; esse é o limite da
-própria capacidade. A barreira de upload do deployment continua sendo
-`413 upload_too_large` e não é substituída por ele: um upload acima do limite do
-deployment é recusado antes de qualquer capacidade vê-lo. A versão 2 mantém o
-limite de upload do deployment.
+a uma requisição que o contrato recusaria. Qualquer valor acima dele é `413`
+com o código estável `payload_too_large` e `details.max_bytes`, em qualquer
+tamanho: o teto da própria capacidade é o que governa uma requisição da versão
+3, não o orçamento de memória do deployment. A barreira de upload do deployment
+continua sendo `413 upload_too_large` e não é substituída por ele: um upload
+acima do limite do deployment é recusado antes de qualquer capacidade vê-lo.
 
-Validar antes do cache exige os bytes, então o `pymupdf-pdf` não transmite mais
-a entrada por streaming: o executor a materializa dentro do limite em memória do
-provider (`TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES`, 64 MiB por padrão). O limite de
-upload do deployment continua sendo a barreira externa.
+A leitura do payload antes do cache vale **somente para a versão 3**. O provider
+serve várias publicações, e `pdf.split`, `pdf.render@1`, `pdf.render@2` e
+`document.text.spans` continuam transmitindo a entrada por streaming até o
+limite de upload do deployment; nada no transporte nem no tamanho aceito delas
+muda. A versão 2 mantém `artifact/image@2` e nunca retorna `payload_too_large`.
 
 A renderização continua determinística e cacheável, e a chave de cache cobre a
 versão da capacidade, a impressão digital da entrada e os parâmetros, como na

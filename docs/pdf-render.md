@@ -116,16 +116,19 @@ metadata are absent by contract. `unusable_clip` is an error reason, never a
 **Input limit:** version 3 accepts an effective binary payload of at most
 32 MiB (33,554,432 bytes). The ceiling is inclusive and is checked **before**
 the execution cache and the provider, so a warm entry cannot answer a request
-the contract would refuse. One byte above it is `413` with the stable code
-`payload_too_large` and `details.max_bytes`; this is the capability's own
-limit. The deployment upload barrier stays `413 upload_too_large` and is not
+the contract would refuse. Anything above it is `413` with the stable code
+`payload_too_large` and `details.max_bytes`, at any size: the capability's own
+ceiling is what governs a version 3 request, not the deployment's memory
+budget. The deployment upload barrier stays `413 upload_too_large` and is not
 replaced by it: an upload over the deployment cap is refused before any
-capability sees it. Version 2 keeps the deployment upload limit.
+capability sees it.
 
-Validating before the cache needs the bytes, so `pymupdf-pdf` no longer streams
-its input: the executor materializes it within the in-memory provider limit
-(`TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES`, 64 MiB by default). The deployment upload
-cap remains the outer barrier.
+Reading the payload before the cache is scoped to **version 3 only**. The
+provider serves several publications, and `pdf.split`, `pdf.render@1`,
+`pdf.render@2` and `document.text.spans` keep streaming their input up to the
+deployment upload cap; nothing about their transport or their accepted size
+changes. Version 2 keeps `artifact/image@2` and never returns
+`payload_too_large`.
 
 Rendering stays deterministic and cacheable, and the cache key covers the
 capability version, the input fingerprint and the parameters, as in version 2.

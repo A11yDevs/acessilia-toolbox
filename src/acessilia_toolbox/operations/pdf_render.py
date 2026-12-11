@@ -10,8 +10,11 @@ Both halves are enforced here so one place owns them:
 - the 32 MiB effective binary ceiling (R3 Q3), checked before the execution
   cache and the provider, because a warm entry never reaches the adapter and the
   limit has to hold on a cache hit too (#302);
-- the parameter rules, including the transform groups that exclude each other
-  and the ``raw_clip`` geometry the provider then adjusts.
+- the parameter rules, including the transform groups that exclude each other,
+  the published ``clip`` structure (shared with ``pdf.render@2``) and the
+  ``raw_clip`` geometry the provider then adjusts against the real page. Every
+  parameter is decidable from the request alone, so none of them waits for the
+  cache lookup (A11yDevs/acessilia-toolbox#311, RV-03).
 
 Errors reuse the published taxonomy. Over the ceiling is ``payload_too_large``
 (413), the capability's own limit, which stays distinct from
@@ -31,7 +34,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, BinaryIO
 
-from acessilia_toolbox.core.errors import InvalidInputError, PayloadTooLargeError
+from acessilia_toolbox.core.errors import InvalidInputError
+from acessilia_toolbox.core.input_memory import read_within
 
 #: R3 Q3: the effective binary payload ``pdf.render@3`` accepts, in bytes.
 MAX_RENDER_INPUT_BYTES = 32 * 1024 * 1024
@@ -69,6 +73,17 @@ EXCLUSIVE_GROUPS = (
 
 
 @dataclass(frozen=True)
+class ClipBox:
+    """The published ``clip`` region: four finite page-space coordinates and an origin."""
+
+    left: float
+    top: float
+    right: float
+    bottom: float
+    origin: str
+
+
+@dataclass(frozen=True)
 class RawClipBox:
     """A ``raw_clip`` region: finite, in the origin the caller asked in."""
 
@@ -94,7 +109,7 @@ class RenderV3Request:
     page_number: int
     dpi: int
     max_side: int | None
-    clip: Mapping[str, Any] | None
+    clip: ClipBox | None
     shrink_to: float | None
     raw_clip: RawClipBox | None
     clip_min_side: float
@@ -104,21 +119,8 @@ class RenderV3Request:
 
 
 def read_binary_input(payload: bytes | BinaryIO) -> bytes:
-    """Materialize the effective binary input, refusing anything over the ceiling.
-
-    One byte past the ceiling is enough to decide, so an oversized stream is
-    never read to the end.
-    """
-    if isinstance(payload, bytes):
-        if len(payload) > MAX_RENDER_INPUT_BYTES:
-            raise _over_ceiling()
-        return payload
-    payload.seek(0)
-    data = payload.read(MAX_RENDER_INPUT_BYTES + 1)
-    payload.seek(0)
-    if len(data) > MAX_RENDER_INPUT_BYTES:
-        raise _over_ceiling()
-    return data
+    """Materialize the effective binary input, within the published ceiling."""
+    return read_within(payload, MAX_RENDER_INPUT_BYTES)
 
 
 def parse_render_v3_request(
@@ -142,19 +144,12 @@ def parse_render_v3_request(
         page_number=_bounded_integer(params, "page_number", 1, 1, PAGE_NUMBER_MAX),
         dpi=_bounded_integer(params, "dpi", 150, *DPI_RANGE),
         max_side=_max_side(params),
-        clip=params.get("clip"),
+        clip=parse_clip(params.get("clip")),
         shrink_to=_shrink_to(params),
         raw_clip=_raw_clip(params),
         clip_min_side=_clip_min_side(params),
         clip_policy=_clip_policy(params),
         parameters=params,
-    )
-
-
-def _over_ceiling() -> PayloadTooLargeError:
-    return PayloadTooLargeError(
-        f"pdf.render@3 input exceeds {MAX_RENDER_INPUT_BYTES} bytes",
-        max_bytes=MAX_RENDER_INPUT_BYTES,
     )
 
 
@@ -176,6 +171,45 @@ def _reject_exclusive_groups(params: Mapping[str, Any]) -> None:
                 first=first,
                 second=second,
             )
+
+
+def parse_clip(
+    clip: Mapping[str, Any] | None, *, provider: str | None = None
+) -> ClipBox | None:
+    """Validate the published ``clip`` parameter, shared with ``pdf.render@2``.
+
+    The structural rules are the version-2 ones, unchanged: the object is
+    closed to ``left``, ``top``, ``right``, ``bottom`` and ``origin``; the
+    origin is explicit when given; and the four coordinates are finite numbers,
+    never numeric strings and never booleans. Whether the region reaches the
+    page is a question for the page, so it stays in the renderer.
+    """
+    if clip is None:
+        return None
+    details = {"provider": provider} if provider is not None else {}
+    if not isinstance(clip, Mapping):
+        raise InvalidInputError("clip must be an object", **details)
+    unknown = set(clip) - {"left", "top", "right", "bottom", "origin"}
+    if unknown:
+        raise InvalidInputError(f"unknown clip fields: {sorted(unknown)}", **details)
+    origin = clip.get("origin", "TOPLEFT")
+    if origin not in CLIP_ORIGINS:
+        raise InvalidInputError(
+            f"clip.origin must be one of {sorted(CLIP_ORIGINS)}", **details
+        )
+    coordinates: list[float] = []
+    for key in ("left", "top", "right", "bottom"):
+        value = clip.get(key)
+        # Strict like the other parameters: no numeric strings, and bool is not a number.
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise InvalidInputError(
+                "clip needs numeric left, top, right and bottom", **details
+            )
+        if not math.isfinite(value):
+            raise InvalidInputError("clip coordinates must be finite", **details)
+        coordinates.append(float(value))
+    left, top, right, bottom = coordinates
+    return ClipBox(left, top, right, bottom, str(origin))
 
 
 def _number(value: Any, name: str, *, unusable: bool = False) -> float:
@@ -305,8 +339,10 @@ __all__ = [
     "PAGE_NUMBER_MAX",
     "PARAMETERS",
     "RAW_CLIP_KEYS",
+    "ClipBox",
     "RawClipBox",
     "RenderV3Request",
+    "parse_clip",
     "parse_render_v3_request",
     "read_binary_input",
 ]

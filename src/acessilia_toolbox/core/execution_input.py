@@ -27,9 +27,17 @@ from acessilia_toolbox.core.fingerprint import (
     fingerprint_parameters,
     fingerprint_stream,
 )
-from acessilia_toolbox.core.input_memory import check_in_memory_size, read_in_memory
+from acessilia_toolbox.core.input_memory import (
+    check_in_memory_size,
+    read_in_memory,
+    read_within,
+)
 from acessilia_toolbox.core.loggers import EXECUTOR_LOGGER
 from acessilia_toolbox.core.normalization.builder import normalization_versions
+from acessilia_toolbox.core.pre_cache_validation import (
+    declared_ceiling,
+    requires_materialized_input,
+)
 from acessilia_toolbox.core.preprocessing import (
     OrientationResult,
     detect_and_orient_image,
@@ -84,8 +92,17 @@ def prepare_execution_input(
     """
     descriptor = dispatch.descriptor
     adapter = dispatch.adapter
-    needs_bytes = not getattr(adapter, "supports_streaming_input", False) or bool(
-        parameters and parameters.get("auto_rotate") and is_supported_image(media_type)
+    # Streaming is an adapter capability, but a single adapter can serve
+    # versions that stream and one whose contract is decided before the cache.
+    # Only the latter needs bytes here, so the others keep their transport and
+    # their deployment upload limit (A11yDevs/acessilia-toolbox#311, RV-01).
+    ceiling = declared_ceiling(adapter, manifest)
+    needs_bytes = (
+        not getattr(adapter, "supports_streaming_input", False)
+        or requires_materialized_input(adapter, manifest)
+        or bool(
+            parameters and parameters.get("auto_rotate") and is_supported_image(media_type)
+        )
     )
     if isinstance(payload, bytes):
         input_fingerprint = fingerprint_bytes(payload)
@@ -126,7 +143,12 @@ def prepare_execution_input(
         norm_components = dict(normalization_versions())
         versions.update(norm_components)
     if needs_bytes:
-        if isinstance(payload, bytes):
+        if ceiling is not None:
+            # Already bounded by the capability's own published ceiling before
+            # the cache, which is the limit that governs it; the deployment's
+            # in-memory budget is the fallback for adapters without one.
+            payload = read_within(payload, ceiling)
+        elif isinstance(payload, bytes):
             check_in_memory_size(len(payload))
         else:
             payload = read_in_memory(payload)

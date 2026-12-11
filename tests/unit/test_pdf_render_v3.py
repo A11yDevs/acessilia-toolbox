@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 from io import BytesIO
@@ -9,10 +10,12 @@ from pathlib import Path
 from typing import Any
 
 import fitz
+import httpx
 import pytest
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
 
+from acessilia_toolbox.api.app import create_app
 from acessilia_toolbox.core.capability import CapabilityRegistry
 from acessilia_toolbox.core.errors import (
     InvalidInputError,
@@ -78,7 +81,7 @@ def _descriptor(version: str = "1.25") -> ProviderDescriptor:
         {
             "id": "pymupdf-pdf",
             "version": version,
-            "capabilities": ["pdf.split", "pdf.render"],
+            "capabilities": ["pdf.split", "pdf.render", "document.text.spans"],
         }
     )
 
@@ -613,6 +616,64 @@ def test_raw_clip_requires_all_of_its_companions(missing):
     assert raised.value.details["reason"] == "unusable_clip"
 
 
+# ── clip is part of the pre-cache contract (#311, RV-03) ───────────────
+
+
+@pytest.mark.parametrize(
+    ("clip", "message"),
+    [
+        ("0,0,50,50", "object"),
+        ({"left": 0, "top": 0, "right": 50, "bottom": 50, "unit": "px"}, "unknown clip"),
+        ({"left": 0, "top": 0, "right": 50, "bottom": 50, "origin": "CENTER"}, "origin"),
+        ({"left": 0, "top": 0, "right": 50}, "numeric"),
+        ({"left": 0, "top": 0, "right": "50", "bottom": 50}, "numeric"),
+        ({"left": 0, "top": 0, "right": 50, "bottom": True}, "numeric"),
+        ({"left": 0, "top": 0, "right": float("inf"), "bottom": 50}, "finite"),
+    ],
+    ids=["not-an-object", "unknown-field", "bad-origin", "missing", "string",
+         "boolean", "non-finite"],
+)
+def test_clip_is_refused_by_the_request_contract(clip, message):
+    """The published structure rules answer before the page is ever opened."""
+    with pytest.raises(InvalidInputError, match=message) as raised:
+        parse_render_v3_request(
+            _pdf(), filename="doc.pdf", media_type="application/pdf",
+            parameters={"clip": clip},
+        )
+
+    assert raised.value.http_status == 400
+    assert raised.value.code == "invalid_input"
+
+
+def test_the_request_contract_carries_the_accepted_clip():
+    request = parse_render_v3_request(
+        _pdf(), filename="doc.pdf", media_type="application/pdf",
+        parameters={"clip": {"left": 0, "top": 0, "right": 50, "bottom": 40}},
+    )
+
+    assert request.clip == pdf_render.ClipBox(0.0, 0.0, 50.0, 40.0, "TOPLEFT")
+
+
+def test_an_invalid_clip_never_reaches_the_cache(tmp_path: Path):
+    """Covered with a cache spy, like every other v3 parameter."""
+    executor, cache, _ = _validated_executor(tmp_path)
+
+    with pytest.raises(InvalidInputError, match="numeric"):
+        executor.execute(
+            "pdf.render", _pdf(), filename="doc.pdf",
+            media_type="application/pdf",
+            parameters={"clip": {"left": 0, "top": 0, "right": "50", "bottom": 50}},
+        )
+
+    assert (cache.reads, cache.writes) == ([], [])
+
+
+def test_a_clip_that_misses_the_page_is_still_refused_by_the_page():
+    """The parser decides the structure; only the page can decide the region."""
+    with pytest.raises(InvalidInputError, match="does not intersect"):
+        render(_pdf(), dpi=72, clip={"left": 300, "top": 0, "right": 400, "bottom": 50})
+
+
 # ── Result version ──────────────────────────────────────────────────────
 
 
@@ -945,6 +1006,230 @@ def test_a_warm_entry_cannot_answer_a_request_the_contract_refuses(
 
     assert len(cache.reads) == 1
     assert cache.writes == cache.writes[:1]
+
+
+# ── Materialization is scoped to pdf.render@3 (#311, RV-01/RV-02) ──────
+
+
+def test_only_pdf_render_at_3_needs_bytes_and_the_adapter_still_streams():
+    """The transport decision is per capability version, never per adapter."""
+    assert PyMuPDFProvider.supports_streaming_input is True
+    assert PyMuPDFProvider.pre_cache_validated == frozenset({("pdf.render", 3)})
+    assert PyMuPDFProvider.pre_cache_input_ceiling == {
+        ("pdf.render", 3): MAX_RENDER_INPUT_BYTES
+    }
+
+
+@pytest.mark.parametrize(
+    ("capability", "version", "parameters"),
+    [
+        ("pdf.split", 1, {"max_pages": 1}),
+        ("pdf.render", 1, {"dpi": 72}),
+        ("pdf.render", 2, {"dpi": 72}),
+        ("document.text.spans", 1, {}),
+    ],
+    ids=["pdf.split", "pdf.render@1", "pdf.render@2", "document.text.spans"],
+)
+def test_the_other_pymupdf_operations_still_stream_above_the_memory_budget(
+    monkeypatch, tmp_path: Path, capability, version, parameters
+):
+    """Acceptance for RV-01: the published operations keep their transport.
+
+    The deployment memory budget is far below the payload, which is exactly the
+    band that used to be refused with ``upload_too_large`` when the shared
+    adapter was byte-only.
+    """
+    monkeypatch.setenv("TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES", "8")
+    executor, _, _ = _validated_executor(tmp_path)
+    source = _pdf(pages=1)
+    assert len(source) > 8
+
+    stream = BytesIO(source)
+    result = executor.execute(
+        capability,
+        stream,
+        filename="doc.pdf",
+        media_type="application/pdf",
+        capability_version=version,
+        parameters=parameters,
+    )
+
+    assert result.document
+    # A streamed input stays caller-owned, the way the upload path hands it over.
+    assert stream.closed is False
+
+
+def test_a_render_3_payload_above_the_memory_budget_is_governed_by_its_ceiling(
+    monkeypatch, tmp_path: Path
+):
+    """Acceptance for RV-02: between the budget and the ceiling is not an error."""
+    monkeypatch.setenv("TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES", "8")
+    executor, cache, _ = _validated_executor(tmp_path)
+    source = _pdf(pages=1)
+    assert len(source) > 8
+
+    result = executor.execute(
+        "pdf.render",
+        BytesIO(source),
+        filename="doc.pdf",
+        media_type="application/pdf",
+        parameters={"dpi": 72},
+    )
+
+    assert result.document["applied"] is True
+    assert len(cache.writes) == 1
+
+
+def test_one_byte_above_the_memory_budget_is_accepted_for_render_3(
+    monkeypatch, tmp_path: Path
+):
+    """The boundary the review asked for: budget plus one, under the ceiling."""
+    monkeypatch.setenv("TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES", "1024")
+    executor, _, _ = _validated_executor(tmp_path)
+    source = _padded_pdf(1025)
+
+    result = executor.execute(
+        "pdf.render",
+        BytesIO(source),
+        filename="doc.pdf",
+        media_type="application/pdf",
+        parameters={"dpi": 36},
+    )
+
+    assert result.document["applied"] is True
+
+
+def test_a_render_3_payload_above_its_ceiling_is_payload_too_large_whatever_the_budget(
+    monkeypatch, tmp_path: Path
+):
+    """The capability code answers in the whole band, not the deployment one."""
+    from acessilia_toolbox.core.errors import UploadTooLargeError
+
+    monkeypatch.setenv("TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES", "8")
+    monkeypatch.setattr(PyMuPDFProvider, "pre_cache_input_ceiling", {("pdf.render", 3): 1024})
+    monkeypatch.setattr(pdf_render, "MAX_RENDER_INPUT_BYTES", 1024)
+    executor, cache, _ = _validated_executor(tmp_path)
+    source = _padded_pdf(1025)
+
+    with pytest.raises(PayloadTooLargeError) as raised:
+        executor.execute(
+            "pdf.render",
+            BytesIO(source),
+            filename="doc.pdf",
+            media_type="application/pdf",
+            parameters={"dpi": 72},
+        )
+
+    assert raised.value.code == "payload_too_large"
+    assert raised.value.code != UploadTooLargeError.code
+    assert (cache.reads, cache.writes) == ([], [])
+
+
+def test_a_render_3_stream_without_a_declared_length_cannot_bypass_the_ceiling(
+    monkeypatch, tmp_path: Path
+):
+    """No content-length means an unmeasured stream, never an unmetered one."""
+    monkeypatch.setattr(PyMuPDFProvider, "pre_cache_input_ceiling", {("pdf.render", 3): 1024})
+    monkeypatch.setattr(pdf_render, "MAX_RENDER_INPUT_BYTES", 1024)
+    executor, cache, _ = _validated_executor(tmp_path)
+
+    class Unmeasured(BytesIO):
+        """A spool with no usable length, which is what a chunked upload becomes."""
+
+        def __len__(self) -> int:
+            raise TypeError("the length of a chunked body is unknown")
+
+    with pytest.raises(PayloadTooLargeError) as raised:
+        executor.execute(
+            "pdf.render",
+            Unmeasured(_padded_pdf(2048)),
+            filename="doc.pdf",
+            media_type="application/pdf",
+            parameters={"dpi": 72},
+        )
+
+    assert raised.value.code == "payload_too_large"
+    assert (cache.reads, cache.writes) == ([], [])
+
+
+def test_the_multipart_upload_path_reports_the_capability_code(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Through REST the payload is the spooled stream, not a byte string."""
+    monkeypatch.setattr(PyMuPDFProvider, "pre_cache_input_ceiling", {("pdf.render", 3): 1024})
+    monkeypatch.setattr(pdf_render, "MAX_RENDER_INPUT_BYTES", 1024)
+    app = _rest_app(tmp_path, monkeypatch)
+
+    response = asyncio.run(_post_streamed(app, _padded_pdf(2048)))
+
+    assert response.status_code == 413
+    assert response.json()["code"] == "payload_too_large"
+    assert response.json()["details"]["max_bytes"] == 1024
+
+
+def test_the_multipart_upload_path_still_renders_within_the_ceiling(
+    monkeypatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(PyMuPDFProvider, "pre_cache_input_ceiling", {("pdf.render", 3): 1024})
+    monkeypatch.setattr(pdf_render, "MAX_RENDER_INPUT_BYTES", 1024)
+    app = _rest_app(tmp_path, monkeypatch)
+
+    response = asyncio.run(_post_streamed(app, _padded_pdf(900), parameters='{"dpi": 36}'))
+
+    assert response.status_code == 200
+    assert response.json()["document"]["applied"] is True
+
+
+#: A multipart body assembled by hand, so the upload can be sent without a
+#: declared length and arrive as a spooled stream, the way REST hands it over.
+_BOUNDARY = "acessilia-311"
+_CHUNK = 64
+
+
+def _multipart(pdf: bytes, parameters: str) -> bytes:
+    head = (
+        f"--{_BOUNDARY}\r\n"
+        'Content-Disposition: form-data; name="file"; filename="doc.pdf"\r\n'
+        "Content-Type: application/pdf\r\n\r\n"
+    ).encode()
+    tail = (
+        f"\r\n--{_BOUNDARY}\r\n"
+        'Content-Disposition: form-data; name="parameters"\r\n\r\n'
+        f"{parameters}\r\n--{_BOUNDARY}--\r\n"
+    ).encode()
+    return head + pdf + tail
+
+
+def _rest_app(tmp_path: Path, monkeypatch):
+    """The real catalogue and the real PyMuPDF adapter behind the REST facade."""
+    monkeypatch.setenv("TOOLBOX_ALLOW_UNAUTHENTICATED", "1")
+    capabilities = CapabilityRegistry.from_directory(PROJECT_ROOT / "capabilities")
+    adapter = PyMuPDFProvider(_descriptor())
+    providers = ProviderRegistry([adapter.descriptor])
+    return create_app(
+        capabilities,
+        providers,
+        store=FilesystemArtifactStore(tmp_path),
+    )
+
+
+async def _post_streamed(app, pdf: bytes, *, parameters: str = '{"dpi": 72}'):
+    """POST the execute endpoint with a chunked body: no content-length, no length."""
+    body = _multipart(pdf, parameters)
+    pieces = [body[offset : offset + _CHUNK] for offset in range(0, len(body), _CHUNK)]
+
+    async def chunks():
+        for piece in pieces:
+            yield piece
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://toolbox"
+    ) as client:
+        return await client.post(
+            "/v1/capabilities/pdf.render:execute",
+            content=chunks(),
+            headers={"content-type": f"multipart/form-data; boundary={_BOUNDARY}"},
+        )
 
 
 # ── The published schema ────────────────────────────────────────────────

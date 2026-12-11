@@ -17,10 +17,11 @@ docs/pdf-render.md).
 
 Version 3 is also the one contract that must hold on a cache hit, so this
 adapter validates it before the executor reads the execution cache (#302):
-``operations.pdf_render`` owns that contract and this class only runs it.
-Validating before the cache needs the bytes, so the adapter no longer streams
-its input; the executor materializes it within the in-memory provider limit,
-and the deployment upload cap stays the outer barrier.
+``operations.pdf_render`` owns that contract and this class only runs it. That
+scoping is per capability version, not per adapter: ``pdf.split``,
+``pdf.render@1/@2`` and ``document.text.spans`` keep streaming up to the
+deployment upload cap and only ``pdf.render@3`` is materialized, within its own
+published ceiling (A11yDevs/acessilia-toolbox#311).
 
 ``document.text.spans`` reads the text layer as lines of spans with their
 font, size, style flags and geometry (see docs/text-spans.md).
@@ -29,7 +30,6 @@ font, size, style flags and geometry (see docs/text-spans.md).
 from __future__ import annotations
 
 import base64
-import math
 import shutil
 import tempfile
 from collections.abc import Iterator, Mapping
@@ -52,10 +52,12 @@ from acessilia_toolbox.core.provider import (
     ValidatedRequest,
 )
 from acessilia_toolbox.operations.pdf_render import (
-    CLIP_ORIGINS,
+    MAX_RENDER_INPUT_BYTES,
     MAX_SIDE_RANGE,
+    ClipBox,
     RawClipBox,
     RenderV3Request,
+    parse_clip,
     parse_render_v3_request,
 )
 
@@ -177,11 +179,17 @@ def _positive_integer(params: dict[str, Any], name: str, default: int, maximum: 
 class PyMuPDFProvider:
     """Calls PyMuPDF directly for deterministic PDF operations."""
 
-    #: ``pdf.render@3`` is validated before the execution cache, which needs the
-    #: bytes; the executor materializes the input within the in-memory limit.
-    supports_streaming_input = False
+    #: Every other registration on this adapter keeps streaming up to the
+    #: deployment upload cap; only ``pdf.render@3`` needs materialized bytes
+    #: before the execution cache (#302, A11yDevs/acessilia-toolbox#311).
+    supports_streaming_input = True
     version_policy = "declared"
     pre_cache_validated: ClassVar[frozenset[tuple[str, int]]] = frozenset({("pdf.render", 3)})
+    #: The ceiling ``pdf.render@3`` publishes, enforced before the cache so a
+    #: warm entry cannot answer an oversized request (R3 Q3).
+    pre_cache_input_ceiling: ClassVar[Mapping[tuple[str, int], int]] = {
+        ("pdf.render", 3): MAX_RENDER_INPUT_BYTES
+    }
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
@@ -526,7 +534,11 @@ class PyMuPDFProvider:
                         f"cannot open the input as {media_type}: {error}",
                         provider=self.descriptor.id,
                     ) from error
-                rect = _clip_rect(page_rect, params.get("clip"), self.descriptor.id)
+                rect = _clip_rect(
+                    page_rect,
+                    parse_clip(params.get("clip"), provider=self.descriptor.id),
+                    self.descriptor.id,
+                )
                 scale = dpi / 72
                 if max_side is not None:
                     scale = min(scale, max_side / max(rect.width, rect.height))
@@ -771,35 +783,22 @@ def _clip_used(rect: Any, page_rect: Any, origin: str) -> dict[str, Any]:
     }
 
 
-def _clip_rect(page_rect: Any, clip: Any, provider: str) -> Any:
-    """The region to render, in top-left page units, intersected with the page."""
-    if clip is None:
+def _clip_rect(page_rect: Any, box: ClipBox | None, provider: str) -> Any:
+    """The region to render, in top-left page units, intersected with the page.
+
+    The ``clip`` structure was already accepted by ``parse_clip``, shared with
+    the pre-cache contract; what is left is a question only the page can answer.
+    """
+    if box is None:
         return page_rect
-    if not isinstance(clip, dict):
-        raise InvalidInputError("clip must be an object", provider=provider)
-    unknown = set(clip) - {"left", "top", "right", "bottom", "origin"}
-    if unknown:
-        raise InvalidInputError(f"unknown clip fields: {sorted(unknown)}", provider=provider)
-    origin = clip.get("origin", "TOPLEFT")
-    if origin not in CLIP_ORIGINS:
-        raise InvalidInputError(
-            f"clip.origin must be one of {sorted(CLIP_ORIGINS)}", provider=provider
-        )
-    values = [clip.get(key) for key in ("left", "top", "right", "bottom")]
-    # Strict like the other parameters: no numeric strings, and bool is not a number.
-    if not all(
-        isinstance(value, int | float) and not isinstance(value, bool) for value in values
-    ):
-        raise InvalidInputError(
-            "clip needs numeric left, top, right and bottom", provider=provider
-        )
-    left, top, right, bottom = (float(value) for value in values)
-    if not all(math.isfinite(value) for value in (left, top, right, bottom)):
-        raise InvalidInputError("clip coordinates must be finite", provider=provider)
-    if origin == "BOTTOMLEFT":
+    top, bottom = box.top, box.bottom
+    if box.origin == "BOTTOMLEFT":
         top, bottom = page_rect.height - top, page_rect.height - bottom
     rect = fitz.Rect(
-        min(left, right), min(top, bottom), max(left, right), max(top, bottom)
+        min(box.left, box.right),
+        min(top, bottom),
+        max(box.left, box.right),
+        max(top, bottom),
     ) & page_rect
     if rect.is_empty or rect.width < 1 or rect.height < 1:
         raise InvalidInputError("clip does not intersect the page", provider=provider)

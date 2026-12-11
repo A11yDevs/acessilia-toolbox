@@ -13,7 +13,7 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 from unittest.mock import Mock
 
 import pytest
@@ -584,12 +584,58 @@ def test_a_validator_that_returns_nothing_is_a_configuration_error():
     assert cache.reads == []
 
 
-def test_a_streaming_adapter_cannot_register_a_validator():
+def test_a_streaming_adapter_can_register_a_validator_for_one_pair():
+    """Materialization is scoped to the declared pair, never to the adapter.
+
+    One adapter can serve versions that stream and one whose contract must be
+    decided before the cache (#311, RV-01). The streamed input of the declared
+    pair is materialized; the flag itself stays untouched, so the adapter's
+    other registrations keep their transport.
+    """
+
     class Streaming(ValidatingAdapter):
         supports_streaming_input = True
 
-    with pytest.raises(ConfigurationError, match="streamed input is not supported"):
-        _echo(_stub_executor(Streaming, MemoryCache()))
+    stream = io.BytesIO(b"first")
+    with pytest.raises(ProviderExecutionError, match="validated execution reached"):
+        _echo(_stub_executor(Streaming, MemoryCache()), stream)
+
+    assert Streaming.supports_streaming_input is True
+    assert stream.closed is False
+
+
+def test_a_declared_ceiling_reports_payload_too_large_not_upload_too_large(monkeypatch):
+    """The capability's own limit governs its pair, above the in-memory budget (#311, RV-02)."""
+    from acessilia_toolbox.core.errors import PayloadTooLargeError, UploadTooLargeError
+
+    class Capped(ValidatingAdapter):
+        pre_cache_input_ceiling: ClassVar[Mapping[tuple[str, int], int]] = {("demo.echo", 1): 4}
+
+    # The deployment memory budget is tighter than the capability ceiling, and
+    # the payload sits between them: the capability's code must still answer.
+    monkeypatch.setenv("TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES", "2")
+    cache = MemoryCache()
+
+    with pytest.raises(PayloadTooLargeError) as refused:
+        _echo(_stub_executor(Capped, cache), b"first")
+
+    assert refused.value.code == "payload_too_large"
+    assert refused.value.http_status == 413
+    assert refused.value.code != UploadTooLargeError.code
+    assert refused.value.details["max_bytes"] == 4
+    assert (cache.reads, cache.writes) == ([], [])
+
+
+def test_a_payload_within_a_declared_ceiling_is_still_limited_by_that_ceiling(monkeypatch):
+    """Exactly the ceiling is accepted; the deployment budget does not refuse it."""
+
+    class Capped(ValidatingAdapter):
+        pre_cache_input_ceiling: ClassVar[Mapping[tuple[str, int], int]] = {("demo.echo", 1): 5}
+
+    monkeypatch.setenv("TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES", "2")
+
+    with pytest.raises(ProviderExecutionError, match="validated execution reached"):
+        _echo(_stub_executor(Capped, MemoryCache()), b"first")
 
 
 def test_the_filename_reaches_only_a_validator_that_declares_it():

@@ -206,12 +206,16 @@ class PreCacheValidatingAdapter(_ProviderMetadata, Protocol):
     filename; the executor passes it only to a signature that accepts it, so a
     body that carries everything keeps its original call.
 
-    Bytes only. A streamed input is materialized within the in-memory limit
-    before this call, and an adapter with ``supports_streaming_input`` cannot
-    declare any pair.
+    Bytes only, scoped to the declared pairs: their input is materialized before
+    this call, while every other registration on the same adapter keeps its
+    transport. ``pre_cache_input_ceiling`` optionally maps a pair to the byte
+    ceiling its published contract declares; above it the refusal is
+    ``PayloadTooLargeError`` at any size, and without an entry the in-memory
+    budget applies.
     """
 
     pre_cache_validated: ClassVar[frozenset[tuple[str, int]]]
+    pre_cache_input_ceiling: ClassVar[Mapping[tuple[str, int], int]] = {}
 
     def validate_request(
         self,

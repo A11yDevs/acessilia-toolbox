@@ -68,6 +68,7 @@ STREAMING: tuple[Callable[[ProviderDescriptor], StreamingProviderAdapter], ...] 
     PandocPdfUaProvider,
     PPFormulaNetProvider,
     PureMediaInspectProvider,
+    PyMuPDFProvider,
     RapidLatexOcrProvider,
     RapidOcrOrientProvider,
     TeleOCRProvider,
@@ -89,8 +90,6 @@ BYTE_ONLY: tuple[Callable[[ProviderDescriptor], ProviderAdapter], ...] = (
     PureChemProvider,
     PureCodeProvider,
     PureTextProvider,
-    # Needs the bytes before the cache to enforce the pdf.render@3 ceiling (#1131).
-    PyMuPDFProvider,
     _dataset_github_factory,
     _dataset_huggingface_factory,
 )
@@ -105,7 +104,9 @@ VERSIONED: tuple[Callable[[ProviderDescriptor], VersionedProviderAdapter], ...] 
 )
 VERSIONED_STREAMING: tuple[
     Callable[[ProviderDescriptor], VersionedStreamingProviderAdapter], ...
-] = ()
+] = (
+    PyMuPDFProvider,
+)
 PRE_CACHE_VALIDATING: tuple[Callable[[ProviderDescriptor], PreCacheValidatingAdapter], ...] = (
     DocstructFusionProvider,
     DocstructRepetitionProvider,

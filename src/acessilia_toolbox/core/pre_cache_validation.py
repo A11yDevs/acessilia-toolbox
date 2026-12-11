@@ -15,6 +15,16 @@ declared validator runs whether or not the manifest requires one, and for
 on every path. An adapter whose validator declares a ``filename`` parameter
 receives the request's filename: a binary-content capability needs it to
 answer, and it is not part of the body (A11yDevs/acessilia-toolbox#1131).
+
+Materialization is scoped to those pairs, never to a whole adapter: a provider
+can serve capability versions that stream (a deployment upload cap governs
+them) alongside one whose contract must be decided before the cache. Only the
+declared pairs are read into memory, so the transport and the effective accepted
+input of the other registrations are untouched (A11yDevs/acessilia-toolbox#311,
+RV-01). A pair may also publish its own byte ceiling with
+``pre_cache_input_ceiling``; the refusal is then ``payload_too_large``, the
+capability's limit, which stays distinct from the deployment's
+``upload_too_large`` (RV-02).
 """
 
 from __future__ import annotations
@@ -27,7 +37,11 @@ from typing import Any, BinaryIO, cast
 from acessilia_toolbox.core.capability import CapabilityManifest
 from acessilia_toolbox.core.dispatch import ProviderDispatch
 from acessilia_toolbox.core.errors import ConfigurationError, ToolboxError
-from acessilia_toolbox.core.input_memory import check_in_memory_size, read_in_memory
+from acessilia_toolbox.core.input_memory import (
+    check_in_memory_size,
+    read_in_memory,
+    read_within,
+)
 from acessilia_toolbox.core.loggers import EXECUTOR_LOGGER
 from acessilia_toolbox.core.operations import CancellableOperation, ensure_not_cancelled
 from acessilia_toolbox.core.provider import PreCacheValidatingAdapter, ValidatedRequest
@@ -47,6 +61,30 @@ def registers_validator(adapter: object, manifest: CapabilityManifest) -> bool:
     """
     declared = getattr(adapter, "pre_cache_validated", None)
     return isinstance(declared, Set) and (manifest.id, manifest.version) in declared
+
+
+def declared_ceiling(adapter: object, manifest: CapabilityManifest) -> int | None:
+    """The input ceiling this capability version publishes before the cache.
+
+    ``pre_cache_input_ceiling`` maps a ``(capability id, version)`` pair to the
+    byte limit of its published contract. A pair without an entry is unbounded
+    by its own contract and falls back to the deployment's in-memory budget.
+    """
+    declared = getattr(adapter, "pre_cache_input_ceiling", None)
+    if not isinstance(declared, Mapping):
+        return None
+    limit = declared.get((manifest.id, manifest.version))
+    return limit if isinstance(limit, int) and not isinstance(limit, bool) else None
+
+
+def requires_materialized_input(adapter: object, manifest: CapabilityManifest) -> bool:
+    """Whether this capability version needs its input as bytes before the cache.
+
+    A validated pair always does: ``validate_request`` parses bytes. A pair that
+    publishes its own ceiling does too, so the ceiling is decided before the
+    cache even when no DTO is parsed.
+    """
+    return registers_validator(adapter, manifest) or declared_ceiling(adapter, manifest) is not None
 
 
 def _validator_kwargs(
@@ -99,16 +137,15 @@ def validate_before_cache(
                 provider=provider_id,
             )
         return payload, None
-    if getattr(adapter, "supports_streaming_input", False):
-        raise ConfigurationError(
-            f"provider {provider_id} cannot validate {manifest.key} before the cache: "
-            "streamed input is not supported",
-            capability=manifest.id,
-            provider=provider_id,
-        )
+    ceiling = declared_ceiling(adapter, manifest)
 
     try:
-        if isinstance(payload, bytes):
+        if ceiling is not None:
+            # The capability publishes its own limit, which is what governs a
+            # declared pair: over it is payload_too_large, never the deployment
+            # upload code, whatever the in-memory budget is (RV-02).
+            payload = read_within(payload, ceiling)
+        elif isinstance(payload, bytes):
             check_in_memory_size(len(payload))
         else:
             payload = read_in_memory(payload)
