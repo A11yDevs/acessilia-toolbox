@@ -208,14 +208,17 @@ class PreCacheValidatingAdapter(_ProviderMetadata, Protocol):
 
     Bytes only, scoped to the declared pairs: their input is materialized before
     this call, while every other registration on the same adapter keeps its
-    transport. ``pre_cache_input_ceiling`` optionally maps a pair to the byte
-    ceiling its published contract declares; above it the refusal is
-    ``PayloadTooLargeError`` at any size, and without an entry the in-memory
-    budget applies.
+    transport.
+
+    An adapter can additionally publish ``pre_cache_input_ceiling``, a
+    ``{(capability id, version): bytes}`` map naming the byte ceiling its
+    contract declares. It is optional and read defensively, so it is not a
+    protocol member: above a declared ceiling the refusal is
+    ``PayloadTooLargeError`` at any size, and a pair without an entry falls back
+    to the deployment's in-memory budget.
     """
 
     pre_cache_validated: ClassVar[frozenset[tuple[str, int]]]
-    pre_cache_input_ceiling: ClassVar[Mapping[tuple[str, int], int]] = {}
 
     def validate_request(
         self,
