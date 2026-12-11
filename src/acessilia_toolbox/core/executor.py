@@ -104,6 +104,7 @@ class CapabilityExecutor:
             media_type=media_type,
             parameters=parameters,
             operation=operation,
+            filename=filename,
         )
         prepared = prepare_execution_input(
             payload,

@@ -202,9 +202,20 @@ class PreCacheValidatingAdapter(_ProviderMetadata, Protocol):
     runtime and always returns a ``ValidatedRequest``: there is no "not
     checked" answer for a pair the adapter declares.
 
-    Bytes only. A streamed input is materialized within the in-memory limit
-    before this call, and an adapter with ``supports_streaming_input`` cannot
-    declare any pair.
+    A validator that declares a ``filename`` keyword receives the request's
+    filename; the executor passes it only to a signature that accepts it, so a
+    body that carries everything keeps its original call.
+
+    Bytes only, scoped to the declared pairs: their input is materialized before
+    this call, while every other registration on the same adapter keeps its
+    transport.
+
+    An adapter can additionally publish ``pre_cache_input_ceiling``, a
+    ``{(capability id, version): bytes}`` map naming the byte ceiling its
+    contract declares. It is optional and read defensively, so it is not a
+    protocol member: above a declared ceiling the refusal is
+    ``PayloadTooLargeError`` at any size, and a pair without an entry falls back
+    to the deployment's in-memory budget.
     """
 
     pre_cache_validated: ClassVar[frozenset[tuple[str, int]]]

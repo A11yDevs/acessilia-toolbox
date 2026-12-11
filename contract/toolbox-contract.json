@@ -1212,6 +1212,36 @@
       }
     },
     {
+      "id": "pdf.render",
+      "version": 3,
+      "providers": [
+        "pymupdf-pdf"
+      ],
+      "input": {
+        "schema": "artifact/binary@1",
+        "media_types": [
+          "application/pdf",
+          "image/png",
+          "image/jpeg"
+        ],
+        "by_reference": false
+      },
+      "output": {
+        "schema": "artifact/image@3",
+        "media_types": [
+          "image/png"
+        ],
+        "by_reference": true
+      },
+      "execution": {
+        "deterministic": true,
+        "idempotent": true,
+        "cacheable": true,
+        "timeout_hint_seconds": 60,
+        "pre_cache_validation": true
+      }
+    },
+    {
       "id": "pdf.split",
       "version": 1,
       "providers": [
@@ -1757,6 +1787,12 @@
       "ref": "artifact/image@2",
       "status": "published",
       "file": "schemas/image@2.json",
+      "note": null
+    },
+    {
+      "ref": "artifact/image@3",
+      "status": "published",
+      "file": "schemas/image@3.json",
       "note": null
     },
     {

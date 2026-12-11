@@ -620,12 +620,33 @@ only a valid request is `provider_unavailable` (503); see
 either way, but the code can be the request's rather than the runtime's; see
 [fusion candidate](fusion-candidate-f1b.md).
 
-Validators receive bytes. A streamed upload is materialized within
-`TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES` first, and an adapter with
-`supports_streaming_input` cannot register a validator. The combination fails
-closed: the executor refuses it with `configuration_error` when a request
-reaches validation, and refusing it at startup is tracked in
-[A11yDevs/acessilia-toolbox#306](https://github.com/A11yDevs/acessilia-toolbox/issues/306).
+Validators receive bytes, and streaming is no veto. `supports_streaming_input`
+describes the transport an adapter offers, not a property of a capability
+version, so a streaming adapter may declare a pre-cache validator for a specific
+`(capability, version)` pair, a byte ceiling for it with
+`pre_cache_input_ceiling`, or both. There is no class-wide streaming-plus-validator
+refusal: the executor no longer answers that combination with
+`configuration_error`, and
+[A11yDevs/acessilia-toolbox#306](https://github.com/A11yDevs/acessilia-toolbox/issues/306),
+which tracked refusing it at startup, is superseded by the per-pair model.
+
+The executor materializes the payload only for the declared pair, and always
+before the cache is read: a streaming adapter's input is read into memory only
+for a pair that declares a validator or a ceiling of its own, so the transport
+and the effective accepted input of its other registrations are untouched and the
+versions that keep streaming stay bounded by the deployment upload cap. One
+provider can therefore serve versions that stream alongside one whose contract
+must be decided before the cache. A pair with a declared byte ceiling is bounded
+by it instead: above it the refusal is `payload_too_large` (the capability's
+limit) at any size, which stays distinct from the deployment's
+`upload_too_large`. Without a declared ceiling the in-memory budget
+`TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES` applies.
+
+A binary-content contract can also declare a `filename` keyword on
+`validate_request`; the executor then passes the request's filename, which is
+not part of the body and is needed when the result reports it
+(`pdf.render@3`). A validator without that keyword keeps the published call and
+never receives it.
 
 The configuration is refused at startup when a declared capability has a
 configured provider whose adapter registers no validator, or when a cacheable

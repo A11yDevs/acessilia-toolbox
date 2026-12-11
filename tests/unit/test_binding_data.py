@@ -150,6 +150,7 @@ EXPECTED_EXECUTION_FLAGS: dict[tuple[str, int], tuple[bool, bool, bool]] = {
     ("music.omr", 1): (False, True, True),
     ("pdf.render", 1): (True, True, True),
     ("pdf.render", 2): (True, True, True),
+    ("pdf.render", 3): (True, True, True),
     ("pdf.split", 1): (True, True, True),
     ("pdf.validate.pdf_ua", 1): (True, True, True),
     ("table.recognize", 1): (False, True, True),

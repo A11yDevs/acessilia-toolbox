@@ -43,7 +43,9 @@ def _real_local_mcp_server(store_root: Path | None = None) -> ToolboxMCPServer:
         [
             ProviderDescriptor(
                 id="pymupdf-pdf",
-                version="1.24",
+                # The deployment serves every published version: pdf.render@3
+                # requires 1.25+, and the MCP tool runs the latest version.
+                version="1.25",
                 transport="in_process",
                 capabilities=["pdf.split", "pdf.render", "document.text.spans"],
                 media_types=["application/pdf", "image/png", "image/jpeg"],

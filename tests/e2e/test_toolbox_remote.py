@@ -402,19 +402,24 @@ class TestPdfRender:
         assert "provider_version" in prov
 
 
-class TestPdfRenderV2:
-    """POST /v1/capabilities/pdf.render:execute without a version (pdf.render@2)
+class TestPdfRenderV3:
+    """POST /v1/capabilities/pdf.render:execute
 
-    The PNG is stored by reference, so these need the artifact store.
+    A request without a version runs the latest published version
+    (``pdf.render@3``); ``version=2`` keeps the published ``artifact/image@2``
+    contract. The PNG is stored by reference, so these need the artifact store.
     """
 
-    def _render(self, base: str, parameters: str) -> dict:
+    def _render(self, base: str, parameters: str, version: int | None = None) -> dict:
         pdf_path = _pick_pdf()
+        data = {"parameters": parameters}
+        if version is not None:
+            data["version"] = str(version)
         with open(pdf_path, "rb") as f:
             resp = _post(
                 f"{base}/v1/capabilities/pdf.render:execute",
                 files={"file": (pdf_path.name, f, "application/pdf")},
-                data={"parameters": parameters},
+                data=data,
                 timeout=120,
             )
         if resp.status_code == 500 and "no artifact storage provider" in resp.text:
@@ -426,14 +431,34 @@ class TestPdfRenderV2:
         base = _skip_if_no_url()
         data = self._render(base, '{"page_number": 1, "dpi": 72}')
 
-        assert data["provenance"]["capability_version"] == 2
+        assert data["provenance"]["capability_version"] == 3
         doc = data["document"]
         assert "image_bytes_base64" not in doc
+        assert doc["applied"] is True
+        assert set(doc["binding"]) == {"request_fingerprint", "input_digest", "versions"}
         assert doc["width_px"] > 0 and doc["height_px"] > 0
         assert doc["artifact_id"] in [a["artifact_id"] for a in data["artifacts"]]
         png = _get(f"{base}/v1/artifacts/{doc['artifact_id']}", timeout=30)
         assert png.status_code == 200
         assert png.content[:4] == b"\x89PNG"
+
+    def test_version_2_keeps_the_published_image_2_contract(self) -> None:
+        base = _skip_if_no_url()
+        data = self._render(base, '{"page_number": 1, "dpi": 72}', version=2)
+
+        assert data["provenance"]["capability_version"] == 2
+        doc = data["document"]
+        assert "applied" not in doc and "binding" not in doc
+        assert doc["artifact_id"] in [a["artifact_id"] for a in data["artifacts"]]
+
+    def test_shrink_to_already_within_the_scale_renders_nothing(self) -> None:
+        base = _skip_if_no_url()
+        data = self._render(base, '{"page_number": 1, "dpi": 36, "shrink_to": 0.9}')
+
+        doc = data["document"]
+        assert doc["applied"] is False
+        assert doc["no_op_reason"] == "already_within_scale"
+        assert "artifact_id" not in doc
 
     def test_clip_and_max_side_are_reported(self) -> None:
         base = _skip_if_no_url()
@@ -446,6 +471,25 @@ class TestPdfRenderV2:
         doc = data["document"]
         assert doc["clip"] == {"left": 0, "top": 0, "right": 100, "bottom": 50}
         assert max(doc["width_px"], doc["height_px"]) == 64
+
+    def test_an_unusable_raw_clip_is_one_400_and_never_a_no_op(self) -> None:
+        base = _skip_if_no_url()
+        pdf_path = _pick_pdf()
+        with open(pdf_path, "rb") as f:
+            resp = _post(
+                f"{base}/v1/capabilities/pdf.render:execute",
+                files={"file": (pdf_path.name, f, "application/pdf")},
+                data={"parameters": (
+                    '{"raw_clip": {"left": 100000, "top": 0, "right": 100050,'
+                    ' "bottom": 50, "coord_origin": "TOPLEFT"}}'
+                )},
+                timeout=120,
+            )
+
+        assert resp.status_code == 400
+        body = resp.json()
+        assert body["code"] == "invalid_input"
+        assert body["details"]["reason"] == "unusable_clip"
 
 
 class TestNewCapabilitiesInListing:

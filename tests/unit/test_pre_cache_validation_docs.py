@@ -88,13 +88,27 @@ def test_capability_model_states_the_precedence_rule():
     assert "`provider_unavailable` (503)" in doc
 
 
-def test_capability_model_states_that_streamed_input_cannot_be_validated():
-    """The combination fails closed; #306 tracks refusing it at startup."""
+def test_capability_model_states_the_per_pair_streaming_model():
+    """A streaming adapter declares its validated pair; there is no class veto.
+
+    #311 scoped the pre-cache validation and the materialization to the declared
+    ``(capability, version)`` pair, so the class-wide refusal ``#306`` tracked is
+    superseded. A rewrite that restores ``supports_streaming_input`` as a veto
+    fails on the first two assertions; one that keeps pointing at #306 as pending
+    fails on the last.
+    """
     doc = _doc("capability-model.md")
 
-    assert "`supports_streaming_input` cannot register a validator" in doc
-    assert "The combination fails closed" in doc
+    assert "a streaming adapter may declare a pre-cache validator for a specific" in doc
+    assert "`pre_cache_input_ceiling`" in doc
+    assert "The executor materializes the payload only for the declared pair" in doc
+    assert "before the cache is read" in doc
+    assert "no class-wide streaming-plus-validator" in doc
     assert "issues/306" in doc
+    assert "is superseded by the per-pair model" in doc
+    # The rule #311 removed must not survive anywhere in the document.
+    assert "cannot register a validator" not in doc
+    assert "The combination fails closed" not in doc
 
 
 def test_fusion_compare_states_which_request_errors_beat_the_pin():

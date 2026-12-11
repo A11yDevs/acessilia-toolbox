@@ -61,6 +61,19 @@ class UploadTooLargeError(InvalidInputError):
     http_status = 413
 
 
+class PayloadTooLargeError(InvalidInputError):
+    """A capability's own input ceiling, distinct from the deployment upload cap.
+
+    ``upload_too_large`` stays the global barrier that stops an oversized
+    upload before any capability sees it; a capability that publishes a
+    tighter, versioned limit of its own reports ``payload_too_large`` so a
+    consumer can tell the two apart.
+    """
+
+    code = "payload_too_large"
+    http_status = 413
+
+
 class UnsupportedMediaTypeError(ToolboxError):
     code = "unsupported_media_type"
     http_status = 415

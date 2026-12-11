@@ -114,4 +114,5 @@ PRE_CACHE_VALIDATING: tuple[Callable[[ProviderDescriptor], PreCacheValidatingAda
     DocstructTablesProvider,
     DocstructTextProvider,
     DocstructVisualProvider,
+    PyMuPDFProvider,
 )
