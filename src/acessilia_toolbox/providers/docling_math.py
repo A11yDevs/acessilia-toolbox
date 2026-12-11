@@ -53,7 +53,18 @@ class DoclingMathProvider:
         filename: str,
         media_type: str,
         parameters: Mapping[str, Any] | None = None,
+        capability_version: int = 1,
     ) -> ExtractionResult:
+        # ``math.recognize@2`` publishes the outcome, the ranked candidates and
+        # the provenance of a region; this page-level provider answers a
+        # different contract, so it refuses the version instead of returning a
+        # reading that does not fulfil it (A11yDevs/acessilia#1131 §3.1).
+        if capability_version > 1:
+            raise ProviderExecutionError(
+                f"{capability_id}@{capability_version} is not implemented by "
+                "the docling-math provider",
+                provider=self.descriptor.id,
+            )
         started_at = datetime.now(UTC)
         started_clock = perf_counter()
 

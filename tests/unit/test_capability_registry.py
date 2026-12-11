@@ -132,13 +132,20 @@ def test_shipped_capability_manifests_are_valid() -> None:
 
 
 def test_math_recognize_binds_the_formula_ocr_providers() -> None:
+    """Version 1 keeps its three providers; version 2 is bound to Rapid (#1131)."""
     registry = CapabilityRegistry.from_directory(CAPABILITIES_DIR)
 
-    recognize = registry.get("math.recognize")
+    recognize = registry.get("math.recognize", 1)
     assert [binding.id for binding in recognize.providers] == [
         "rapid-latex-ocr",
         "docling-math",
         "pp-formulanet",
+    ]
+
+    recognize_v2 = registry.get("math.recognize", 2)
+    assert [binding.id for binding in recognize_v2.providers] == ["rapid-latex-ocr"]
+    assert [(binding.id, binding.version) for binding in recognize_v2.providers] == [
+        ("rapid-latex-ocr", "0.1+"),
     ]
 
 

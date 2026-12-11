@@ -661,6 +661,36 @@ A rejection logs `pre_cache_validation_rejected` on
 `acessilia_toolbox.core.executor` with the capability id and version, provider,
 reason code and operation id, never the input.
 
+### 5.2b Members only the cache can answer
+
+A cached result is served from the stored document, so a member of the published
+result that only the cache can answer truthfully would otherwise be replayed
+with the value the provider wrote for the execution that produced the entry.
+`math.recognize@2` publishes exactly two such members:
+`provenance.cache_hit` and `provenance.recognition_mode`. The provider asserts
+`remote_ocr` for a recognition it ran; a served entry is `cache_only`.
+
+The knowledge stays with the adapter that serves the pair. It declares
+`cache_hit_document_fields`, a `{(capability id, version): members}` map read the
+same defensive way as `pre_cache_input_ceiling`, so no capability is special-cased
+in the executor and an adapter serving several versions only changes the ones that
+publish such a member:
+
+```python
+cache_hit_document_fields = {
+    ("math.recognize", 2): {
+        "provenance": {"cache_hit": True, "recognition_mode": "cache_only"},
+    },
+}
+```
+
+The declaration names members, never creates them: the stored document must
+already carry every declared path, otherwise the adapter and the published schema
+disagree and the request fails as a configuration error instead of serving a
+misstated result. The rewrite applies to the served copy only — the stored entry
+keeps the values of the execution that produced it, so the same entry can answer
+a later hit unchanged.
+
 ### 5.3 Register the adapter in the `ADAPTERS` dict
 
 ```python

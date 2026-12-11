@@ -286,7 +286,11 @@ def test_real_math_adapters_use_the_shared_catalogue_payloads_through_the_execut
     from acessilia_toolbox.core.provider import ProviderRegistry
     from acessilia_toolbox.providers import create_adapter
 
-    manifest = CapabilityRegistry.from_directory(ROOT / "capabilities").get("math.recognize")
+    # The published latex@1 contract: math.recognize@2 publishes its own result
+    # schema and is bound to a single provider (#1131).
+    manifest = CapabilityRegistry.from_directory(ROOT / "capabilities").get(
+        "math.recognize", 1
+    )
     descriptor = providers.get(provider_id)
     adapter = create_adapter(descriptor)
     data = math_sidecar_payloads()[provider_id]
@@ -305,6 +309,7 @@ def test_real_math_adapters_use_the_shared_catalogue_payloads_through_the_execut
     )
     result = runtime.execute(
         "math.recognize", b"png", filename="formula.png", media_type="image/png",
+        capability_version=1,
     )
     assert result.document["latex"]
     assert runtime.output_validation.snapshot()["points"][0]["outcome"] == "valid"

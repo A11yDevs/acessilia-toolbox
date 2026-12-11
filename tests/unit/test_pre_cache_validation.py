@@ -357,6 +357,10 @@ NOT_VALIDATED_BEFORE_THE_CACHE = {
     "math.convert@1",
     "math.convert@2",
     "math.recognize@1",
+    # A binary body with a closed parameter object, but no rule of its own that a
+    # warm entry could outlive: the parameters are part of the cache key, so an
+    # invalid set can only be a miss and the adapter refuses it there (#1131).
+    "math.recognize@2",
     "math.verbalize@1",
     "math.verbalize@2",
     "media.inspect@1",

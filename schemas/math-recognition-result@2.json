@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:a11y-devs:schema:math-recognition-result:2.0.0",
+  "title": "Math recognition result with its outcome and provenance",
+  "description": "The result of math.recognize@2: one recognition call over an image supplied by artifact reference, reported as an outcome plus ranked candidates and the provenance that produced them. Two outcomes are published and they are not interchangeable. recognized carries at least one candidate and is the only outcome with content. legitimate_absence carries no candidate and no equation number, and is emitted only when the recognition provider states that absence explicitly: an empty or missing LaTeX without that explicit statement is invalid provider output (HTTP 502), never an inferred absence. Evidence that the Toolbox cannot observe is not fabricated: target appears only when the request carried region_target, text_layer_agreement is null when the request carried no text_layer_hint, confidence is null when the provider reports none, and crop_only and vlm_fallback recognition modes belong to the caller's execution record, not to this document.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract", "outcome", "candidates", "equation_number", "provenance"],
+  "properties": {
+    "contract": {
+      "const": "math-recognition@2",
+      "type": "string",
+      "description": "The result contract this document fulfils."
+    },
+    "outcome": {
+      "enum": ["recognized", "legitimate_absence"],
+      "type": "string",
+      "description": "recognized: this region holds a formula and the candidates below read it. legitimate_absence: the provider stated that the region holds no formula. Neither outcome is an error, and neither is inferred from the other."
+    },
+    "target": {
+      "$ref": "#/$defs/target",
+      "description": "The region this result is about. Present only when the request carried region_target, whose values are echoed here together with the media type that was actually recognized. Never fabricated and never verified against the input bytes by this capability: correlating the digest with the document revision is the caller's decision."
+    },
+    "candidates": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {"$ref": "#/$defs/candidate"},
+      "description": "Ranked readings of the region, highest confidence first. recognized carries at least one; legitimate_absence carries none."
+    },
+    "equation_number": {
+      "$ref": "#/$defs/equation_number",
+      "description": "The equation number separated from the reading, always present. Both members are empty strings for legitimate_absence and for a reading without a separable number."
+    },
+    "provenance": {
+      "$ref": "#/$defs/provenance",
+      "description": "What produced this document. On a cache hit the recognition provider is still named, and cache_hit with recognition_mode cache_only record that the stored document was served instead of a new recognition."
+    }
+  },
+  "allOf": [
+    {
+      "if": {"required": ["outcome"], "properties": {"outcome": {"const": "recognized"}}},
+      "then": {"properties": {"candidates": {"minItems": 1}}}
+    },
+    {
+      "if": {"required": ["outcome"], "properties": {"outcome": {"const": "legitimate_absence"}}},
+      "then": {
+        "properties": {
+          "candidates": {"maxItems": 0},
+          "equation_number": {
+            "properties": {
+              "label": {"const": ""},
+              "stripped_latex": {"const": ""}
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "document_id",
+        "revision",
+        "page",
+        "bbox",
+        "media_type",
+        "scale",
+        "input_digest"
+      ],
+      "description": "The requested region, echoed with the media type that was recognized.",
+      "properties": {
+        "document_id": {"type": "string", "minLength": 1},
+        "revision": {"type": "string", "minLength": 1},
+        "page": {"type": "integer", "minimum": 1},
+        "bbox": {
+          "type": "array",
+          "items": {"type": "number"},
+          "minItems": 4,
+          "maxItems": 4,
+          "description": "Region rectangle [left, top, right, bottom] in page units, as requested."
+        },
+        "media_type": {
+          "enum": ["image/png", "image/jpeg", "image/tiff"],
+          "description": "The media type of the image the recognition actually ran on."
+        },
+        "scale": {
+          "type": "number",
+          "description": "The rendered scale of the region, in pixels per page unit, as requested."
+        },
+        "input_digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "The digest the caller declared for the region image, echoed unchanged."
+        }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["latex", "confidence", "text_layer_agreement"],
+      "description": "One ranked reading of the region.",
+      "properties": {
+        "latex": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The expression in bare LaTeX, without outer math delimiters and without the separated equation number."
+        },
+        "confidence": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1,
+          "description": "The provider's own confidence, when it reports one; null when it reports none. Never a fabricated score, and never a ranking threshold."
+        },
+        "text_layer_agreement": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Similarity between the visible symbols of this candidate and the supplied text_layer_hint, from 0 to 1, computed with the shared docstruct comparison. null when the request carried no hint or when either side has no visible symbol: the absence of an observation, not a disagreement. Whether an agreement is high enough to accept the reading is the caller's threshold, not this capability's."
+        }
+      }
+    },
+    "equation_number": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "stripped_latex"],
+      "description": "The equation number separated from the reading, when separation was requested.",
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "The equation number itself, without the tag or the parentheses it was separated from, for example \"1\" or \"2.1\"; empty when there is none."
+        },
+        "stripped_latex": {
+          "type": "string",
+          "description": "The reading without that number; empty only for legitimate_absence."
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "capability",
+        "capability_version",
+        "provider",
+        "provider_version",
+        "docstruct_version",
+        "cache_hit",
+        "recognition_mode"
+      ],
+      "description": "What produced this result, so a caller can audit or invalidate it.",
+      "properties": {
+        "capability": {"const": "math.recognize", "type": "string"},
+        "capability_version": {"const": 2, "type": "integer"},
+        "provider": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The provider that produced the reading."
+        },
+        "provider_version": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The version the provider reported for itself, or the configured descriptor version when the provider reports none."
+        },
+        "docstruct_version": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The shared algorithm library version used for candidate ranking, delimiter stripping and equation-number separation."
+        },
+        "cache_hit": {
+          "type": "boolean",
+          "description": "True when this document was served from the execution cache instead of a new recognition. Written by the cache layer, never claimed by the provider."
+        },
+        "recognition_mode": {
+          "enum": ["remote_ocr", "cache_only"],
+          "type": "string",
+          "description": "remote_ocr: a recognition provider read the image for this document. cache_only: the stored document was served and no recognition ran. crop_only and vlm_fallback are the caller's own execution evidence and never appear here."
+        }
+      }
+    }
+  }
+}

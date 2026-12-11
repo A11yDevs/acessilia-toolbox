@@ -18,6 +18,9 @@ from acessilia_toolbox.core.artifact import (
     require_store,
     shards,
 )
+from acessilia_toolbox.core.cache_observed_fields import (
+    apply as apply_cache_observed_fields,
+)
 from acessilia_toolbox.core.capability import CapabilityRegistry
 from acessilia_toolbox.core.dispatch import AdapterFactory, invoke_provider, resolve_provider
 from acessilia_toolbox.core.errors import (
@@ -138,7 +141,9 @@ class CapabilityExecutor:
             )
             if cached is not None:
                 ensure_not_cancelled(operation)
-                return cached
+                # Members only the cache can answer (a hit, a served mode) are
+                # recorded in the stored document the adapter declares them for.
+                return apply_cache_observed_fields(dispatch.adapter, manifest, cached)
 
         ensure_not_cancelled(operation)
         if validated is None:

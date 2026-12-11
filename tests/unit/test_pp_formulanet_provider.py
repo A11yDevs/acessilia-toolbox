@@ -140,3 +140,60 @@ class TestPPFormulaNetProvider:
     def test_create_adapter_factory(self) -> None:
         adapter = create_adapter(descriptor())
         assert isinstance(adapter, PPFormulaNetProvider)
+
+
+class TestServedContractVersions:
+    """Which ``math.recognize`` versions this adapter answers, and which it refuses."""
+
+    def test_version_1_is_still_served(self) -> None:
+        adapter = provider_with(predict_handler)
+
+        extraction = adapter.execute(
+            "math.recognize",
+            b"fake-image-data",
+            filename="formula.png",
+            media_type="image/png",
+            capability_version=1,
+        )
+
+        assert extraction.backend == "pp-formulanet"
+        assert extraction.document["latex"] == SAMPLE_RESPONSE["latex"]
+
+    def test_version_2_is_refused_before_the_sidecar_is_called(self) -> None:
+        """@2 binds rapid-latex-ocr alone; inheritance never serves it silently."""
+        calls: list[str] = []
+
+        def recording_handler(request: httpx.Request) -> httpx.Response:
+            calls.append(request.url.path)
+            return predict_handler(request)
+
+        adapter = provider_with(recording_handler)
+
+        with pytest.raises(ProviderExecutionError) as refused:
+            adapter.execute(
+                "math.recognize",
+                b"fake-image-data",
+                filename="formula.png",
+                media_type="image/png",
+                capability_version=2,
+            )
+
+        assert refused.value.http_status == 502
+        assert refused.value.details["provider"] == "pp-formulanet"
+        assert "math.recognize@2" in str(refused.value)
+        # The refusal is local: no request reaches a sidecar nobody bound.
+        assert calls == []
+
+    def test_versions_above_2_are_refused_the_same_way(self) -> None:
+        adapter = provider_with(predict_handler)
+
+        with pytest.raises(ProviderExecutionError) as refused:
+            adapter.execute(
+                "math.recognize",
+                b"fake-image-data",
+                filename="formula.png",
+                media_type="image/png",
+                capability_version=3,
+            )
+
+        assert refused.value.details["provider"] == "pp-formulanet"

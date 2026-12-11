@@ -1030,6 +1030,38 @@
       }
     },
     {
+      "id": "math.recognize",
+      "version": 2,
+      "providers": [
+        "docling-math",
+        "pp-formulanet",
+        "rapid-latex-ocr"
+      ],
+      "input": {
+        "schema": "artifact/binary@1",
+        "media_types": [
+          "image/png",
+          "image/jpeg",
+          "image/tiff"
+        ],
+        "by_reference": false
+      },
+      "output": {
+        "schema": "artifact/math-recognition-result@2",
+        "media_types": [
+          "application/json"
+        ],
+        "by_reference": false
+      },
+      "execution": {
+        "deterministic": false,
+        "idempotent": true,
+        "cacheable": true,
+        "timeout_hint_seconds": 60,
+        "pre_cache_validation": false
+      }
+    },
+    {
       "id": "math.verbalize",
       "version": 1,
       "providers": [
@@ -1805,6 +1837,12 @@
       "ref": "artifact/layout-analysis@1",
       "status": "published",
       "file": "schemas/layout-analysis@1.json",
+      "note": null
+    },
+    {
+      "ref": "artifact/math-recognition-result@2",
+      "status": "published",
+      "file": "schemas/math-recognition-result@2.json",
       "note": null
     },
     {
