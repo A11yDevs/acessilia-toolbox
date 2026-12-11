@@ -1,0 +1,56 @@
+id: document.math.mark_inline
+version: 1
+description: >-
+  Mark the inline math of a typeset PDF as `$latex$` in the text of the
+  elements that carry it, from the text layer's fonts and baselines. The PDF is
+  the artifact_id of a stored artifact, resolved to bytes by the execution
+  envelope; pages, policy, elements and overlay_candidates are the closed
+  operation parameters, and no raw spans cross the boundary. A typeset PDF
+  keeps no trace of the `$…$` its author wrote, but its glyphs do: TeX sets
+  variables in a math italic font (CMMI), symbols in CMSY and scripts at a
+  smaller size on a raised or lowered baseline, so `s(t) = t³` reaches the
+  text as `s ( t ) = t 3`. policy="fonts" finds each run of math in an
+  element's lines and writes it back only where both character sequences
+  align; policy="off" preserves the existing text and processes no span. An
+  element of type="table" carries no cell boxes, so its runs are given to the
+  cell whose text holds them and spliced there. Overlay candidates (picture or
+  formula regions) that a written run lies in are claimed with
+  outcome="inline-math", so a caller can mark them resolved. The capability
+  reports status="spans_unavailable", a successful degradation with nothing
+  marked, only after the source was read and the requested pages carry no
+  usable text spans; an unresolved artifact reference stays the envelope's 404
+  artifact_not_found and a provider or extraction failure stays its own error,
+  never this status. Every element and overlay carries the caller's own
+  input_fingerprint echoed verbatim, and the binding publishes the canonical
+  digest of the span source (A11yDevs/acessilia#1132).
+
+input:
+  # The PDF travels by reference or as an upload; its bytes reach the provider
+  # already resolved, and this capability never reads the artifact store.
+  schema: artifact/document@1
+  media_types:
+    - application/pdf
+
+output:
+  schema: artifact/inline-math-result@1
+  media_types:
+    - application/json
+
+execution:
+  deterministic: true
+  idempotent: true
+  cacheable: true
+  timeout_hint_seconds: 30
+  # The closed parameter object and the 12 MiB effective input ceiling hold on
+  # a cache hit too.
+  pre_cache_validation: true
+
+semantics:
+  requires:
+    - document_available
+  produces:
+    - inline_math_marked
+
+providers:
+  - id: docstruct-math
+    version: "1.0.0"

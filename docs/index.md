@@ -46,6 +46,7 @@ toolbox.
 | [fusion-candidate-f1b.md](fusion-candidate-f1b.md) | Mono/dual fusion candidate composition and capability: `document.fusion.candidate@1` |
 | [fusion-compare.md](fusion-compare.md) | Dual-source fusion comparison operations: `document.fusion.compare@1` |
 | [math-recognition.md](math-recognition.md) | Region math recognition with outcome and provenance: `math.recognize@2` (and the `legitimate_absence` sidecar gap) |
+| [inline-math.md](inline-math.md) | Inline math from the PDF text layer: `document.math.mark_inline@1` |
 | [callout-normalization.md](callout-normalization.md) | Callout grouping, configuration and characterization (English) |
 | [callout-normalization.pt-br.md](callout-normalization.pt-br.md) | Callout normalization (Brazilian Portuguese) |
 | [contribution.md](contribution.md)                   | Contribution workflow                                               |

@@ -252,6 +252,14 @@ providers:
   - document.fusion.compare
   media_types:
   - application/json
+- id: docstruct-math
+  version: 1.0.0
+  transport: in_process
+  timeout_seconds: 30
+  capabilities:
+  - document.math.mark_inline
+  media_types:
+  - application/pdf
 - id: docstruct-structure
   version: 1.0.0
   transport: in_process

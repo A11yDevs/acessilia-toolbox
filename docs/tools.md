@@ -31,6 +31,7 @@ release removes (issue #N).
 | Structure repair | [`document.structure.repair@1`](structure-repair.md) | docstruct-structure (bounded batch, in-process) | [implemented] |
 | Visual context | [`document.visual.context@1`](visual-context.md) | docstruct-visual (in-process) | [implemented] |
 | Table normalization | [`document.table.normalize@1`](table-normalize.md) | docstruct-tables (in-process) | [implemented] |
+| Inline math | [`document.math.mark_inline@1`](inline-math.md) | docstruct-math (in-process, PyMuPDF span extraction) | [implemented] |
 | Repetition    | [`document.text.guard_repetition@1`](text-repetition-guard.md) | docstruct-repetition (bounded batch, in-process) | [deprecated, #194] |
 | Fusion        | [`document.fusion.candidate@1`](fusion-candidate-f1b.md) | docstruct-fusion (bounded mono/dual composition, in-process Docstruct) | [implemented] |
 | Fusion compare | [`document.fusion.compare@1`](fusion-compare.md) | docstruct-fusion (bounded dual-source comparison, in-process Docstruct) | [implemented] |
