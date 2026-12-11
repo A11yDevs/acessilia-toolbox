@@ -144,6 +144,7 @@ EXPECTED_EXECUTION_FLAGS: dict[tuple[str, int], tuple[bool, bool, bool]] = {
     ("math.convert", 1): (True, True, True),
     ("math.convert", 2): (True, True, True),
     ("math.recognize", 1): (False, True, True),
+    ("math.recognize", 2): (False, True, True),
     ("math.verbalize", 1): (True, True, True),
     ("math.verbalize", 2): (True, True, True),
     ("media.inspect", 1): (True, True, True),

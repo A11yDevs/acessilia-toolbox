@@ -15,7 +15,7 @@ release removes (issue #N).
 | PDF           | `pdf.split`, `pdf.render` (v2: clip, `max_side`, PNG/JPEG; [pdf-render.md](pdf-render.md)), `document.text.spans` ([text-spans.md](text-spans.md)) | PyMuPDF | [implemented] |
 | Tables        | table extraction inside `document.structure.extract`    | Docling (TableFormer), MinerU              | [implemented] |
 | Conversion    | `document.convert`                                      | Pandoc                                     | roadmap       |
-| Mathematics   | `math.recognize`, `math.convert` (v2: absorbs delimiter stripping and named-operator normalization), `math.verbalize` (v2: same, plus pt-BR speech rewrite) | docling-serve, PP-FormulaNet, math-speech (MathJax, MathCAT) | [implemented] |
+| Mathematics   | `math.recognize` (v2: outcome, ranked candidates and provenance, [math-recognition.md](math-recognition.md)), `math.convert` (v2: absorbs delimiter stripping and named-operator normalization), `math.verbalize` (v2: same, plus pt-BR speech rewrite) | rapid-latex-ocr, docling-serve, PP-FormulaNet, math-speech (MathJax, MathCAT) | [implemented] |
 | Media triage  | `media.inspect`                                         | pure-python (Pillow, in-process, optional extra) | [implemented] |
 | Music         | `music.omr`                                             | homr (in-process), Audiveris (sidecar)     | [implemented] |
 | Page layout   | `image.page.orient`                                     | RapidOCR (sidecar)                         | [implemented] |

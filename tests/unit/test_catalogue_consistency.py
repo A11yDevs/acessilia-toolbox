@@ -188,13 +188,15 @@ def test_provider_records_the_capability_the_manifest_claims(
 def test_math_recognize_providers_conform_to_declared_schema(
     capabilities: CapabilityRegistry, providers: ProviderRegistry
 ) -> None:
-    """Every provider bound to math.recognize must return a document conforming to artifact/latex@1.
+    """Every provider bound to math.recognize@1 must return artifact/latex@1.
 
-    Guards against contract drift (issue #90) where providers return divergent shapes.
+    Guards against contract drift (issue #90) where providers return divergent
+    shapes. Version 1 is named explicitly because ``math.recognize@2``
+    publishes its own contract and its own single provider.
     """
     import httpx
 
-    manifest = capabilities.get("math.recognize")
+    manifest = capabilities.get("math.recognize", 1)
     schema_ref = manifest.output.schema_ref
     name, _, version = schema_ref.partition("@")
     schema_file = SCHEMAS_DIR / f"{name.split('/')[-1]}@{version}.json"

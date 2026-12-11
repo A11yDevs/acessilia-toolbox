@@ -94,18 +94,24 @@ BYTE_ONLY: tuple[Callable[[ProviderDescriptor], ProviderAdapter], ...] = (
     _dataset_huggingface_factory,
 )
 VERSIONED: tuple[Callable[[ProviderDescriptor], VersionedProviderAdapter], ...] = (
+    DoclingMathProvider,
     DocstructRepetitionProvider,
     DocstructStructureProvider,
     DocstructTablesProvider,
     DocstructTextProvider,
     DocstructVisualProvider,
     MathSpeechProvider,
+    PPFormulaNetProvider,
     PyMuPDFProvider,
+    RapidLatexOcrProvider,
 )
 VERSIONED_STREAMING: tuple[
     Callable[[ProviderDescriptor], VersionedStreamingProviderAdapter], ...
 ] = (
+    DoclingMathProvider,
+    PPFormulaNetProvider,
     PyMuPDFProvider,
+    RapidLatexOcrProvider,
 )
 PRE_CACHE_VALIDATING: tuple[Callable[[ProviderDescriptor], PreCacheValidatingAdapter], ...] = (
     DocstructFusionProvider,
