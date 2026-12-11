@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:a11y-devs:schema:image:3.0.0",
+  "title": "Rendered page image with its execution status",
+  "description": "The result of pdf.render@3: an additive revision of artifact/image@2. Exactly one of two branches applies. The applied branch keeps every image@2 field and its published meaning and adds the execution status, the best-effort crop actually accepted and the binding of the request; the PNG is stored in the artifact store and referenced by artifact_id. The no-op branch records that no render was produced because the requested shrink_to scale was already within the requested dpi scale: it carries no artifact_id and no image metadata, and a caller must not retrieve an image from it. Page units are PDF points; for raster inputs they are the points PyMuPDF derives from the image resolution (pixels at 72 dpi when the image declares none). Coordinates have a top-left origin and describe the effective page, whose origin is the CropBox corner when the page declares one.",
+  "type": "object",
+  "oneOf": [
+    {"$ref": "#/$defs/applied"},
+    {"$ref": "#/$defs/no_op"}
+  ],
+  "$defs": {
+    "clip_box": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["left", "top", "right", "bottom"],
+      "description": "A region in page units, already intersected with the page, with a top-left origin.",
+      "properties": {
+        "left": {"type": "number"},
+        "top": {"type": "number"},
+        "right": {"type": "number"},
+        "bottom": {"type": "number"}
+      }
+    },
+    "raw_clip_box": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["left", "top", "right", "bottom", "coord_origin"],
+      "description": "A raw_clip region in the coordinate system and origin it was requested in, after the best-effort adjustment.",
+      "properties": {
+        "left": {"type": "number"},
+        "top": {"type": "number"},
+        "right": {"type": "number"},
+        "bottom": {"type": "number"},
+        "coord_origin": {"type": "string", "enum": ["TOPLEFT", "BOTTOMLEFT"]}
+      }
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request_fingerprint", "input_digest", "versions"],
+      "description": "What the result is bound to: the request it answers, the bytes it was produced from and the versions that produced it.",
+      "properties": {
+        "request_fingerprint": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "Digest of the effective request parameters together with the versions below."
+        },
+        "input_digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "Content digest of the input the page was rendered from."
+        },
+        "versions": {
+          "type": "object",
+          "additionalProperties": {"type": "string"},
+          "description": "Versions that produced the result: the composition, the provider and its runtime components."
+        }
+      }
+    },
+    "applied": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "artifact_id",
+        "media_type",
+        "size_bytes",
+        "page_number",
+        "page_count",
+        "page_width",
+        "page_height",
+        "clip",
+        "scale",
+        "dpi",
+        "width_px",
+        "height_px",
+        "source_media_type",
+        "source_filename",
+        "applied",
+        "binding"
+      ],
+      "description": "A render was produced and stored; every artifact/image@2 field is present with its published meaning.",
+      "properties": {
+        "artifact_id": {
+          "type": "string",
+          "pattern": "^(sha256:)?[0-9a-f]{64}$",
+          "description": "Content address of the PNG in the artifact store."
+        },
+        "media_type": {"type": "string", "const": "image/png"},
+        "size_bytes": {"type": "integer", "minimum": 1, "description": "Byte size of the PNG."},
+        "page_number": {"type": "integer", "minimum": 1, "description": "1-based page that was rendered."},
+        "page_count": {"type": "integer", "minimum": 1, "description": "Pages in the source document."},
+        "page_width": {"type": "number", "exclusiveMinimum": 0, "description": "Page width in page units."},
+        "page_height": {"type": "number", "exclusiveMinimum": 0, "description": "Page height in page units."},
+        "clip": {"$ref": "#/$defs/clip_box"},
+        "scale": {"type": "number", "exclusiveMinimum": 0, "description": "Pixels per page unit applied."},
+        "dpi": {"type": "number", "exclusiveMinimum": 0, "description": "Effective resolution: scale times 72."},
+        "width_px": {"type": "integer", "minimum": 1, "description": "PNG width in pixels."},
+        "height_px": {"type": "integer", "minimum": 1, "description": "PNG height in pixels."},
+        "source_media_type": {"type": "string", "description": "Media type of the input."},
+        "source_filename": {"type": "string", "minLength": 1, "description": "Original filename of the input."},
+        "applied": {"type": "boolean", "const": true, "description": "A PNG was rendered and stored."},
+        "clip_used": {
+          "$ref": "#/$defs/raw_clip_box",
+          "description": "The raw_clip region actually accepted, in the coordinate system and origin it was requested in. Present only when raw_clip was sent."
+        },
+        "binding": {"$ref": "#/$defs/binding"}
+      }
+    },
+    "no_op": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["applied", "no_op_reason", "binding"],
+      "description": "No render was produced because the requested shrink_to scale was already within the requested dpi scale; there is no artifact to retrieve.",
+      "properties": {
+        "applied": {"type": "boolean", "const": false, "description": "No PNG was rendered."},
+        "no_op_reason": {
+          "type": "string",
+          "const": "already_within_scale",
+          "description": "The only successful no-op reason: the scale is already within the requested shrink_to bound."
+        },
+        "binding": {"$ref": "#/$defs/binding"}
+      }
+    }
+  }
+}

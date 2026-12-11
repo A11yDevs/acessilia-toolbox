@@ -606,6 +606,12 @@ Validators receive bytes. A streamed upload is materialized within
 `TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES` first, and an adapter with
 `supports_streaming_input` cannot register a validator.
 
+A binary-content contract can also declare a `filename` keyword on
+`validate_request`; the executor then passes the request's filename, which is
+not part of the body and is needed when the result reports it
+(`pdf.render@3`). A validator without that keyword keeps the published call and
+never receives it.
+
 The configuration is refused at startup when a declared capability has a
 configured provider whose adapter registers no validator, or when a cacheable
 capability takes an `artifact/<name>-request@N` input without declaring the

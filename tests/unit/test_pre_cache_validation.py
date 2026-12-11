@@ -331,6 +331,10 @@ VALIDATED_BEFORE_THE_CACHE = {
         TABLES,
         VISUAL,
     )
+} | {
+    # A binary body, but a closed parameter contract and the 32 MiB ceiling of
+    # pdf.render@3 have to hold on a cache hit too (#1131).
+    "pdf.render@3",
 }
 #: No strict request DTO: media inputs, loose JSON read by the provider, or rules
 #: that belong to the provider's configuration or runtime and are not promoted.
@@ -586,6 +590,38 @@ def test_a_streaming_adapter_cannot_register_a_validator():
 
     with pytest.raises(ConfigurationError, match="streamed input is not supported"):
         _echo(_stub_executor(Streaming, MemoryCache()))
+
+
+def test_the_filename_reaches_only_a_validator_that_declares_it():
+    """A binary body cannot carry the upload name; a JSON body never needs it."""
+    seen: dict[str, Any] = {}
+
+    class WantsFilename(ValidatingAdapter):
+        def validate_request(
+            self,
+            capability_id: str,
+            capability_version: int,
+            payload: bytes,
+            *,
+            media_type: str,
+            parameters: Any = None,
+            filename: str = "",
+        ) -> ValidatedRequest:
+            seen["declared"] = filename
+            return ValidatedRequest(capability_id, capability_version, payload)
+
+    class BodyOnly(ValidatingAdapter):
+        def validate_request(self, *args: Any, **kwargs: Any) -> ValidatedRequest:
+            seen["catch_all"] = kwargs
+            return super().validate_request(*args, **kwargs)
+
+    with pytest.raises(ProviderExecutionError, match="validated execution reached"):
+        _echo(_stub_executor(WantsFilename, MemoryCache()))
+    with pytest.raises(ProviderExecutionError, match="validated execution reached"):
+        _echo(_stub_executor(BodyOnly, MemoryCache()))
+
+    assert seen["declared"] == "demo.bin"
+    assert "filename" not in seen["catch_all"]
 
 
 # --- errors and cancellation ----------------------------------------------------

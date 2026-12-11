@@ -1,0 +1,50 @@
+id: pdf.render
+version: 3
+description: >-
+  Render one page of a PDF, PNG or JPEG into a PNG image, optionally clipped to
+  a region or reduced proportionally, and report the execution status of the
+  render. The PNG is stored as an artifact and the result carries its reference,
+  the transformation actually applied, the best-effort crop accepted and the
+  binding of the request, never the bytes. This is an additive revision of the
+  published pdf.render@2: page_number, dpi, max_side and clip keep their
+  published meanings and max_side with clip stays valid, while shrink_to
+  reduces the render proportionally (a scale already within the bound renders
+  nothing) and raw_clip with clip_min_side and clip_policy renders a
+  best-effort crop. The effective binary input is limited to 32 MiB, checked
+  before the execution cache and the provider: a larger input is refused with
+  HTTP 413 and the stable code payload_too_large, which is this capability's
+  own limit; the deployment upload barrier stays HTTP 413 upload_too_large and
+  no capability replaces it. Version 2 and artifact/image@2 stay available
+  unchanged through REST and the CLI by explicit version.
+
+input:
+  # Raster pages are not documents: artifact/binary@1 covers PDF, PNG and JPEG.
+  schema: artifact/binary@1
+  media_types:
+    - application/pdf
+    - image/png
+    - image/jpeg
+
+output:
+  schema: artifact/image@3
+  media_types:
+    - image/png
+  by_reference: true
+
+execution:
+  deterministic: true
+  idempotent: true
+  cacheable: true
+  timeout_hint_seconds: 60
+  # The 32 MiB ceiling and the parameter contract hold on a cache hit too.
+  pre_cache_validation: true
+
+semantics:
+  requires:
+    - document_available
+  produces:
+    - page_rendered
+
+providers:
+  - id: pymupdf-pdf
+    version: "1.25+"

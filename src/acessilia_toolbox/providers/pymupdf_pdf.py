@@ -4,11 +4,23 @@ Thin adapter that uses PyMuPDF (fitz) directly for deterministic PDF
 operations: splitting multi-page PDFs into single pages and rendering
 pages to PNG images.
 
-``pdf.render`` has two contracts. Version 1 renders a PDF page at a DPI and
+``pdf.render`` has three contracts. Version 1 renders a PDF page at a DPI and
 returns it inline as base64. Version 2 also takes PNG and JPEG inputs, an
 optional ``clip`` region and a ``max_side`` bound, and returns the PNG as a
 binary output that the executor stores as an artifact, together with the
-transformation actually applied (see docs/pdf-render.md).
+transformation actually applied. Version 3 keeps that request surface and
+adds the ``shrink_to`` proportional reduction, the best-effort ``raw_clip``
+crop and the execution status of ``artifact/image@3``, including a no-op
+branch when the requested scale is already within the shrink bound; the
+published version 2 and ``artifact/image@2`` are unchanged (see
+docs/pdf-render.md).
+
+Version 3 is also the one contract that must hold on a cache hit, so this
+adapter validates it before the executor reads the execution cache (#302):
+``operations.pdf_render`` owns that contract and this class only runs it.
+Validating before the cache needs the bytes, so the adapter no longer streams
+its input; the executor materializes it within the in-memory provider limit,
+and the deployment upload cap stays the outer barrier.
 
 ``document.text.spans`` reads the text layer as lines of spans with their
 font, size, style flags and geometry (see docs/text-spans.md).
@@ -25,16 +37,27 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, ClassVar, cast
 
 from acessilia_toolbox.core.errors import (
     InvalidInputError,
     ProviderExecutionError,
     ProviderUnavailableError,
 )
-from acessilia_toolbox.core.fingerprint import fingerprint_bytes
+from acessilia_toolbox.core.fingerprint import canonical_json, fingerprint_bytes
 from acessilia_toolbox.core.normalization.extraction import BinaryOutput, ExtractionResult
-from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
+from acessilia_toolbox.core.provider import (
+    ProviderDescriptor,
+    ProviderHealth,
+    ValidatedRequest,
+)
+from acessilia_toolbox.operations.pdf_render import (
+    CLIP_ORIGINS,
+    MAX_SIDE_RANGE,
+    RawClipBox,
+    RenderV3Request,
+    parse_render_v3_request,
+)
 
 fitz: Any
 try:
@@ -45,13 +68,12 @@ except ImportError:
 
 #: pdf.render@2 refuses renders above this many pixels (width times height).
 MAX_RENDER_PIXELS = 20_000_000
-#: Bounds of the pdf.render@2 ``max_side`` parameter, in pixels.
-MAX_SIDE_RANGE = (16, 10_000)
-#: Input media types pdf.render@2 opens, mapped to the PyMuPDF file type.
+#: Input media types pdf.render opens, mapped to the PyMuPDF file type.
 RENDER_FILETYPES = {"application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpeg"}
-CLIP_ORIGINS = {"TOPLEFT", "BOTTOMLEFT"}
 #: document.text.spans reads at most this many pages per call.
 MAX_SPAN_PAGES = 200
+#: Composition reported in the ``artifact/image@3`` binding.
+RENDER_V3_COMPOSITION = "pdf-render/3.0.0"
 
 
 def _invalid_doc_errors() -> tuple[type[Exception], ...]:
@@ -155,8 +177,11 @@ def _positive_integer(params: dict[str, Any], name: str, default: int, maximum: 
 class PyMuPDFProvider:
     """Calls PyMuPDF directly for deterministic PDF operations."""
 
-    supports_streaming_input = True
+    #: ``pdf.render@3`` is validated before the execution cache, which needs the
+    #: bytes; the executor materializes the input within the in-memory limit.
+    supports_streaming_input = False
     version_policy = "declared"
+    pre_cache_validated: ClassVar[frozenset[tuple[str, int]]] = frozenset({("pdf.render", 3)})
 
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
@@ -166,6 +191,56 @@ class PyMuPDFProvider:
                 "Install it with: pip install pymupdf",
                 provider=descriptor.id,
             )
+
+    def validate_request(
+        self,
+        capability_id: str,
+        capability_version: int,
+        payload: bytes,
+        *,
+        media_type: str,
+        parameters: Mapping[str, Any] | None = None,
+        filename: str = "",
+    ) -> ValidatedRequest:
+        """Parse and accept one ``pdf.render@3`` request before the cache (#302).
+
+        It reads no document: the media type, the 32 MiB ceiling and the whole
+        parameter contract are decidable from the request alone. ``filename``
+        travels with the request because the result reports it.
+        """
+        if capability_id != "pdf.render" or capability_version != 3:
+            raise ProviderExecutionError(
+                f"unsupported render capability/version: {capability_id}@{capability_version}",
+                provider=self.descriptor.id,
+            )
+        started = perf_counter()
+        request = parse_render_v3_request(
+            payload, filename=filename, media_type=media_type, parameters=parameters
+        )
+        return ValidatedRequest(
+            capability_id, capability_version, request, perf_counter() - started
+        )
+
+    def execute_validated(self, request: ValidatedRequest) -> ExtractionResult:
+        """Run a request the validator already accepted, without re-parsing it."""
+        parsed = cast(RenderV3Request, request.value)
+        started_at = datetime.now(UTC)
+        started_clock = perf_counter() - request.validation_seconds
+        document, png = self._render_v3(parsed)
+        outputs: tuple[BinaryOutput, ...] = ()
+        if png is not None:
+            stem = parsed.filename.rsplit(".", 1)[0] or "document"
+            outputs = (
+                BinaryOutput(png, "image/png", f"{stem}.page-{document['page_number']}.png"),
+            )
+        return self._extraction(
+            "pdf.render",
+            parsed.parameters,
+            document,
+            outputs,
+            started_at=started_at,
+            started_clock=started_clock,
+        )
 
     def execute(
         self,
@@ -200,6 +275,19 @@ class PyMuPDFProvider:
             outputs = (
                 BinaryOutput(png, "image/png", f"{stem}.page-{document['page_number']}.png"),
             )
+        elif capability_id == "pdf.render" and capability_version == 3:
+            # A no-op render () has no PNG to store: nothing travels by
+            # reference on that branch, so no binary output is produced.
+            document, png = self._render_v3(
+                parse_render_v3_request(
+                    payload, filename=filename, media_type=media_type, parameters=params
+                )
+            )
+            if png is not None:
+                stem = filename.rsplit(".", 1)[0] or "document"
+                outputs = (
+                    BinaryOutput(png, "image/png", f"{stem}.page-{document['page_number']}.png"),
+                )
         elif capability_id == "pdf.render":
             # Fail loudly rather than answer a newer contract with an older one.
             raise ProviderExecutionError(
@@ -212,12 +300,31 @@ class PyMuPDFProvider:
                 provider=self.descriptor.id,
             )
 
-        completed_at = datetime.now(UTC)
+        return self._extraction(
+            capability_id,
+            params,
+            document,
+            outputs,
+            started_at=started_at,
+            started_clock=started_clock,
+        )
+
+    def _extraction(
+        self,
+        capability_id: str,
+        params: Mapping[str, Any],
+        document: dict[str, Any],
+        outputs: tuple[BinaryOutput, ...],
+        *,
+        started_at: datetime,
+        started_clock: float,
+    ) -> ExtractionResult:
+        """The normalized result both the plain and the validated path return."""
         return ExtractionResult(
             document=document,
             backend="pymupdf",
             started_at=started_at,
-            completed_at=completed_at,
+            completed_at=datetime.now(UTC),
             duration_ms=round((perf_counter() - started_clock) * 1000),
             version=self.descriptor.version,
             configuration={
@@ -400,14 +507,7 @@ class PyMuPDFProvider:
             )
         page_number = _positive_integer(params, "page_number", 1, 1_000_000)
         dpi = _positive_integer(params, "dpi", 150, 600)
-        max_side = params.get("max_side")
-        if max_side is not None and (
-            type(max_side) is not int or not MAX_SIDE_RANGE[0] <= max_side <= MAX_SIDE_RANGE[1]
-        ):
-            raise InvalidInputError(
-                f"max_side must be an integer between {MAX_SIDE_RANGE[0]} and {MAX_SIDE_RANGE[1]}",
-                provider=self.descriptor.id,
-            )
+        max_side = _optional_max_side(params, self.descriptor.id)
 
         try:
             with _open_document(payload, filetype, provider_id=self.descriptor.id) as doc:
@@ -465,6 +565,210 @@ class PyMuPDFProvider:
                 f"cannot open the input as {media_type}: {error}", provider=self.descriptor.id
             ) from error
         return document, png
+
+    def _render_v3(self, request: RenderV3Request) -> tuple[dict[str, Any], bytes | None]:
+        """pdf.render@3: the v2 render surface plus shrink_to, raw_clip and status.
+
+        Returns the ``artifact/image@3`` document and the PNG, or ``None`` for
+        the PNG when the requested ``shrink_to`` scale is already within the
+        requested ``dpi`` scale: that branch renders nothing, so it reports the
+        no-op instead of an artifact.
+
+        The request arrives already parsed and accepted, so this method only
+        resolves geometry against the real page.
+        """
+        provider = self.descriptor.id
+        filetype = RENDER_FILETYPES.get(request.media_type)
+        if filetype is None:
+            raise InvalidInputError(
+                f"pdf.render@3 cannot open {request.media_type}", provider=provider
+            )
+        versions = {"composition": RENDER_V3_COMPOSITION, **self.versions()}
+        binding = {
+            # The request fingerprint covers the parameters as sent and the
+            # versions that answered them, so a runtime change rebinds it.
+            "request_fingerprint": fingerprint_bytes(
+                canonical_json(
+                    {"request": request.parameters, "versions": versions}
+                ).encode("utf-8")
+            ),
+            "input_digest": fingerprint_bytes(request.payload),
+            "versions": versions,
+        }
+        render_scale = request.dpi / 72
+
+        try:
+            with _open_document(
+                request.payload, filetype, provider_id=provider
+            ) as doc:
+                page_count = len(doc)
+                if not 1 <= request.page_number <= page_count:
+                    raise InvalidInputError(
+                        f"page {request.page_number} out of range (1-{page_count})",
+                        provider=provider,
+                    )
+                try:
+                    # Raster formats are decoded lazily: a corrupt image fails here.
+                    page = doc[request.page_number - 1]
+                    page_rect = page.rect
+                except Exception as error:
+                    raise InvalidInputError(
+                        f"cannot open the input as {request.media_type}: {error}",
+                        provider=provider,
+                    ) from error
+                if request.shrink_to is not None and render_scale <= request.shrink_to:
+                    # The render scale is already within the requested bound, so
+                    # there is nothing to shrink and nothing is rendered.
+                    return {
+                        "applied": False,
+                        "no_op_reason": "already_within_scale",
+                        "binding": binding,
+                    }, None
+                raw_rect = (
+                    _best_effort_clip_rect(
+                        page_rect, request.raw_clip, request.clip_min_side, provider
+                    )
+                    if request.raw_clip is not None
+                    else None
+                )
+                rect = (
+                    raw_rect
+                    if raw_rect is not None
+                    else _clip_rect(page_rect, request.clip, provider)
+                )
+                scale = render_scale if request.shrink_to is None else request.shrink_to
+                if request.max_side is not None:
+                    scale = min(scale, request.max_side / max(rect.width, rect.height))
+                if rect.width * scale * rect.height * scale > MAX_RENDER_PIXELS:
+                    raise InvalidInputError(
+                        f"render exceeds {MAX_RENDER_PIXELS} pixels; lower dpi or set max_side",
+                        provider=provider,
+                    )
+                pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), clip=rect, alpha=False)
+                png = pix.tobytes("png")
+                document = {
+                    "artifact_id": fingerprint_bytes(png),
+                    "media_type": "image/png",
+                    "size_bytes": len(png),
+                    "page_number": request.page_number,
+                    "page_count": page_count,
+                    "page_width": page_rect.width,
+                    "page_height": page_rect.height,
+                    "clip": {
+                        "left": rect.x0,
+                        "top": rect.y0,
+                        "right": rect.x1,
+                        "bottom": rect.y1,
+                    },
+                    "scale": scale,
+                    "dpi": scale * 72,
+                    "width_px": pix.width,
+                    "height_px": pix.height,
+                    "source_media_type": request.media_type,
+                    "source_filename": request.filename,
+                    "applied": True,
+                    "binding": binding,
+                }
+                if request.raw_clip is not None:
+                    # The accepted raw_clip, back in the coordinate system and
+                    # origin the caller sent it in.
+                    document["clip_used"] = _clip_used(
+                        rect, page_rect, request.raw_clip.coord_origin
+                    )
+        except (InvalidInputError, ProviderExecutionError):
+            raise
+        except Exception as error:
+            raise InvalidInputError(
+                f"cannot open the input as {request.media_type}: {error}", provider=provider
+            ) from error
+        return document, png
+
+
+def _optional_max_side(params: Mapping[str, Any], provider: str) -> int | None:
+    max_side = params.get("max_side")
+    if max_side is not None and (
+        type(max_side) is not int or not MAX_SIDE_RANGE[0] <= max_side <= MAX_SIDE_RANGE[1]
+    ):
+        raise InvalidInputError(
+            f"max_side must be an integer between {MAX_SIDE_RANGE[0]} and {MAX_SIDE_RANGE[1]}",
+            provider=provider,
+        )
+    return max_side
+
+
+def _unusable_clip(provider: str, **details: Any) -> InvalidInputError:
+    """DQ-2: an unusable raw_clip is one 400, never a no-op and never the whole page."""
+    return InvalidInputError(
+        "raw_clip cannot be used as a render region", provider=provider,
+        reason="unusable_clip", **details,
+    )
+
+
+def _best_effort_clip_rect(
+    page_rect: Any,
+    raw_clip: RawClipBox,
+    clip_min_side: float,
+    provider: str,
+) -> Any:
+    """The usable region of a raw_clip, in top-left page units, inside the page.
+
+    Best effort: the box is normalized, converted to a top-left origin,
+    intersected with the page and, when a side is below ``clip_min_side``, grown
+    around its centre up to that minimum and shifted (never enlarged) to stay on
+    the page. A box that no adjustment can turn into a renderable region is
+    refused as ``unusable_clip``; the whole page is never substituted for it.
+
+    ``page_rect`` is the effective page: PyMuPDF reports it already normalized
+    to the CropBox, so a page whose CropBox is inset inside its MediaBox has
+    page-space coordinates starting at its own top-left corner.
+    """
+    left, top, right, bottom = (
+        raw_clip.left, raw_clip.top, raw_clip.right, raw_clip.bottom
+    )
+    if raw_clip.coord_origin == "BOTTOMLEFT":
+        top, bottom = page_rect.height - top, page_rect.height - bottom
+    region = fitz.Rect(
+        min(left, right), min(top, bottom), max(left, right), max(top, bottom)
+    ) & page_rect
+    if region.is_empty or region.width <= 0 or region.height <= 0:
+        raise _unusable_clip(provider, field="raw_clip")
+    width = min(max(region.width, clip_min_side), page_rect.width)
+    height = min(max(region.height, clip_min_side), page_rect.height)
+    if width < 1 or height < 1:
+        # The page itself leaves nothing a crop could certify.
+        raise _unusable_clip(provider, field="clip_min_side")
+    centre_x, centre_y = (region.x0 + region.x1) / 2, (region.y0 + region.y1) / 2
+    left, right = centre_x - width / 2, centre_x + width / 2
+    top, bottom = centre_y - height / 2, centre_y + height / 2
+    if left < page_rect.x0:
+        right, left = right + (page_rect.x0 - left), page_rect.x0
+    if right > page_rect.x1:
+        left, right = left - (right - page_rect.x1), page_rect.x1
+    if top < page_rect.y0:
+        bottom, top = bottom + (page_rect.y0 - top), page_rect.y0
+    if bottom > page_rect.y1:
+        top, bottom = top - (bottom - page_rect.y1), page_rect.y1
+    rect = fitz.Rect(
+        max(left, page_rect.x0), max(top, page_rect.y0),
+        min(right, page_rect.x1), min(bottom, page_rect.y1),
+    )
+    if rect.is_empty or rect.width < 1 or rect.height < 1:
+        raise _unusable_clip(provider, field="raw_clip")
+    return rect
+
+
+def _clip_used(rect: Any, page_rect: Any, origin: str) -> dict[str, Any]:
+    """The accepted region back in the coordinate system and origin it was sent in."""
+    top, bottom = rect.y0, rect.y1
+    if origin == "BOTTOMLEFT":
+        top, bottom = page_rect.height - rect.y0, page_rect.height - rect.y1
+    return {
+        "left": rect.x0,
+        "top": top,
+        "right": rect.x1,
+        "bottom": bottom,
+        "coord_origin": origin,
+    }
 
 
 def _clip_rect(page_rect: Any, clip: Any, provider: str) -> Any:

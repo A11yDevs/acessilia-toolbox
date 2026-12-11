@@ -202,6 +202,10 @@ class PreCacheValidatingAdapter(_ProviderMetadata, Protocol):
     runtime and always returns a ``ValidatedRequest``: there is no "not
     checked" answer for a pair the adapter declares.
 
+    A validator that declares a ``filename`` keyword receives the request's
+    filename; the executor passes it only to a signature that accepts it, so a
+    body that carries everything keeps its original call.
+
     Bytes only. A streamed input is materialized within the in-memory limit
     before this call, and an adapter with ``supports_streaming_input`` cannot
     declare any pair.

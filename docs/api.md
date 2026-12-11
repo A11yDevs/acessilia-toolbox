@@ -904,12 +904,14 @@ set in the environment before starting.
 
 ### Upload and capacity errors
 
-- HTTP **413**: the request body exceeds the 201 MiB limit (200 MiB upload plus 1 MiB multipart overhead), or an input exceeds the in-memory limit of a provider or storage adapter that requires bytes. Reduce the input or use a streaming provider.
+- HTTP **413**: the request body exceeds the 201 MiB limit (200 MiB upload plus 1 MiB multipart overhead), or an input exceeds the in-memory limit of a provider or storage adapter that requires bytes. Reduce the input or use a streaming provider. A capability may also publish a tighter limit of its own, reported with a distinct stable code: `pdf.render@3` refuses an effective binary payload above 32 MiB with `payload_too_large` before the cache and the provider, while `upload_too_large` stays the deployment barrier described here.
 
-PyMuPDF operations (`pdf.split`, `pdf.render`, and `document.text.spans`) and
-`media.inspect` accept seekable streams and keep the 200 MiB upload limit. Other
+`media.inspect` accepts seekable streams and keeps the 200 MiB upload limit. The
+PyMuPDF operations (`pdf.split`, `pdf.render` and `document.text.spans`) do not:
+they are validated before the execution cache, which needs the bytes, so the
+executor materializes their input within the in-memory limit below. Other
 in-process providers such as `homr` and `qwen3-vl-8b`, image auto-rotation, and
-legacy storage adapters still require the entire input in memory. Those paths
+legacy storage adapters also require the entire input in memory. Those paths
 accept at most 64 MiB by default; `TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES` changes
 the limit to a positive number of bytes. This is an input-size compatibility
 limit for those byte-based paths. Size it together with execution concurrency

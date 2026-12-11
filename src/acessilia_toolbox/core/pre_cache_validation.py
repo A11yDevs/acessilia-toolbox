@@ -12,11 +12,14 @@ A capability version declares the coverage mandatory with
 ``pre_cache_validated`` (see ``core.provider.PreCacheValidatingAdapter``). A
 declared validator runs whether or not the manifest requires one, and for
 ``no_cache`` and non-cacheable requests too, so a request is judged the same way
-on every path.
+on every path. An adapter whose validator declares a ``filename`` parameter
+receives the request's filename: a binary-content capability needs it to
+answer, and it is not part of the body (A11yDevs/acessilia-toolbox#1131).
 """
 
 from __future__ import annotations
 
+import inspect
 import re
 from collections.abc import Mapping, Set
 from typing import Any, BinaryIO, cast
@@ -46,6 +49,29 @@ def registers_validator(adapter: object, manifest: CapabilityManifest) -> bool:
     return isinstance(declared, Set) and (manifest.id, manifest.version) in declared
 
 
+def _validator_kwargs(
+    validator: Any,
+    *,
+    media_type: str,
+    parameters: Mapping[str, Any] | None,
+    filename: str | None,
+) -> dict[str, Any]:
+    """The keyword set ``validate_request`` accepts.
+
+    ``filename`` goes only to a validator that declares it. The rule is the
+    explicit parameter, not a catch-all: a body that carries everything keeps
+    its published call, and a wrapper cannot claim a value it would not use.
+    """
+    kwargs: dict[str, Any] = {"media_type": media_type, "parameters": parameters}
+    try:
+        declared = inspect.signature(validator).parameters
+    except (TypeError, ValueError):
+        return kwargs
+    if "filename" in declared:
+        kwargs["filename"] = filename
+    return kwargs
+
+
 def validate_before_cache(
     dispatch: ProviderDispatch,
     manifest: CapabilityManifest,
@@ -54,6 +80,7 @@ def validate_before_cache(
     media_type: str,
     parameters: Mapping[str, Any] | None,
     operation: CancellableOperation | None,
+    filename: str | None = None,
 ) -> tuple[bytes | BinaryIO, ValidatedRequest | None]:
     """Return the payload to execute and, when validated, its parsed request.
 
@@ -85,12 +112,17 @@ def validate_before_cache(
             check_in_memory_size(len(payload))
         else:
             payload = read_in_memory(payload)
-        request = cast(PreCacheValidatingAdapter, adapter).validate_request(
+        adaptive = cast(PreCacheValidatingAdapter, adapter)
+        request = adaptive.validate_request(
             manifest.id,
             manifest.version,
             payload,
-            media_type=media_type,
-            parameters=parameters,
+            **_validator_kwargs(
+                adaptive.validate_request,
+                media_type=media_type,
+                parameters=parameters,
+                filename=filename,
+            ),
         )
     except Exception as exc:
         # Cancellation wins over the refusal; an unexpected failure keeps its
