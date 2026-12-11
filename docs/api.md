@@ -183,6 +183,35 @@ or dot segments, and recursively percent-decoded root escapes, NUL bytes or
 `.`/`..` traversal segments before issuing any upstream request, while
 preserving non-traversal literal names containing `%` sequences.
 
+## Dataset provider revisions and references
+
+The GitHub provider defaults to a pinned Acessilia Dataset commit. Set
+`config.default_revision` on the `dataset-github` descriptor to use another
+full SHA. Use `revision` to pass a SHA, branch or tag. For requests that read
+Dataset contents, the provider resolves the revision once and uses that
+commit for all reads. The catalog and description use local configuration.
+Use the splits endpoint to check which splits exist at a revision. See the
+[provider default](../src/acessilia_toolbox/providers/dataset_github.py).
+
+| Layout | Advertised splits and references |
+|---|---|
+| Legacy, without `input_path` or a references manifest | `input`, plus `intermediate` and `outputs` when their manifests exist. Numbered files keep their stored ID filenames and named files keep their basenames. The formula CSV is required at `9ed07b2` and applies to items with a matching row. |
+| Transition, with the v1.2.0 references manifest and legacy manifests | Input annotations come from the v1.2.0 manifest. Available legacy splits carry `deprecated: true`. |
+| v1.2.0 layout, with `input_path` and the references manifest | `input` items carry versioned task coverage and reference selectors. |
+
+A revision that declares the new layout requires a valid
+`references/manifest.csv` and its schema. The provider validates selectors,
+counts and reference contents against schemas at the effective SHA. Split
+summaries verify references before reporting ground truth, and item queries
+check that the input and available legacy artifacts exist. See the
+[Dataset response contracts](dataset-contracts.md#summaries-and-full-items)
+for revision fields, reference metadata and empty-result behavior.
+
+The transition plan keeps `intermediate` and `outputs` available with the
+deprecation flag for at least one release before removing them from the
+default layout. Use a full commit SHA to access a historical revision where
+the split manifest is available.
+
 ## Authentication
 
 The REST API requires Bearer token authentication with the key in the

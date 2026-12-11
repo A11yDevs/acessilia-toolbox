@@ -1091,33 +1091,28 @@ async def _resolve_input(
 # ---------------------------------------------------------------------------
 
 
-def _resolve_dataset_provider(
+def _execute_dataset_operation(
     runner: CapabilityExecutor,
     providers: ProviderRegistry,
-    dataset_id: str,
-) -> str:
-    """Pick the dataset provider that actually knows ``dataset_id``.
-
-    Each dataset belongs to exactly one provider (github or huggingface).
-    Tries each candidate and falls back to the first one on unknown datasets.
-    """
-
-    candidates = [d.id for d in providers.for_capability("dataset.describe")]
-    for provider_id in candidates:
+    capability: str,
+    parameters: dict[str, Any],
+) -> Any:
+    """Execute the operation without a separate read of the requested revision."""
+    binding = DATASET_REST_BINDINGS[capability]
+    for provider in providers.for_capability(capability):
         try:
-            runner.execute(
-                "dataset.describe",
+            return runner.execute(
+                capability,
                 b"{}",
-                capability_version=DATASET_REST_BINDINGS["dataset.describe"].capability_version,
+                capability_version=binding.capability_version,
                 filename="query.json",
                 media_type="application/json",
-                provider_id=provider_id,
-                parameters={"dataset_id": dataset_id},
-            )
-            return provider_id
-        except Exception as exc:
-            if not isinstance(exc, DatasetNotFoundError):
-                raise
+                provider_id=provider.id,
+                parameters=parameters,
+            ).document
+        except DatasetNotFoundError:
+            continue
+    dataset_id = parameters["dataset_id"]
     raise DatasetNotFoundError(f"unknown dataset '{dataset_id}'", dataset=dataset_id)
 
 
@@ -1161,17 +1156,11 @@ def describe_dataset(
     revision: str | None = Query(None, description="Git/HF revision to pin"),
 ) -> dict[str, Any]:
     """Get detailed metadata about a specific dataset."""
-    provider_id = _resolve_dataset_provider(runner, providers, dataset_id)
-    result = runner.execute(
-        "dataset.describe",
-        b"{}",
-        capability_version=DATASET_REST_BINDINGS["dataset.describe"].capability_version,
-        filename="query.json",
-        media_type="application/json",
-        provider_id=provider_id,
-        parameters={"dataset_id": dataset_id, "revision": revision},
+    result = _execute_dataset_operation(
+        runner, providers, "dataset.describe",
+        {"dataset_id": dataset_id, "revision": revision},
     )
-    return result.document  # type: ignore[no-any-return]
+    return result  # type: ignore[no-any-return]
 
 
 @dataset_router.get(
@@ -1186,17 +1175,11 @@ def list_dataset_splits(
     revision: str | None = Query(None, description="Git/HF revision to pin"),
 ) -> list[dict[str, Any]]:
     """List available splits for a dataset."""
-    provider_id = _resolve_dataset_provider(runner, providers, dataset_id)
-    result = runner.execute(
-        "dataset.list_splits",
-        b"{}",
-        capability_version=DATASET_REST_BINDINGS["dataset.list_splits"].capability_version,
-        filename="query.json",
-        media_type="application/json",
-        provider_id=provider_id,
-        parameters={"dataset_id": dataset_id, "revision": revision},
+    result = _execute_dataset_operation(
+        runner, providers, "dataset.list_splits",
+        {"dataset_id": dataset_id, "revision": revision},
     )
-    return result.document  # type: ignore[no-any-return]
+    return result  # type: ignore[no-any-return]
 
 
 @dataset_router.get(
@@ -1214,15 +1197,9 @@ def list_dataset_items(
     offset: int = Query(0, ge=0),
 ) -> list[dict[str, Any]]:
     """List items in a dataset split with pagination."""
-    provider_id = _resolve_dataset_provider(runner, providers, dataset_id)
-    result = runner.execute(
-        "dataset.list_items",
-        b"{}",
-        capability_version=DATASET_REST_BINDINGS["dataset.list_items"].capability_version,
-        filename="query.json",
-        media_type="application/json",
-        provider_id=provider_id,
-        parameters={
+    result = _execute_dataset_operation(
+        runner, providers, "dataset.list_items",
+        {
             "dataset_id": dataset_id,
             "split": split,
             "revision": revision,
@@ -1230,7 +1207,7 @@ def list_dataset_items(
             "offset": offset,
         },
     )
-    return result.document  # type: ignore[no-any-return]
+    return result  # type: ignore[no-any-return]
 
 
 @dataset_router.get(
@@ -1247,27 +1224,40 @@ def get_dataset_item(
     revision: str | None = Query(None, description="Git/HF revision to pin"),
 ) -> dict[str, Any]:
     """Get a full item with artifact references and annotations."""
-    provider_id = _resolve_dataset_provider(runner, providers, dataset_id)
-    result = runner.execute(
-        "dataset.get_item",
-        b"{}",
-        capability_version=DATASET_REST_BINDINGS["dataset.get_item"].capability_version,
-        filename="query.json",
-        media_type="application/json",
-        provider_id=provider_id,
-        parameters={
+    result = _execute_dataset_operation(
+        runner, providers, "dataset.get_item",
+        {
             "dataset_id": dataset_id,
             "split": split,
             "item_id": item_id,
             "revision": revision,
         },
     )
-    return result.document  # type: ignore[no-any-return]
+    return result  # type: ignore[no-any-return]
 
 
 @dataset_router.get(
     "/{dataset_id}/splits/{split}/items/{item_id}/artifacts/{path:path}",
+    response_class=Response,
     openapi_extra=DATASET_REST_BINDINGS["dataset.get_artifact"].openapi(),
+    responses={
+        200: {
+            "description": "Raw dataset artifact bytes",
+            "content": {
+                "application/octet-stream": {"schema": {"type": "string", "format": "binary"}},
+            },
+            "headers": {
+                "X-Dataset-Revision": {
+                    "description": "Immutable commit SHA used to retrieve the artifact",
+                    "schema": {"type": "string"},
+                },
+                "X-Dataset-Requested-Revision": {
+                    "description": "Revision parameter supplied by the caller",
+                    "schema": {"type": "string"},
+                },
+            },
+        }
+    },
 )
 def get_dataset_artifact(
     dataset_id: str,
@@ -1279,15 +1269,9 @@ def get_dataset_artifact(
     revision: str | None = Query(None, description="Git/HF revision to pin"),
 ) -> Response:
     """Retrieve the raw bytes of a dataset artifact."""
-    provider_id = _resolve_dataset_provider(runner, providers, dataset_id)
-    result = runner.execute(
-        "dataset.get_artifact",
-        b"{}",
-        capability_version=DATASET_REST_BINDINGS["dataset.get_artifact"].capability_version,
-        filename="query.json",
-        media_type="application/json",
-        provider_id=provider_id,
-        parameters={
+    doc = _execute_dataset_operation(
+        runner, providers, "dataset.get_artifact",
+        {
             "dataset_id": dataset_id,
             "split": split,
             "item_id": item_id,
@@ -1295,10 +1279,14 @@ def get_dataset_artifact(
             "revision": revision,
         },
     )
-    doc = result.document
     payload = bytes.fromhex(doc["payload"])
     media_type = doc.get("media_type", "application/octet-stream")
-    return Response(content=payload, media_type=media_type)
+    headers = {}
+    if doc.get("revision"):
+        headers["X-Dataset-Revision"] = str(doc["revision"])
+    if doc.get("requested_revision"):
+        headers["X-Dataset-Requested-Revision"] = str(doc["requested_revision"])
+    return Response(content=payload, media_type=media_type, headers=headers)
 
 
 @dataset_router.get(
@@ -1315,17 +1303,11 @@ def sample_dataset(
     n: int = Query(5, ge=1, le=100),
 ) -> list[dict[str, Any]]:
     """Get a random sample of items from a dataset split."""
-    provider_id = _resolve_dataset_provider(runner, providers, dataset_id)
-    result = runner.execute(
-        "dataset.sample",
-        b"{}",
-        capability_version=DATASET_REST_BINDINGS["dataset.sample"].capability_version,
-        filename="query.json",
-        media_type="application/json",
-        provider_id=provider_id,
-        parameters={"dataset_id": dataset_id, "split": split, "revision": revision, "n": n},
+    result = _execute_dataset_operation(
+        runner, providers, "dataset.sample",
+        {"dataset_id": dataset_id, "split": split, "revision": revision, "n": n},
     )
-    return result.document  # type: ignore[no-any-return]
+    return result  # type: ignore[no-any-return]
 
 
 @dataset_router.post(
@@ -1344,21 +1326,15 @@ def sync_dataset(
 
     Requires mirroring to be enabled in the provider configuration.
     """
-    provider_id = _resolve_dataset_provider(runner, providers, dataset_id)
-    result = runner.execute(
-        "dataset.sync",
-        b"{}",
-        capability_version=DATASET_REST_BINDINGS["dataset.sync"].capability_version,
-        filename="query.json",
-        media_type="application/json",
-        provider_id=provider_id,
-        parameters={
+    result = _execute_dataset_operation(
+        runner, providers, "dataset.sync",
+        {
             "dataset_id": dataset_id,
             "revision": revision,
             "split": split,
         },
     )
-    return result.document  # type: ignore[no-any-return]
+    return result  # type: ignore[no-any-return]
 
 
 @router.get("/planning/domain", tags=["planning"])
