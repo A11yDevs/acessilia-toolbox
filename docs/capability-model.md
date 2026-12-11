@@ -631,10 +631,11 @@ refusal: the executor no longer answers that combination with
 which tracked refusing it at startup, is superseded by the per-pair model.
 
 The executor materializes the payload only for the declared pair, and always
-before the cache is read: a streaming adapter's input is read into memory only
-for a pair that declares a validator or a ceiling of its own, so the transport
-and the effective accepted input of its other registrations are untouched and the
-versions that keep streaming stay bounded by the deployment upload cap. One
+before the cache is read: under this contract a streaming adapter's input is read
+into memory only for a pair that declares a validator or a ceiling of its own, so
+the transport and the effective accepted input of its other registrations are
+untouched and the versions that keep streaming stay bounded by the deployment
+upload cap. One
 provider can therefore serve versions that stream alongside one whose contract
 must be decided before the cache. A pair with a declared byte ceiling is bounded
 by it instead: above it the refusal is `payload_too_large` (the capability's
