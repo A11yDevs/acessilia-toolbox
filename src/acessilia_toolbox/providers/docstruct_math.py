@@ -39,6 +39,7 @@ from acessilia_toolbox import __version__ as toolbox_version
 from acessilia_toolbox.core.errors import (
     InvalidInputError,
     ProviderExecutionError,
+    ProviderOutputInvalidError,
     ProviderTimeoutError,
     ProviderUnavailableError,
     UnsupportedMediaTypeError,
@@ -149,9 +150,14 @@ class DocstructMathProvider:
             result = mark_inline_math(parsed.parameters, pdf=parsed.pdf)
         except (InvalidInputError, ProviderUnavailableError):
             raise
-        except Exception as exc:  # pragma: no cover - defensive: the algorithms are pure
-            raise ProviderExecutionError(
-                "inline math marking failed", provider=self.descriptor.id
+        except Exception as exc:
+            # The published taxonomy has one 502 for this capability,
+            # ``provider_output_invalid``: an algorithm that cannot produce a
+            # result for an accepted request is reported as exactly that, not
+            # as an undocumented second code.
+            raise ProviderOutputInvalidError(
+                "inline math marking produced no valid result",
+                provider=self.descriptor.id,
             ) from exc
         return self._extraction(result, started_at=started_at, started=started)
 

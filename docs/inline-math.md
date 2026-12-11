@@ -57,15 +57,18 @@ curl -X POST "http://localhost:8002/v1/capabilities/document.math.mark_inline:ex
       }'
 ```
 
-The parameter contract is published as
-[`artifact/inline-math-request@1`](../schemas/inline-math-request@1.json); the
-object is closed (`additionalProperties: false`).
+The parameter object is published as a JSON Schema,
+[`inline-math-request@1.json`](../schemas/inline-math-request@1.json)
+(`urn:a11y-devs:schema:inline-math-request:1.0.0`), and is closed
+(`additionalProperties: false`). It is the *parameter* contract: the
+capability's own input schema stays `artifact/document@1`, the PDF the
+execute envelope resolves.
 
 | Parameter | Meaning |
 |---|---|
 | `contract` | `"inline-math@1"` |
 | `pages` | 1-based pages to process. Required on the execute route; at most 200, the page count `document.text.spans` reads in one call. |
-| `policy` | `"fonts"` (default) detects math from the fonts and baselines; `"off"` processes no span and preserves the existing text. |
+| `policy` | `"fonts"` (default) detects math from the fonts and baselines; `"off"` processes no span, preserves the existing text and never opens the source, so an unreadable layer is not an error under it. |
 | `elements` | Up to 2000 elements: `id`, `type` (`paragraph`, `heading`, `table`, `list_item`, `caption`, `footnote`, `other`), the caller's `input_fingerprint`, `text`, `table_ast` and `placements` (`page_number`, `bbox`). |
 | `overlay_candidates` | Up to 2000 overlay regions (picture or formula regions) that may host inline math: `id`, `page_number`, `bbox`, `text`, `input_fingerprint`. |
 | `coord_origin` / `spans_by_page` | Test-only fixture route: the page map of a captured `text-spans@1` output, with `coord_origin="TOPLEFT"`. The execute route refuses both keys. |
@@ -121,7 +124,7 @@ capability's own limit, never the deployment's `upload_too_large`.
 - `claimed_overlays` lists the overlay candidates a written run lies in, with
   the element that hosts the run. An overlay no written run reaches is not
   claimed.
-- `binding.span_source_digest` is the canonical digest of the PDF bytes — the
+- `binding.versions.span_source_digest` is the canonical digest of the PDF bytes — the
   same digest content addressing derives the `artifact_id` from, so identical
   bytes keep one identity and different bytes cannot. On the fixture route it
   is the digest of the canonical `spans_by_page` payload. The digest enters
@@ -143,9 +146,12 @@ table's structure is untouched, only cell text changes.
 
 `status="spans_unavailable"` is a successful degradation, HTTP 200 with
 `stats.marked=0` and nothing marked. It is returned **only** after the source
-was read successfully and the requested pages carry no usable text spans — a
-scanned image, a vector-only page, or a rotated page, whose spans are in the
-unrotated space an element's box may not be in.
+was read successfully and the requested pages carry no usable text spans at
+all — a scanned image, or a vector-only page.
+
+A rotated page is a different case: its spans exist but are in the unrotated
+space an element's box may not be in, so the extraction places no line for it
+and the answer is `marked` with nothing marked, not `spans_unavailable`.
 
 An unresolved artifact reference is the execute envelope's `404`
 `artifact_not_found`, raised before this capability runs; a corrupt PDF is
@@ -156,7 +162,7 @@ None of them is ever reported as `spans_unavailable`.
 
 | Status | Code | When |
 |---|---|---|
-| 400 | `invalid_input` | The parameter object breaks its contract: a missing `pages`, a fixture field on the execute route, an unknown key, a malformed `bbox`, or a PDF that cannot be opened. |
+| 400 | `invalid_input` | The parameter object breaks its contract: a missing `pages`, a fixture field on the execute route, an unknown key, a malformed `bbox`, or (with `policy="fonts"`) a PDF that cannot be opened. |
 | 404 | `artifact_not_found` | The `artifact_id` names no stored content. Raised by the execute envelope, never by the provider. |
 | 409 | `operation_cancelled` | The operation was cancelled. Terminal: no fallback runs. |
 | 413 | `payload_too_large` | The PDF exceeds the published 12 MiB ceiling. |
@@ -168,11 +174,18 @@ None of them is ever reported as `spans_unavailable`.
 ## Testing note
 
 `tests/unit/test_inline_math.py` covers the R6 section 5.5 matrix over the real
-manifests, executor, provider registry and adapter. Its parity case compares
-the real extraction path against a fixture captured from the same bytes — on
-`tests/fixtures/sidecar-smoke/sample.pdf`, the one PDF in this repository,
-because no TeX-typeset reference document is available here. That document's
-text carries no math fonts, so parity is demonstrated for the mechanical
-marking rather than for a marked run; the fixture route is what exercises
-marking itself. Capturing the production reference case remains an
-implementation acceptance check for the Core migration (PR-E).
+manifests, executor, provider registry and adapter.
+
+The parity case runs both span sources over
+[`tests/fixtures/inline-math/inline-math.pdf`](../tests/fixtures/inline-math/inline-math.pdf),
+a minimal document typeset by TeX whose source sits next to it, so the marked
+runs come from a real math layer: `$s(t) = t^{3}$` comes back as `$s(t)=t^3$`
+and `$h \neq 0$` as `$h\neq0$`, with the negation slash composed from `CMSY`.
+Both routes receive the identical elements and overlay, and everything except
+the source-specific binding must match byte for byte; a second case moves a
+captured span out of its element box on the fixture side only and asserts the
+two routes then disagree, so the parity assertion cannot pass trivially.
+
+What remains open for the Core migration (PR-E) is the capture of the
+production reference document, not the parity mechanism: this repository holds
+no such capture and none is synthesized here.

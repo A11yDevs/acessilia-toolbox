@@ -94,7 +94,6 @@
           "title": "Table Ast"
         },
         "placements": {
-          "default": [],
           "items": {
             "$ref": "#/$defs/ElementPlacement"
           },
@@ -106,7 +105,8 @@
       "required": [
         "id",
         "type",
-        "input_fingerprint"
+        "input_fingerprint",
+        "placements"
       ],
       "title": "ElementWithPlacements",
       "type": "object"
@@ -293,6 +293,12 @@
           "type": "number"
         },
         "rotation": {
+          "enum": [
+            0,
+            90,
+            180,
+            270
+          ],
           "title": "Rotation",
           "type": "integer"
         },
@@ -327,6 +333,7 @@
       "anyOf": [
         {
           "items": {
+            "minimum": 1,
             "type": "integer"
           },
           "maxItems": 200,
@@ -361,7 +368,8 @@
               "$ref": "#/$defs/TextSpansPage"
             }
           },
-          "additionalProperties": false
+          "additionalProperties": false,
+          "minProperties": 1
         },
         {
           "type": "null"

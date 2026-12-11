@@ -45,7 +45,7 @@ from __future__ import annotations
 import copy
 from dataclasses import dataclass
 from importlib.metadata import version
-from typing import Any, Final, Literal
+from typing import Annotated, Any, Final, Literal
 
 from docstruct.geometry.boxes import boxes_overlap
 from docstruct.tables.ast import TABLE_SECTIONS
@@ -83,10 +83,8 @@ MAX_TEXT_LENGTH = MAX_INPUT_BYTES
 MAX_PAGES = 200
 MAX_BBOX_ITEMS = 4
 MAX_ORIGIN_ITEMS = 2
-ROTATIONS = frozenset({0, 90, 180, 270})
 
 FINGERPRINT_PATTERN = r"^sha256:[0-9a-f]{64}$"
-Policies = ("off", "fonts")
 BlockType = Literal["paragraph", "heading", "table", "list_item", "caption", "footnote", "other"]
 Policy = Literal["off", "fonts"]
 
@@ -130,9 +128,7 @@ def _bbox_field(value: object, name: str) -> tuple[float, float, float, float]:
     if not isinstance(value, list | tuple) or len(value) != MAX_BBOX_ITEMS:
         raise ValueError(f"{name} needs exactly {MAX_BBOX_ITEMS} numbers")
     items = tuple(value)
-    if not all(
-        isinstance(item, int | float) and not isinstance(item, bool) for item in items
-    ):
+    if not all(isinstance(item, int | float) and not isinstance(item, bool) for item in items):
         raise ValueError(f"{name} needs exactly {MAX_BBOX_ITEMS} numbers")
     left, top, right, bottom = (float(item) for item in items)
     return left, top, right, bottom
@@ -162,7 +158,7 @@ class ElementWithPlacements(OperationalDTO):
     input_fingerprint: str = Field(pattern=FINGERPRINT_PATTERN)
     text: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
     table_ast: dict[str, Any] | None = None
-    placements: tuple[ElementPlacement, ...] = Field(default=(), max_length=MAX_ELEMENTS)
+    placements: tuple[ElementPlacement, ...] = Field(max_length=MAX_ELEMENTS)
 
     @field_validator("id", "text", "table_ast")
     @classmethod
@@ -254,15 +250,8 @@ class TextSpansPage(OperationalDTO):
 
     width: float = Field(ge=0.0)
     height: float = Field(ge=0.0)
-    rotation: int
+    rotation: Literal[0, 90, 180, 270]
     lines: tuple[TextSpanLine, ...] = Field(max_length=MAX_ELEMENTS)
-
-    @field_validator("rotation")
-    @classmethod
-    def known_rotation(cls, value: int) -> int:
-        if value not in ROTATIONS:
-            raise ValueError(f"rotation must be one of {sorted(ROTATIONS)}")
-        return value
 
     @field_validator("lines", mode="before")
     @classmethod
@@ -280,7 +269,9 @@ class InlineMathParameters(OperationalDTO):
     """
 
     contract: Literal["inline-math@1"]
-    pages: tuple[int, ...] | None = Field(default=None, max_length=MAX_PAGES)
+    pages: tuple[Annotated[int, Field(ge=1)], ...] | None = Field(
+        default=None, max_length=MAX_PAGES
+    )
     coord_origin: Literal["TOPLEFT"] | None = None
     spans_by_page: dict[str, TextSpansPage] | None = None
     policy: Policy = "fonts"
@@ -569,6 +560,24 @@ def _fixture_digest(parameters: InlineMathParameters) -> str:
     return fingerprint_bytes(canonical_json(fixture, allow_nan=False).encode("utf-8"))
 
 
+def _unchanged_result(
+    binding: Binding,
+    parameters: InlineMathParameters,
+    *,
+    status: Literal["marked", "spans_unavailable"],
+) -> InlineMathResult:
+    """The result of a request that changes nothing: every element is echoed."""
+    untouched = tuple(_unchanged(element) for element in parameters.elements)
+    return InlineMathResult(
+        contract=CONTRACT,
+        binding=binding,
+        status=status,
+        stats=InlineMathStats(elements=len(untouched), marked=0, unmatched=0),
+        results=untouched,
+        claimed_overlays=(),
+    )
+
+
 def mark_inline_math(
     parameters: InlineMathParameters, *, pdf: bytes | None = None
 ) -> InlineMathResult:
@@ -578,13 +587,19 @@ def mark_inline_math(
     ``artifact_id``; without it the test-only ``spans_by_page`` fixture is the
     source. Both routes run the same detection and splicing, so a captured
     production text layer replayed as a fixture answers identically.
+
+    ``policy="off"`` answers before the text layer is read at all: the digest
+    is over the bytes, so neither route opens the source and the existing text
+    is preserved even for a layer that could not be read.
     """
+    # The span source is named here, but the text layer is not read yet: the
+    # digest is over the bytes (production) or over the submitted page map
+    # (fixture), so ``policy="off"`` can answer without opening either.
     if pdf is None:
         if parameters.spans_by_page is None:
             raise InvalidInputError("inline math marking needs the PDF or the fixture pages")
-        spans = _fixture_spans(parameters.spans_by_page)
         span_source_digest = _fixture_digest(parameters)
-        requested = tuple(sorted(spans))
+        requested = tuple(sorted(int(page) for page in parameters.spans_by_page))
     else:
         if parameters.spans_by_page is not None:
             raise InvalidInputError(
@@ -592,7 +607,6 @@ def mark_inline_math(
             )
         assert parameters.pages is not None  # the DTO guarantees it on this route
         requested = tuple(sorted(set(parameters.pages)))
-        spans = _production_spans(pdf, requested)
         span_source_digest = fingerprint_bytes(pdf)
 
     binding = Binding(
@@ -608,21 +622,20 @@ def mark_inline_math(
         },
     )
 
-    if parameters.policy == "off" or not _usable_spans(spans, requested):
-        # ``off`` processes no span at all; an unreadable text layer is the
-        # documented degradation, never an error.
-        status: Literal["marked", "spans_unavailable"] = (
-            "marked" if parameters.policy == "off" else "spans_unavailable"
-        )
-        untouched = tuple(_unchanged(element) for element in parameters.elements)
-        return InlineMathResult(
-            contract=CONTRACT,
-            binding=binding,
-            status=status,
-            stats=InlineMathStats(elements=len(untouched), marked=0, unmatched=0),
-            results=untouched,
-            claimed_overlays=(),
-        )
+    if parameters.policy == "off":
+        # ``off`` processes no span: the text layer is never read, so an
+        # unreadable or encrypted layer still preserves the existing text.
+        return _unchanged_result(binding, parameters, status="marked")
+
+    spans = (
+        _fixture_spans(parameters.spans_by_page)
+        if pdf is None
+        else _production_spans(pdf, requested)
+    )
+    if not _usable_spans(spans, requested):
+        # A successful read with nothing to read: the documented degradation,
+        # never an error.
+        return _unchanged_result(binding, parameters, status="spans_unavailable")
 
     results: list[ElementResult] = []
     written: dict[str, list[InlineMathRun]] = {}

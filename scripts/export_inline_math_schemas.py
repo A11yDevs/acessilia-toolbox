@@ -5,8 +5,8 @@ Both schemas are generated from the capability's own Pydantic DTOs
 text-batch schemas, with the two shapes pydantic cannot express on its own:
 
 - ``spans_by_page`` is keyed by page number, so its ``additionalProperties``
-  value schema becomes ``patternProperties`` and unknown keys are refused
-  (R6 section 5.2);
+  value schema becomes ``patternProperties``, unknown keys are refused and at
+  least one page is required (R6 section 5.2);
 - ``binding.versions`` must carry the four components the cache identity binds
   (``docstruct``, ``docstruct_math``, ``pymupdf``, ``span_source_digest``), so
   their names are published as ``required`` keys (R6 section 5.3).
@@ -34,7 +34,7 @@ PAGE_KEY_PATTERN = "^[1-9]\\d*$"
 
 
 def _page_map(schema: dict[str, Any]) -> None:
-    """Key ``spans_by_page`` by page number, refusing any other key."""
+    """Key ``spans_by_page`` by page number, refusing any other key or none."""
     fixture = schema["properties"]["spans_by_page"]
     for branch in fixture.get("anyOf", [fixture]):
         page = branch.get("additionalProperties")
@@ -43,6 +43,8 @@ def _page_map(schema: dict[str, Any]) -> None:
         branch.pop("additionalProperties")
         branch["patternProperties"] = {PAGE_KEY_PATTERN: page}
         branch["additionalProperties"] = False
+        # The DTO refuses an empty map; the published contract must too.
+        branch["minProperties"] = 1
 
 
 def outputs() -> dict[Path, str]:

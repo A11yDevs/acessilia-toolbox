@@ -22,17 +22,18 @@ section 5):
   502 invalid output, 503 unavailable, 504 timeout and 409
   ``operation_cancelled``, none of them reported as ``spans_unavailable``.
 
-Known limitation, reported rather than papered over: this repository ships no
-TeX-typeset reference PDF, so the parity case compares the two span sources on
-``tests/fixtures/sidecar-smoke/sample.pdf`` — the one PDF that is actually in
-the tree — instead of on a production capture. The comparison is the real
-extraction path against the same bytes' fixture, never a PDF synthesized to
-please the test, and it cannot show a marked run because that document's text
-carries no math fonts.
+The parity case (R6 section 5.5, DQ-4) runs both span sources over
+``tests/fixtures/inline-math/inline-math.pdf``: a minimal TeX document, whose
+source is committed next to it, so the marked runs come from a real typeset
+math layer (variables in ``CMMI``, the ``\\neq`` negation slash in ``CMSY``)
+read by the real extraction path. What remains open for PR-E is the capture of
+the production reference document, not the parity mechanism: this repository
+holds no such capture, and none is synthesized here.
 """
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import hashlib
 import importlib.util
@@ -90,6 +91,7 @@ RESULT_SCHEMA = json.loads(
 )
 CAPABILITY = "document.math.mark_inline"
 SAMPLE_PDF = PROJECT_ROOT / "tests" / "fixtures" / "sidecar-smoke" / "sample.pdf"
+TEX_PDF = PROJECT_ROOT / "tests" / "fixtures" / "inline-math" / "inline-math.pdf"
 
 
 def fingerprint(tag: str) -> str:
@@ -221,6 +223,53 @@ def mark(payload: Mapping[str, Any], *, pdf: bytes | None = None) -> InlineMathR
     result = mark_inline_math(parameters(payload), pdf=pdf)
     jsonschema.validate(result.model_dump(mode="json"), RESULT_SCHEMA)
     return result
+
+
+def captured_page_map(pdf: bytes) -> dict[str, dict[str, Any]]:
+    """A PDF's text layer, captured the way ``text-spans@1`` publishes it."""
+    document = text_spans(pdf, [1])
+    return {
+        str(entry["page_number"]): {
+            key: value for key, value in entry.items() if key != "page_number"
+        }
+        for entry in document["pages"]
+    }
+
+
+def captured_elements(captured: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """One paragraph per captured line, with the text that same layer reads.
+
+    Both routes receive these identical elements, so the parity assertion
+    compares the span sources rather than two different requests.
+    """
+    elements: list[dict[str, Any]] = []
+    for page_number, text_page in captured.items():
+        for index, line in enumerate(text_page["lines"]):
+            elements.append(
+                {
+                    "id": f"p{page_number}-{index + 1}",
+                    "type": "paragraph",
+                    "text": " ".join(span["text"] for span in line["spans"]),
+                    "input_fingerprint": fingerprint(f"line-{page_number}-{index}"),
+                    "placements": [{"page_number": int(page_number), "bbox": list(line["bbox"])}],
+                }
+            )
+    return elements
+
+
+def observations(result: InlineMathResult) -> str:
+    """Everything the parity case compares, serialized for a byte-level check."""
+    return json.dumps(
+        {
+            "status": result.status,
+            "stats": result.stats.model_dump(mode="json"),
+            "results": [item.model_dump(mode="json") for item in result.results],
+            "claimed_overlays": [
+                claim.model_dump(mode="json") for claim in result.claimed_overlays
+            ],
+        },
+        sort_keys=True,
+    )
 
 
 # ── the executor harness ────────────────────────────────────────────────────
@@ -429,7 +478,7 @@ def test_a_real_text_layer_without_math_fonts_is_not_spans_unavailable() -> None
 
 
 def test_policy_off_processes_no_span_and_preserves_the_text() -> None:
-    """``off`` never reads the layer, so even an empty one cannot degrade it."""
+    """``off`` never reads the fixture layer, so an empty one cannot degrade it."""
     payload = fixture(policy="off", spans_by_page={"1": page()})
 
     result = mark(payload)
@@ -439,6 +488,24 @@ def test_policy_off_processes_no_span_and_preserves_the_text() -> None:
     assert result.results[0].changed is False
     assert result.results[0].text == "s(t)"
     assert result.claimed_overlays == ()
+
+
+def test_policy_off_never_reads_the_production_text_layer(tmp_path: Path) -> None:
+    """``off`` answers from the request: an unreadable layer still keeps the text.
+
+    The digest is over the bytes, so the source is not opened at all: a PDF the
+    extraction cannot read is not an error under ``off`` (R6 section 5.3, "no
+    spans processed").
+    """
+    executor = runtime(tmp_path)
+
+    result = execute(executor, b"not a pdf at all", parameters=production(policy="off"))
+
+    assert result.document["status"] == "marked"
+    assert result.document["stats"]["marked"] == 0
+    assert result.document["results"][0]["changed"] is False
+    assert result.document["results"][0]["text"] == "s(t)"
+    assert result.document["claimed_overlays"] == []
 
 
 def test_spans_unavailable_after_a_successful_read_with_no_usable_spans() -> None:
@@ -604,36 +671,78 @@ def test_the_cache_identity_binds_the_content_the_components_and_the_request(
     assert len(cache.writes) == 2
 
 
-def test_the_fixture_route_replays_the_real_extraction_byte_for_byte() -> None:
-    """Parity: the same PDF read twice, once through each source (R6, D1/DQ-4)."""
-    pdf = SAMPLE_PDF.read_bytes()
-    extracted = text_spans(pdf, [1])
-    captured = {
-        str(entry["page_number"]): {
-            key: value for key, value in entry.items() if key != "page_number"
-        }
-        for entry in extracted["pages"]
-    }
+def test_the_fixture_route_replays_the_tex_extraction_byte_for_byte() -> None:
+    """Parity on real typeset math: same request, both span sources, same bytes.
 
-    from_pdf = mark(production(), pdf=pdf)
+    ``tests/fixtures/inline-math/inline-math.pdf`` is typeset by TeX, so the
+    real extraction path finds math fonts and the marked runs are the ones a
+    production document would carry. Both routes get the identical elements
+    and the identical overlay, and everything except the source-specific
+    binding must match byte for byte (R6 section 5.5, DQ-4).
+    """
+    pdf = TEX_PDF.read_bytes()
+    captured = captured_page_map(pdf)
+    elements = captured_elements(captured)
+    first_glyph_of_last_line = captured["1"]["lines"][-1]["spans"][0]["bbox"]
+    overlays = [overlay("o1", bbox=list(first_glyph_of_last_line))]
+
+    from_pdf = mark(production(elements=elements, overlay_candidates=overlays), pdf=pdf)
     from_fixture = mark(
         fixture(
-            spans_by_page=captured, elements=[element(text="s(t)", bbox=[0.0, 0.0, 595.0, 842.0])]
+            spans_by_page=captured,
+            elements=elements,
+            overlay_candidates=overlays,
         )
     )
 
-    assert from_fixture.status == from_pdf.status
-    assert from_fixture.stats == from_pdf.stats
-    assert json.dumps(
-        [item.model_dump(mode="json") for item in from_fixture.results], sort_keys=True
-    ) == json.dumps([item.model_dump(mode="json") for item in from_pdf.results], sort_keys=True)
-    assert from_fixture.claimed_overlays == from_pdf.claimed_overlays
-    # The binding is source-specific by contract: the digest names the bytes the
-    # spans came from (section 5.3), so only the marking itself is compared.
+    # The fixture is only evidence if the real path marks real math.
+    marked = [item.text or "" for item in from_pdf.results if item.changed]
+    assert from_pdf.stats.marked >= 2, marked
+    assert any("$s(t)=t^3$" in text for text in marked), marked
+    assert any("$h\\neq0$" in text for text in marked), marked
+    assert from_pdf.claimed_overlays, "a written run inside the overlay is claimed"
+
+    assert observations(from_fixture) == observations(from_pdf)
+    # The binding stays source-specific by contract: the digest names the bytes
+    # the spans came from (section 5.3), so only the marking is compared.
     assert (
         from_fixture.binding.versions["span_source_digest"]
         != from_pdf.binding.versions["span_source_digest"]
     )
+
+
+def test_the_parity_case_detects_a_divergent_span_source() -> None:
+    """The parity assertion is sensitive: a moved captured span breaks it.
+
+    Moving one math span out of its element's box on the fixture side only
+    cannot change the production result, so the two routes must now disagree.
+    A parity test that could not tell them apart would not be evidence.
+    """
+    pdf = TEX_PDF.read_bytes()
+    captured = captured_page_map(pdf)
+    elements = captured_elements(captured)
+    tampered = copy.deepcopy(captured)
+    for line in tampered["1"]["lines"]:
+        moved = False
+        for span in line["spans"]:
+            if span["font"].startswith("CMMI"):
+                span["bbox"] = [
+                    span["bbox"][0],
+                    span["bbox"][1] + 400.0,
+                    span["bbox"][2],
+                    span["bbox"][3] + 400.0,
+                ]
+                span["origin"] = [span["origin"][0], span["origin"][1] + 400.0]
+                moved = True
+                break
+        if moved:
+            break
+
+    from_pdf = mark(production(elements=elements, overlay_candidates=[]), pdf=pdf)
+    from_tampered = mark(fixture(spans_by_page=tampered, elements=elements, overlay_candidates=[]))
+
+    assert from_pdf.stats.marked >= 1
+    assert observations(from_tampered) != observations(from_pdf)
 
 
 def test_the_fixture_digest_changes_with_the_fixture_content() -> None:
@@ -856,6 +965,24 @@ def test_an_invalid_result_is_provider_output_invalid(tmp_path: Path) -> None:
         execute(executor, SAMPLE_PDF.read_bytes())
 
     assert refused.value.http_status == 502
+
+
+def test_an_unexpected_algorithm_failure_is_the_documented_502(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The published taxonomy has one 502 here: ``provider_output_invalid``."""
+
+    def explode(parameters: Any, *, pdf: bytes | None = None) -> Any:
+        raise RuntimeError("algorithm exploded")
+
+    monkeypatch.setattr(docstruct_math, "mark_inline_math", explode)
+    executor = runtime(tmp_path)
+
+    with pytest.raises(ProviderOutputInvalidError) as refused:
+        execute(executor, TEX_PDF.read_bytes())
+
+    assert refused.value.http_status == 502
+    assert refused.value.code == "provider_output_invalid"
 
 
 def test_a_missing_pymupdf_installation_is_provider_unavailable(
