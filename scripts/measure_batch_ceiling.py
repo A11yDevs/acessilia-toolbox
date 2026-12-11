@@ -19,8 +19,9 @@ whether the capability needs a batch ceiling of its own.
 Method
 ------
 Every row is one ``assess_garble`` request built *at* a byte ceiling: the largest
-number of identical tables whose serialized request stays within the ceiling.
-Each row is measured twice:
+number of tables whose serialized request stays within the ceiling. The synthetic
+rows repeat one table; the corpus row cycles the real ones. Each row is measured
+twice:
 
 ``operation``
     Wall clock of the operation path the provider runs --- request parse, the
@@ -28,7 +29,9 @@ Each row is measured twice:
     disabled so a batch slower than the 30 s budget still yields a number.
     ``--slots`` threads run the same request concurrently, one per execution
     slot, which is the contention a deployment with the default four slots pays;
-    ``--rounds`` interleaved rounds give ``slots * rounds`` samples per row.
+    ``--rounds`` interleaved rounds give ``slots * rounds`` samples per row. A
+    remote run keeps this shape and times an HTTP request instead of an
+    in-process call; see "Modes" below.
 
 ``service``
     One round of ``--slots`` concurrent calls through the REST facade
@@ -49,6 +52,70 @@ Acceptance rule (maintainer-approved 2026-12-10, section 5.3.1): the slowest
 measured sample, multiplied by the largest maximum/median ratio observed under
 full slot load, must stay below the 30 s budget.
 
+Modes
+-----
+The rows and their metrics are the same in both modes; what differs is what a
+sample times.
+
+``in-process`` (default)
+    The operation path runs here, in this process. This is the mode that
+    produced the published D12 rows, and the only mode whose numbers are
+    comparable with them.
+
+``--remote``
+    The same request is sent over HTTP to a deployed Toolbox, at
+    ``TOOLBOX_BASE_URL`` or ``--base-url``, and a sample times the round trip:
+    admission control, queueing behind the deployment's own execution slots,
+    the operation, the result projection, the transport and the network. That is
+    the number the Core observes when it calls the deployment, and it is *not*
+    comparable with the published rows, which state the provider's own work
+    without a transport, a second host or queueing in front of it. Use it to
+    observe a real deployment, not to close the D12 acceptance rule on its own.
+    ``--service`` keeps its meaning in both modes: one extra round of ``--slots``
+    concurrent calls, recorded with the outcome of each request.
+
+Corpus rows: ``--corpus``
+-------------------------
+``--corpus`` adds one row built from real extracted tables instead of a
+synthetic shape. The harness executes ``document.structure.extract@1`` against
+the PDF given, or against every PDF of the directory given, and feeds the
+``table_ast`` --- and the text, when the extraction produced one --- of the
+returned table elements into the same request builder, census and measurement
+pipeline as every other row. This is the input the published D12 report records
+as unmeasured: corpus item (1), the real tables of the fixture documents, and
+derived item (a), their size distribution.
+
+Ingestion adds the ``corpus`` shape name, which exists only when ``--corpus`` is
+given, cycles its tables to fill the request at the ceiling exactly as the
+synthetic shapes do, and leaves the five synthetic rows untouched.
+``--corpus-tables`` bounds how many corpus tables one request of that row may
+hold, so a corpus of many documents stays inside the authorized load; extraction
+stops once that many usable tables are in hand, and a row that reaches the bound
+before the ceiling records the smaller request it sent. A table the contract
+itself refuses --- over the 100,000 grid cells of one table, or rejected by the
+request DTO --- is reported with its reason and left out instead of aborting the
+run. Ingestion executes a real extraction, so it needs the extraction backend
+the deployment is configured with, in both modes, and a ``--dry-run`` still
+extracts.
+
+Credential
+----------
+A remote run authenticates with the key the deployment was started with, read
+only from ``TOOLBOX_API_KEY``. It is never accepted as an argument, so it cannot
+reach the shell history or the process list, and it is never printed, logged or
+written to the JSON output; a remote run without it stops with a usage error
+naming the variable. A key present in the environment is also sent in in-process
+mode, to satisfy the local application's own check; with no key set the
+published rows are produced exactly as before.
+
+``--dry-run``
+--------------
+Builds every row and reports the request each one would send --- tables, request
+bytes, grid cells, text and AST bytes --- without taking a single sample. It is
+how the options are checked here: it proves the argument handling, the payload
+construction and, with ``--corpus``, that the extraction backend is reachable and
+its tables are accepted, at no measurement cost.
+
 How to run
 ----------
 Heavy: this drives real executions at a byte ceiling for ``slots * rounds``
@@ -60,10 +127,23 @@ itself. Run one invocation at a time, from the Toolbox repository root::
     test-heavy .venv/bin/python scripts/measure_batch_ceiling.py \
         --ceiling 8388608 --rounds 3 --slots 4 --service --json run-d12.json
 
+The same run against a deployed Toolbox, with real corpus tables instead of one
+of the synthetic shapes, and its credential only in the environment::
+
+    export TOOLBOX_BASE_URL=https://toolbox.example.net
+    export TOOLBOX_API_KEY=...            # never on the command line
+    test-heavy .venv/bin/python scripts/measure_batch_ceiling.py --remote \
+        --corpus fixtures/pdfs --corpus-tables 500 --ceiling 8388608 \
+        --rounds 2 --slots 4 --json run-d12-remote.json
+
 ``--ceiling`` is the request byte ceiling to probe, ``--rounds`` and ``--slots``
 the sample shape, ``--service`` adds the REST facade column, ``--shapes`` selects
-the input forms and ``--json`` is the output path for the samples. ``--toolbox``
-overrides the checkout root, which otherwise defaults to this repository.
+the input forms, ``--corpus`` adds the real-corpus row, ``--remote`` measures a
+deployment instead of this process, ``--dry-run`` reports without measuring and
+``--json`` is the output path for the samples. ``--toolbox`` overrides the
+checkout root, which otherwise defaults to this repository; it also supplies the
+contract that validates the corpus tables, in both modes, so keep it on the
+revision the measured deployment runs.
 
 Times depend on the host and on what else it is running. Read the result as the
 ratio between the 30 s budget and the measured time, not as an absolute value.
@@ -74,15 +154,17 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import mimetypes
 import os
 import statistics
 import sys
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 MIB = 1024 * 1024
 PUBLISHED_REQUEST_LIMIT = 8 * MIB
@@ -92,6 +174,16 @@ PLACEHOLDER = "Tabela detectada"
 CAPABILITY = "document.table.normalize"
 PROVIDER = "docstruct-tables"
 ENDPOINT = f"/v1/capabilities/{CAPABILITY}:execute"
+EXTRACT_CAPABILITY = "document.structure.extract"
+EXTRACT_PROVIDER = "docling"
+EXTRACT_ENDPOINT = f"/v1/capabilities/{EXTRACT_CAPABILITY}:execute"
+CORPUS_SHAPE = "corpus"
+PDF_SUFFIX = ".pdf"
+BASE_URL_ENV = "TOOLBOX_BASE_URL"
+API_KEY_ENV = "TOOLBOX_API_KEY"
+CLIENT_TIMEOUT_SECONDS = 900.0
+#: The form the Core SDK sends with the request body as the uploaded file.
+SERVICE_FORM = {"provider": PROVIDER, "version": "1", "no_cache": "True"}
 
 
 # -- Input shapes -------------------------------------------------------------
@@ -183,6 +275,30 @@ def fitting(shape: Shape, ceiling: int, cap: int = MAX_TABLES) -> list[dict[str,
     return tables
 
 
+def table_census(
+    table: Mapping[str, Any], text_grid_cells: Callable[[str | None], int]
+) -> tuple[int, int, int]:
+    """Grid cells, text bytes and AST bytes of one table."""
+    grid = 0
+    text_bytes = 0
+    text = table["text"]
+    if text:
+        text_bytes = len(text.encode("utf-8"))
+        grid += text_grid_cells(text)
+    ast = table["table_ast"]
+    ast_bytes = 0
+    if ast is not None:
+        ast_bytes = len(json.dumps(ast, ensure_ascii=False).encode("utf-8"))
+        for section in ("header", "body", "footer"):
+            rows = [row for row in ast.get(section) or [] if row.get("cells")]
+            width = max(
+                (sum(cell.get("colspan", 1) for cell in row["cells"]) for row in rows),
+                default=0,
+            )
+            grid += len(rows) * width
+    return grid, text_bytes, ast_bytes
+
+
 def census(
     tables: Sequence[dict[str, Any]], text_grid_cells: Callable[[str | None], int]
 ) -> dict[str, int]:
@@ -191,21 +307,10 @@ def census(
     text_bytes = 0
     ast_bytes = 0
     for table in tables:
-        text = table["text"]
-        if text:
-            text_bytes += len(text.encode("utf-8"))
-            grid += text_grid_cells(text)
-        ast = table["table_ast"]
-        if ast is None:
-            continue
-        ast_bytes += len(json.dumps(ast, ensure_ascii=False).encode("utf-8"))
-        for section in ("header", "body", "footer"):
-            rows = [row for row in ast.get(section) or [] if row.get("cells")]
-            width = max(
-                (sum(cell.get("colspan", 1) for cell in row["cells"]) for row in rows),
-                default=0,
-            )
-            grid += len(rows) * width
+        one_grid, one_text, one_ast = table_census(table, text_grid_cells)
+        grid += one_grid
+        text_bytes += one_text
+        ast_bytes += one_ast
     return {
         "tables": len(tables),
         "grid_cells": grid,
@@ -214,7 +319,252 @@ def census(
     }
 
 
+# -- Real corpus --------------------------------------------------------------
+
+
+@dataclass
+class Corpus:
+    """Real tables extracted from one PDF or one directory of PDFs."""
+
+    source: str
+    documents: int = 0
+    tables: list[dict[str, Any]] = field(default_factory=list)
+    refused: list[tuple[str, str]] = field(default_factory=list)
+
+    def summary(self) -> str:
+        return (
+            f"{len(self.tables)} table(s) from {self.documents} document(s) of {self.source},"
+            f" {len(self.refused)} refused"
+        )
+
+
+def corpus_documents(path: Path) -> list[Path]:
+    """The PDFs of ``--corpus``: the file itself, or every PDF under the directory."""
+    if path.is_dir():
+        return sorted(child for child in path.rglob(f"*{PDF_SUFFIX}") if child.is_file())
+    return [path]
+
+
+def document_tables(document: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The ``assess_garble`` target of every table element of an extracted document.
+
+    The extraction backend reports a table as an element of type ``table`` with
+    its canonical AST under ``metadata.table_ast`` and, when the extractor
+    linearized it, its text. That pair is exactly one table of this request.
+    """
+    tables: list[dict[str, Any]] = []
+    for element in document.get("elements") or []:
+        if element.get("type") != "table":
+            continue
+        text = element.get("text")
+        ast = (element.get("metadata") or {}).get("table_ast")
+        if ast is None and not text:
+            continue
+        tables.append(
+            {"id": str(element.get("id") or f"table-{len(tables)}"), "text": text, "table_ast": ast}
+        )
+    return tables
+
+
+def table_refusal(table: Mapping[str, Any]) -> str | None:
+    """Why the contract refuses a request holding this table alone, or ``None``.
+
+    The same two limits ``assess_garble`` enforces are applied here, before the
+    run, so one oversized or malformed corpus table cannot turn every sample of
+    the row into ``invalid_input``.
+    """
+    from acessilia_toolbox.operations.docstruct_envelope import parse_envelope
+    from acessilia_toolbox.operations.table_normalize import (
+        MAX_GRID_CELLS,
+        TableNormalizeRequestAdapter,
+        exceeds_grid_limits,
+        text_grid_cells,
+    )
+
+    ast = table["table_ast"]
+    if (ast is not None and exceeds_grid_limits(ast)) or (
+        text_grid_cells(table["text"]) > MAX_GRID_CELLS
+    ):
+        return f"over the {MAX_GRID_CELLS} grid cells of one table"
+    try:
+        parse_envelope(
+            request_bytes([dict(table)]), TableNormalizeRequestAdapter, "table-normalize"
+        )
+    except Exception as error:  # a refusal is a reported outcome, not an abort
+        return f"{type(error).__name__}: {str(error)[:120]}"
+    return None
+
+
+def corpus_shape(corpus: Corpus) -> Shape:
+    """A shape over the extracted tables, cycled to fill a request at the ceiling."""
+    pool = corpus.tables
+    label = f"{len(pool)} real table(s) of {corpus.source}, cycled"
+
+    def make(index: int) -> dict[str, Any]:
+        return {**pool[index % len(pool)], "id": f"t{index}"}
+
+    return Shape(label, make)
+
+
+async def extract_tables(
+    client: Any, document: Path, provider: str
+) -> dict[str, Any]:
+    """The structured document ``document.structure.extract@1`` returns for one file."""
+    media_type = mimetypes.guess_type(document.name)[0] or "application/octet-stream"
+    response = await client.post(
+        EXTRACT_ENDPOINT,
+        data={"provider": provider, "version": "1", "no_cache": "True"},
+        files={"file": (document.name, document.read_bytes(), media_type)},
+    )
+    if response.status_code != 200:
+        raise SystemExit(
+            f"{document}: extraction failed with HTTP {response.status_code}:"
+            f" {describe_response(response)}"
+        )
+    return response.json().get("document") or {}
+
+
+async def load_corpus(
+    path: Path, provider: str, client: Any, limit: int, text_grid_cells: Callable[[str | None], int]
+) -> Corpus:
+    """Extract the corpus at ``path`` into at most ``limit`` usable tables."""
+    documents = corpus_documents(path)
+    if not documents:
+        raise SystemExit(f"{path}: no {PDF_SUFFIX} document to extract")
+    corpus = Corpus(source=str(path))
+    print(f"corpus {path}: {len(documents)} document(s), at most {limit} table(s)")
+    for document in documents:
+        corpus.documents += 1
+        extracted = await extract_tables(client, document, provider)
+        found = document_tables(extracted)
+        kept = 0
+        for table in found:
+            if len(corpus.tables) >= limit:
+                break
+            refusal = table_refusal(table)
+            if refusal is not None:
+                corpus.refused.append((f"{document.name}:{table['id']}", refusal))
+                continue
+            corpus.tables.append(table)
+            kept += 1
+        print(f"  {document.name}: {len(found)} table(s), {kept} kept", flush=True)
+        if len(corpus.tables) >= limit:
+            print(f"  {limit} table(s) reached, remaining documents not extracted")
+            break
+    for source, refusal in corpus.refused:
+        print(f"  refused {source}: {refusal}")
+    if not corpus.tables:
+        raise SystemExit(f"{path}: no table of the corpus is accepted by the contract")
+    print(f"corpus {corpus.summary()}", flush=True)
+    return corpus
+
+
 # -- Measurement --------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Remote:
+    """A deployed Toolbox to send requests to; the credential is never printed."""
+
+    base_url: str
+    api_key: str = field(repr=False)
+
+
+def bearer_headers(remote: Remote | None) -> dict[str, str]:
+    """The bearer header of the deployment key, when one is in the environment.
+
+    In a remote run the key comes from ``TOOLBOX_API_KEY``, already resolved into
+    ``remote``. In-process it is sent too, when present, because an application
+    created here enforces the same variable; with no key set no header is sent,
+    which keeps an in-process run identical to the one that produced the
+    published rows. The key is never printed, logged or serialized.
+    """
+    key = remote.api_key if remote is not None else os.environ.get(API_KEY_ENV, "")
+    key = key.strip()
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
+def resolve_remote(args: argparse.Namespace, parser: argparse.ArgumentParser) -> Remote | None:
+    """The deployment to measure, or ``None`` for the default in-process mode."""
+    if not args.remote:
+        if args.base_url:
+            parser.error(
+                "--base-url only applies with --remote; without it the operation path runs "
+                "in this process, which is the mode comparable with the published rows"
+            )
+        return None
+    base_url = (args.base_url or os.environ.get(BASE_URL_ENV, "")).strip()
+    if not base_url:
+        parser.error(f"--remote needs a base URL: --base-url or {BASE_URL_ENV}")
+    parts = urlsplit(base_url)
+    if parts.scheme not in {"http", "https"} or not parts.hostname:
+        parser.error(f"--remote needs an http(s) base URL, got {base_url!r}")
+    if parts.username or parts.password:
+        parser.error(f"the base URL must not carry credentials; use {API_KEY_ENV}")
+    key = os.environ.get(API_KEY_ENV, "").strip()
+    if not key:
+        parser.error(
+            f"--remote needs a credential: set {API_KEY_ENV}. The key is read from the "
+            "environment only, so it never reaches the shell history or the process list"
+        )
+    return Remote(base_url=base_url.rstrip("/"), api_key=key)
+
+
+def positive(value: str) -> int:
+    """An integer argument that must be at least one."""
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {number}")
+    return number
+
+
+def describe_response(response: Any) -> str:
+    """The error, status or first bytes a response reports."""
+    body = (
+        response.json()
+        if response.headers.get("content-type", "").startswith("application/json")
+        else {}
+    )
+    detail = body.get("error") or body.get("status") or response.text[:120]
+    return str(detail)[:160]
+
+
+def remote_sample(client: Any) -> Callable[[bytes], float]:
+    """One request through the deployed facade, timed as its client observes it."""
+
+    def sample(payload: bytes) -> float:
+        started = time.perf_counter()
+        response = client.post(
+            ENDPOINT,
+            data=SERVICE_FORM,
+            files={"file": ("request.json", payload, "application/json")},
+        )
+        elapsed = time.perf_counter() - started
+        if response.status_code != 200:
+            raise RuntimeError(f"HTTP {response.status_code}: {describe_response(response)}")
+        return elapsed
+
+    return sample
+
+
+def measurement_client(remote: Remote | None) -> Any:
+    """An async client for ``--service`` and for corpus ingestion, in either mode."""
+    import httpx
+
+    if remote is None:
+        from acessilia_toolbox.api.app import create_app
+
+        return httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app()),
+            base_url="http://toolbox",
+            timeout=CLIENT_TIMEOUT_SECONDS,
+            headers=bearer_headers(None),
+        )
+    return httpx.AsyncClient(
+        base_url=remote.base_url,
+        timeout=CLIENT_TIMEOUT_SECONDS,
+        headers=bearer_headers(remote),
+    )
 
 
 @dataclass
@@ -265,12 +615,14 @@ def operation_path(payload: bytes) -> float:
     return time.perf_counter() - started
 
 
-def measure_operation(row: RowResult, payload: bytes, slots: int, rounds: int) -> None:
-    """``rounds`` rounds of ``slots`` concurrent operation calls on the same request."""
+def measure_operation(
+    row: RowResult, payload: bytes, slots: int, rounds: int, sample: Callable[[bytes], float]
+) -> None:
+    """``rounds`` rounds of ``slots`` concurrent samples of the same request."""
 
     def worker() -> None:
         try:
-            row.samples.append(operation_path(payload))
+            row.samples.append(sample(payload))
         except Exception as error:  # a failure is a result, not an abort
             row.failures.append(f"{type(error).__name__}: {str(error)[:160]}")
 
@@ -288,45 +640,36 @@ def measure_operation(row: RowResult, payload: bytes, slots: int, rounds: int) -
         print(f"  operation round {round_number}/{rounds}: {detail}", flush=True)
 
 
-async def measure_service(row: RowResult, payload: bytes, slots: int) -> None:
+async def measure_service(row: RowResult, payload: bytes, slots: int, client: Any) -> None:
     """One round of ``slots`` concurrent calls through the REST facade."""
-    import httpx
 
-    from acessilia_toolbox.api.app import create_app
-
-    app = create_app()
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(
-        transport=transport, base_url="http://toolbox", timeout=900.0
-    ) as client:
-
-        async def one() -> None:
-            started = time.perf_counter()
-            try:
-                response = await client.post(
-                    ENDPOINT,
-                    data={"provider": PROVIDER, "version": "1", "no_cache": "True"},
-                    files={"file": ("request.json", payload, "application/json")},
-                )
-            except Exception as error:  # the outcome is the measurement
-                row.service.append(
-                    {
-                        "http": None,
-                        "detail": f"{type(error).__name__}: {str(error)[:120]}",
-                        "seconds": round(time.perf_counter() - started, 3),
-                    }
-                )
-                return
-            elapsed = round(time.perf_counter() - started, 3)
-            body = response.json() if response.headers.get("content-type", "").startswith(
-                "application/json"
-            ) else {}
-            detail = body.get("error") or body.get("status") or response.text[:120]
-            row.service.append(
-                {"http": response.status_code, "detail": str(detail)[:160], "seconds": elapsed}
+    async def one() -> None:
+        started = time.perf_counter()
+        try:
+            response = await client.post(
+                ENDPOINT,
+                data=SERVICE_FORM,
+                files={"file": ("request.json", payload, "application/json")},
             )
+        except Exception as error:  # the outcome is the measurement
+            row.service.append(
+                {
+                    "http": None,
+                    "detail": f"{type(error).__name__}: {str(error)[:120]}",
+                    "seconds": round(time.perf_counter() - started, 3),
+                }
+            )
+            return
+        elapsed = round(time.perf_counter() - started, 3)
+        row.service.append(
+            {
+                "http": response.status_code,
+                "detail": describe_response(response),
+                "seconds": elapsed,
+            }
+        )
 
-        await asyncio.gather(*(one() for _ in range(slots)))
+    await asyncio.gather(*(one() for _ in range(slots)))
     for one_result in row.service:
         print(
             f"  service: HTTP {one_result['http']} in {one_result['seconds']}s"
@@ -372,21 +715,63 @@ async def main() -> None:
         help="Toolbox checkout to measure (default: the repository containing this script)",
     )
     parser.add_argument(
-        "--ceiling", type=int, default=PUBLISHED_REQUEST_LIMIT, help="request byte ceiling to probe"
+        "--ceiling",
+        type=positive,
+        default=PUBLISHED_REQUEST_LIMIT,
+        help="request byte ceiling to probe",
     )
-    parser.add_argument("--rounds", type=int, default=3, help="interleaved rounds per row")
+    parser.add_argument("--rounds", type=positive, default=3, help="interleaved rounds per row")
     parser.add_argument(
         "--slots",
-        type=int,
+        type=positive,
         default=4,
         help="capability execution slots per round (not test parallelism)",
     )
     parser.add_argument("--service", action="store_true", help="also call through the REST facade")
-    parser.add_argument("--shapes", default=",".join(SHAPES), help="comma separated shape names")
+    parser.add_argument(
+        "--shapes", help=f"comma separated shape names (default: {','.join(SHAPES)})"
+    )
+    parser.add_argument(
+        "--corpus",
+        type=Path,
+        help=(
+            "PDF, or directory of PDFs, whose tables are extracted and measured as the "
+            f"{CORPUS_SHAPE} row"
+        ),
+    )
+    parser.add_argument(
+        "--corpus-tables",
+        type=positive,
+        default=MAX_TABLES,
+        help="most corpus tables one request of the corpus row may hold (default: 500)",
+    )
+    parser.add_argument(
+        "--corpus-provider",
+        default=EXTRACT_PROVIDER,
+        help=f"extraction provider that turns the corpus into tables (default: {EXTRACT_PROVIDER})",
+    )
+    parser.add_argument(
+        "--remote",
+        action="store_true",
+        help="measure a deployed Toolbox over HTTP instead of this process",
+    )
+    parser.add_argument(
+        "--base-url",
+        default=os.environ.get(BASE_URL_ENV),
+        help=f"deployment base URL for --remote (default: ${BASE_URL_ENV})",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="build and report every row without taking a sample",
+    )
     parser.add_argument(
         "--json", type=Path, help="write the samples to this file instead of stdout only"
     )
     args = parser.parse_args()
+    remote = resolve_remote(args, parser)
+    if args.corpus is not None and not args.corpus.exists():
+        parser.error(f"--corpus {args.corpus} does not exist")
 
     os.environ.setdefault("TOOLBOX_ALLOW_UNAUTHENTICATED", "1")
     os.environ.setdefault("DOCLING_SERVE_URL", "http://127.0.0.1:5001")
@@ -395,35 +780,84 @@ async def main() -> None:
 
     from acessilia_toolbox.operations.table_normalize import text_grid_cells
 
-    names = [name.strip() for name in args.shapes.split(",") if name.strip()]
-    load_start = os.getloadavg()
-    print(
-        f"ceiling {args.ceiling} B ({args.ceiling / MIB:.2f} MiB),"
-        f" {args.rounds} rounds x {args.slots} slots, load {load_start[0]:.2f}\n"
-    )
+    client = measurement_client(remote) if (args.service or args.corpus) else None
+    sync_client = None
+    if remote is None:
+        sample = operation_path
+    else:
+        import httpx
+
+        sync_client = httpx.Client(
+            base_url=remote.base_url,
+            timeout=CLIENT_TIMEOUT_SECONDS,
+            headers=bearer_headers(remote),
+        )
+        sample = remote_sample(sync_client)
 
     rows: list[RowResult] = []
-    for name in names:
-        shape = SHAPES[name]
-        tables = fitting(shape, args.ceiling)
-        if not tables:
-            print(f"{name}: no table fits under the ceiling, skipped")
-            continue
-        payload = request_bytes(tables)
-        row = RowResult(
-            label=f"{name} [{shape.label}]",
-            ceiling=args.ceiling,
-            request_bytes=len(payload),
-            **census(tables, text_grid_cells),
+    try:
+        shapes = dict(SHAPES)
+        if args.corpus is not None:
+            assert client is not None
+            corpus = await load_corpus(
+                args.corpus, args.corpus_provider, client, args.corpus_tables, text_grid_cells
+            )
+            shapes[CORPUS_SHAPE] = corpus_shape(corpus)
+        names = [
+            name.strip()
+            for name in (args.shapes or ",".join(shapes)).split(",")
+            if name.strip()
+        ]
+        unknown = [name for name in names if name not in shapes]
+        if unknown:
+            parser.error(
+                f"unknown shape(s) {', '.join(unknown)}; choose from {', '.join(shapes)}"
+                + ("" if args.corpus is not None else f" ({CORPUS_SHAPE} needs --corpus)")
+            )
+
+        load_start = os.getloadavg()
+        mode = (
+            "in-process, comparable with the published D12 rows"
+            if remote is None
+            else f"remote {remote.base_url}, not comparable with the published D12 rows"
         )
         print(
-            f"{row.label}\n  {row.tables} tables, {row.request_bytes} B,"
-            f" {row.grid_cells} grid cells, text {row.text_bytes} B, ast {row.ast_bytes} B"
+            f"mode {mode}\nceiling {args.ceiling} B ({args.ceiling / MIB:.2f} MiB),"
+            f" {args.rounds} rounds x {args.slots} slots, load {load_start[0]:.2f}\n"
         )
-        measure_operation(row, payload, args.slots, args.rounds)
-        if args.service:
-            await measure_service(row, payload, args.slots)
-        rows.append(row)
+
+        for name in names:
+            shape = shapes[name]
+            cap = args.corpus_tables if name == CORPUS_SHAPE else MAX_TABLES
+            tables = fitting(shape, args.ceiling, cap)
+            if not tables:
+                print(f"{name}: no table fits under the ceiling, skipped")
+                continue
+            payload = request_bytes(tables)
+            row = RowResult(
+                label=f"{name} [{shape.label}]",
+                ceiling=args.ceiling,
+                request_bytes=len(payload),
+                **census(tables, text_grid_cells),
+            )
+            print(
+                f"{row.label}\n  {row.tables} tables, {row.request_bytes} B,"
+                f" {row.grid_cells} grid cells, text {row.text_bytes} B, ast {row.ast_bytes} B"
+            )
+            if args.dry_run:
+                print("  dry run: request built, no sample taken", flush=True)
+                rows.append(row)
+                continue
+            measure_operation(row, payload, args.slots, args.rounds, sample)
+            if args.service:
+                assert client is not None
+                await measure_service(row, payload, args.slots, client)
+            rows.append(row)
+    finally:
+        if client is not None:
+            await client.aclose()
+        if sync_client is not None:
+            sync_client.close()
 
     summaries = [row.summary() for row in rows]
     measured = [one for one in summaries if one["median_s"] is not None]
@@ -438,24 +872,31 @@ async def main() -> None:
             f"{one['grid_cells']:>9}"
         )
         if one["median_s"] is None:
-            print(f"{head}{'-':>8}{'-':>8}{'-':>7}  {one['operation_outcome']}")
+            outcome = "dry run: not measured" if args.dry_run else one["operation_outcome"]
+            print(f"{head}{'-':>8}{'-':>8}{'-':>7}  {outcome}")
             continue
         print(
             f"{head}{one['median_s']:>8.3f}{one['max_s']:>8.3f}{one['ratio']:>7.2f}"
         )
     load_end = os.getloadavg()
-    print(f"\nslowest measured sample {slowest}s, largest max/median ratio {spread}")
-    print(f"slowest x ratio = {verdict}s against the {BUDGET_SECONDS}s budget")
+    if args.dry_run:
+        print("\ndry run: no sample was taken; the rows above only describe their request")
+    else:
+        print(f"\nslowest measured sample {slowest}s, largest max/median ratio {spread}")
+        print(f"slowest x ratio = {verdict}s against the {BUDGET_SECONDS}s budget")
     print(f"load average {load_start[0]:.2f} -> {load_end[0]:.2f}")
 
     document = {
         "ceiling": args.ceiling,
         "rounds": args.rounds,
         "slots": args.slots,
+        "mode": "in-process" if remote is None else "remote",
+        "base_url": None if remote is None else remote.base_url,
+        "dry_run": args.dry_run,
         "budget_seconds": BUDGET_SECONDS,
         "load_average": [list(load_start), list(load_end)],
         "rows": [
-            {**one, "raw_samples": [round(sample, 4) for sample in row.samples]}
+            {**one, "raw_samples": [round(one_sample, 4) for one_sample in row.samples]}
             for one, row in zip(summaries, rows, strict=True)
         ],
         "slowest_s": slowest,
