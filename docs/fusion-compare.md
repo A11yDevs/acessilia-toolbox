@@ -246,6 +246,14 @@ before execution.
 | execution budget (60 s) exceeded | `provider_timeout` (504) |
 | cancellation | `operation_cancelled` (409) |
 
+Precedence: the request is judged before the deployment is. `validate_request`
+parses, bounds, strictly decodes and digest-checks the body with Toolbox code
+and never calls Docstruct, so a request defect wins over the pin refusal — with
+a Docstruct release outside the pin an invalid request is still `invalid_input`
+(400) or `upload_too_large` (413), and only a request that passes validation is
+`provider_unavailable` (503). See
+[error precedence](capability-model.md#pre-cache-validation).
+
 Every `invalid_input` carries a stable `reason` in its details, so a consumer can
 branch without parsing messages:
 

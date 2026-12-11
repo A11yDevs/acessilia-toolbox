@@ -108,8 +108,10 @@ class CapabilitySummary(BaseModel):
     execution: CapabilityExecution = Field(
         description=(
             "deterministic, idempotent (repeating the same operation has no effect "
-            "beyond the first execution), cacheable, and timeout_hint_seconds (a hint "
-            "about the expected duration, not a timeout the client must use)."
+            "beyond the first execution), cacheable, timeout_hint_seconds (a hint "
+            "about the expected duration, not a timeout the client must use), and "
+            "pre_cache_validation (the request body has a contract every provider of "
+            "this version validates before the execution cache is read)."
         )
     )
     #: Providers registered in this deployment that implement the capability:

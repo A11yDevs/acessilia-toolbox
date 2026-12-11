@@ -183,6 +183,21 @@ rather than `FusionBindingError` (409) -- matching F1a's
 distinguished by an explicit test (`test_stale_runtime_version_is_refused`),
 not only by `match=`.
 
+Precedence is the exception: since
+[#302](https://github.com/A11yDevs/acessilia-toolbox/issues/302) the request is
+validated before execution, so `parse_fusion_candidate` runs the envelope,
+digest, strategy and source-structure checks first and the runtime version
+check runs afterwards, in `compose_parsed_fusion_candidate`. An invalid request
+therefore keeps its own code even when the installed Docstruct is outside the
+pin: the status stays `422` -- a corrupt source and an unsupported strategy are
+`422`, as is the runtime refusal -- but the code can be the request's
+(`fusion_candidate_source_corrupt`, `fusion_candidate_strategy_unsupported`)
+rather than the runtime's (`fusion_candidate_invalid`). A caller must branch on
+the code, not on the status alone. The one request-derived class outside that
+family keeps its own status: a stale binding stays
+`fusion_candidate_binding_mismatch` (409). See
+[error precedence](capability-model.md#pre-cache-validation).
+
 Each has a distinct code so a caller can tell cold-start failure modes
 apart, per MG-07's "distinct recovery outcomes" requirement for missing,
 corrupt and incompatible retained inputs.

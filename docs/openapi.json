@@ -3385,7 +3385,7 @@
                     },
                     "execution": {
                         "$ref": "#/components/schemas/CapabilityExecution",
-                        "description": "deterministic, idempotent (repeating the same operation has no effect beyond the first execution), cacheable, and timeout_hint_seconds (a hint about the expected duration, not a timeout the client must use)."
+                        "description": "deterministic, idempotent (repeating the same operation has no effect beyond the first execution), cacheable, timeout_hint_seconds (a hint about the expected duration, not a timeout the client must use), and pre_cache_validation (the request body has a contract every provider of this version validates before the execution cache is read)."
                     },
                     "providers": {
                         "items": {
@@ -3472,6 +3472,7 @@
                     "pre_cache_validation": {
                         "type": "boolean",
                         "title": "Pre Cache Validation",
+                        "description": "The request body has a contract that every provider of this version validates before the execution cache is read, so a cached result is never returned for a request the current contract rejects. False (the default) promises nothing about when the body is checked.",
                         "default": false
                     }
                 },
@@ -3553,7 +3554,7 @@
                     },
                     "execution": {
                         "$ref": "#/components/schemas/CapabilityExecution",
-                        "description": "deterministic, idempotent (repeating the same operation has no effect beyond the first execution), cacheable, and timeout_hint_seconds (a hint about the expected duration, not a timeout the client must use)."
+                        "description": "deterministic, idempotent (repeating the same operation has no effect beyond the first execution), cacheable, timeout_hint_seconds (a hint about the expected duration, not a timeout the client must use), and pre_cache_validation (the request body has a contract every provider of this version validates before the execution cache is read)."
                     },
                     "providers": {
                         "items": {

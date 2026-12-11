@@ -589,6 +589,42 @@ def test_unsupported_parameters_are_rejected_before_composition(monkeypatch):
 # --- Provider versions, provenance and cache identity (#275 / AR-01) -----
 
 
+def test_unsupported_docstruct_keeps_the_request_error_and_its_code(monkeypatch):
+    """Both outcomes are 422; only the code tells them apart (#305).
+
+    Since #302 the runtime version is checked after ``parse_fusion_candidate``,
+    so a request the validator refuses keeps the code of its own defect even on
+    a deployment whose Docstruct is outside the pin. The status does not change,
+    which is why the documented corner asks callers to branch on the code.
+    """
+    monkeypatch.setattr(fcand, "version", lambda _: "0.6.1")
+    case = next(c for c in POSITIVE if c["name"] == "mono-single-source")
+
+    unapproved = request_for(case)
+    unapproved["context"]["strategy"] = "unapproved-strategy"
+    with pytest.raises(fcand.FusionStrategyUnsupportedError) as strategy_error:
+        execute(fcand.encode(unapproved))
+    assert strategy_error.value.code == "fusion_candidate_strategy_unsupported"
+    assert strategy_error.value.http_status == 422
+
+    corrupt = request_for(case)
+    corrupt["primary"]["structure"]["elements"].append({"id": "incomplete"})
+    corrupt["context"]["input_digest"] = fcand.digest(
+        {"primary": corrupt["primary"], "secondary": corrupt["secondary"]}
+    )
+    with pytest.raises(fcand.FusionSourceCorruptError) as source_error:
+        execute(fcand.encode(corrupt))
+    assert source_error.value.code == "fusion_candidate_source_corrupt"
+    assert source_error.value.http_status == 422
+
+    # A valid request does reach the runtime check; the status is the same.
+    with pytest.raises(fcand.FusionError) as runtime_error:
+        execute(payload_for(case))
+    assert type(runtime_error.value) is fcand.FusionError
+    assert runtime_error.value.code == "fusion_candidate_invalid"
+    assert runtime_error.value.http_status == 422
+
+
 def test_versions_include_docstruct_and_runtime_and_invalidate_executor_cache(monkeypatch):
     from importlib.metadata import version as package_version
 
