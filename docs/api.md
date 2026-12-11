@@ -904,17 +904,19 @@ set in the environment before starting.
 
 ### Upload and capacity errors
 
-- HTTP **413**: the request body exceeds the 201 MiB limit (200 MiB upload plus 1 MiB multipart overhead), or an input exceeds the in-memory limit of a provider or storage adapter that requires bytes. Reduce the input or use a streaming provider.
+- HTTP **413**: the request body exceeds the 201 MiB limit (200 MiB upload plus 1 MiB multipart overhead), or an input exceeds the in-memory limit of a provider or storage adapter that requires bytes. Reduce the input or use a streaming provider. A capability may also publish a tighter limit of its own, reported with a distinct stable code: `pdf.render@3` refuses an effective binary payload above 32 MiB with `payload_too_large` before the cache and the provider, at any size above its ceiling, while `upload_too_large` stays the deployment barrier described here.
 
 PyMuPDF operations (`pdf.split`, `pdf.render`, and `document.text.spans`) and
-`media.inspect` accept seekable streams and keep the 200 MiB upload limit. Other
-in-process providers such as `homr` and `qwen3-vl-8b`, image auto-rotation, and
-legacy storage adapters still require the entire input in memory. Those paths
-accept at most 64 MiB by default; `TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES` changes
-the limit to a positive number of bytes. This is an input-size compatibility
-limit for those byte-based paths. Size it together with execution concurrency
-and available memory. The limit bounds the input allocation, not decoded
-images, models, outputs, or total process memory.
+`media.inspect` accept seekable streams and keep the 200 MiB upload limit, with
+one scoped exception: `pdf.render@3` is validated before the execution cache, so
+its input is read into memory under its own 32 MiB ceiling. Other in-process
+providers such as `homr` and `qwen3-vl-8b`, image auto-rotation, and legacy
+storage adapters require the entire input in memory. Those paths accept at most
+64 MiB by default; `TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES` changes the limit to a
+positive number of bytes. This is an input-size compatibility limit for those
+byte-based paths. Size it together with execution concurrency and available
+memory. The limit bounds the input allocation, not decoded images, models,
+outputs, or total process memory.
 
 Edge and Piper text-to-speech adapters require complete UTF-8 text as bytes.
 For `audio.synthesize`, the executor materializes uploaded streams within this

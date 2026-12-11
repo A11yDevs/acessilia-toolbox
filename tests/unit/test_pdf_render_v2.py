@@ -45,8 +45,10 @@ def _image(filetype: str) -> bytes:
 
 
 def _descriptor() -> ProviderDescriptor:
+    # The configured provider serves every published version: @2 requires 1.24+
+    # and @3 requires 1.25+, so the deployment states 1.25.
     return ProviderDescriptor.model_validate(
-        {"id": "pymupdf-pdf", "version": "1.24", "capabilities": ["pdf.split", "pdf.render"]}
+        {"id": "pymupdf-pdf", "version": "1.25", "capabilities": ["pdf.split", "pdf.render"]}
     )
 
 
@@ -162,13 +164,14 @@ def test_clip_is_in_the_rotated_page_space():
 
 
 def test_unknown_versions_fail_loudly():
-    with pytest.raises(ProviderExecutionError, match=r"pdf\.render@3"):
+    """A version this adapter does not implement answers with an older contract."""
+    with pytest.raises(ProviderExecutionError, match=r"pdf\.render@4"):
         PyMuPDFProvider(_descriptor()).execute(
             "pdf.render",
             _pdf(),
             filename="doc.pdf",
             media_type="application/pdf",
-            capability_version=3,
+            capability_version=4,
         )
 
 
@@ -242,7 +245,9 @@ def _executor(tmp_path: Path) -> tuple[CapabilityExecutor, FilesystemArtifactSto
 
 
 @pytest.mark.parametrize("streamed", [False, True], ids=["bytes", "stream"])
-def test_version_2_is_the_default_and_stores_the_png(tmp_path: Path, streamed: bool) -> None:
+def test_the_latest_version_runs_without_one_and_stores_the_png(
+    tmp_path: Path, streamed: bool
+) -> None:
     executor, store = _executor(tmp_path)
     source = _pdf()
     payload = BytesIO(source) if streamed else source
@@ -255,7 +260,8 @@ def test_version_2_is_the_default_and_stores_the_png(tmp_path: Path, streamed: b
         parameters={"page_number": 1, "dpi": 72},
     )
 
-    assert result.provenance.capability_version == 2
+    # A request without a version runs the latest published version (version 3).
+    assert result.provenance.capability_version == 3
     if isinstance(payload, BytesIO):
         assert not payload.closed
     [png_ref] = [ref for ref in result.artifacts if ref.media_type == "image/png"]
@@ -263,6 +269,31 @@ def test_version_2_is_the_default_and_stores_the_png(tmp_path: Path, streamed: b
     assert store.get(png_ref.artifact_id).startswith(b"\x89PNG")
     # The bytes travel by reference only.
     assert "image_bytes_base64" not in json.dumps(result.model_dump(mode="json"))
+
+
+@pytest.mark.parametrize("streamed", [False, True], ids=["bytes", "stream"])
+def test_version_2_stays_executable_by_explicit_version(
+    tmp_path: Path, streamed: bool
+) -> None:
+    executor, store = _executor(tmp_path)
+    source = _pdf()
+    payload = BytesIO(source) if streamed else source
+
+    result = executor.execute(
+        "pdf.render",
+        payload,
+        filename="doc.pdf",
+        media_type="application/pdf",
+        capability_version=2,
+        parameters={"page_number": 1, "dpi": 72},
+    )
+
+    assert result.provenance.capability_version == 2
+    assert "applied" not in result.document and "binding" not in result.document
+    if isinstance(payload, BytesIO):
+        assert not payload.closed
+    [png_ref] = [ref for ref in result.artifacts if ref.media_type == "image/png"]
+    assert store.get(png_ref.artifact_id).startswith(b"\x89PNG")
 
 
 def test_version_1_stays_executable_by_explicit_version(tmp_path):
@@ -294,10 +325,10 @@ def test_version_1_still_refuses_raster_inputs(tmp_path):
         )
 
 
-def test_registry_publishes_both_versions_but_one_latest():
+def test_registry_publishes_every_version_but_one_latest():
     registry = CapabilityRegistry.from_directory(PROJECT_ROOT / "capabilities")
 
-    assert [m.version for m in registry.manifests() if m.id == "pdf.render"] == [1, 2]
+    assert [m.version for m in registry.manifests() if m.id == "pdf.render"] == [1, 2, 3]
     [latest] = [m for m in registry.latest() if m.id == "pdf.render"]
-    assert latest.version == 2 and latest.output.by_reference
+    assert latest.version == 3 and latest.output.by_reference
     assert len(registry.latest()) == len(registry.ids())

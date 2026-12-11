@@ -602,9 +602,22 @@ Only rules of the request contract belong in the validator. Rules that come from
 a provider's configuration or runtime stay in execution; moving one to the
 validator changes what clients may send and needs a compatibility analysis.
 
-Validators receive bytes. A streamed upload is materialized within
-`TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES` first, and an adapter with
-`supports_streaming_input` cannot register a validator.
+Validators receive bytes, and the materialization is scoped to the declared
+`(capability, version)` pair instead of the whole adapter. One provider can
+serve versions that stream, bounded by the deployment upload cap, alongside one
+whose contract must be decided before the cache: only the declared pairs are
+read into memory, so the transport and the effective accepted input of the other
+registrations are untouched. A pair may also publish its own byte ceiling with
+`pre_cache_input_ceiling`; above it the refusal is `payload_too_large` (the
+capability's limit) at any size, which stays distinct from the deployment's
+`upload_too_large`. Without a declared ceiling the in-memory budget
+`TOOLBOX_MAX_IN_MEMORY_INPUT_BYTES` applies.
+
+A binary-content contract can also declare a `filename` keyword on
+`validate_request`; the executor then passes the request's filename, which is
+not part of the body and is needed when the result reports it
+(`pdf.render@3`). A validator without that keyword keeps the published call and
+never receives it.
 
 The configuration is refused at startup when a declared capability has a
 configured provider whose adapter registers no validator, or when a cacheable
