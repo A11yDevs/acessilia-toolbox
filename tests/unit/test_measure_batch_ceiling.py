@@ -116,6 +116,15 @@ def _oversized_table() -> dict[str, Any]:
     }
 
 
+def _dto_refused_table() -> dict[str, Any]:
+    """A span below the DTO minimum: under the grid limit, refused by the contract."""
+    return {
+        "id": "element-000008",
+        "text": None,
+        "table_ast": {"body": [{"cells": [{"text": "x", "colspan": 0}]}]},
+    }
+
+
 class _Response:
     def __init__(self, status_code: int = 200, payload: dict[str, Any] | None = None):
         self.status_code = status_code
@@ -128,15 +137,16 @@ class _Response:
 
 
 class _RecordingClient:
-    """Stands in for the async client: records one call and replays one response."""
+    """Stands in for the async client: records each call and replays one response each."""
 
-    def __init__(self, response: _Response):
-        self.response = response
+    def __init__(self, *responses: _Response):
+        self.responses = list(responses)
         self.calls: list[dict[str, Any]] = []
 
     async def post(self, url: str, data: Any = None, files: Any = None) -> _Response:
         self.calls.append({"url": url, "data": data, "files": files})
-        return self.response
+        index = min(len(self.calls), len(self.responses)) - 1
+        return self.responses[index]
 
 
 class TestSyntheticRowsAreUntouched:
@@ -223,11 +233,48 @@ class TestCorpusIngestion:
 
         assert len(harness.fitting(shape, 40_000, 2)) == 2
 
+    def test_the_corpus_bound_cannot_exceed_the_batch_the_contract_accepts(self, harness):
+        from acessilia_toolbox.operations.table_normalize import MAX_TABLES as DTO_MAX_TABLES
+
+        # The flag's ceiling is the capability's own per-request table limit, so a
+        # corpus row can never build a request its contract rejects.
+        assert harness.MAX_TABLES == DTO_MAX_TABLES
+        assert harness.batch_tables(str(DTO_MAX_TABLES)) == DTO_MAX_TABLES
+        with pytest.raises(argparse.ArgumentTypeError) as refusal:
+            harness.batch_tables(str(DTO_MAX_TABLES + 1))
+        assert str(DTO_MAX_TABLES) in str(refusal.value)
+        with pytest.raises(argparse.ArgumentTypeError):
+            harness.batch_tables("0")
+
+    def test_the_corpus_bound_above_the_batch_limit_is_refused_before_any_extraction(
+        self, harness, monkeypatch, capsys
+    ):
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["measure_batch_ceiling.py", "--corpus-tables", "501", "--dry-run"],
+        )
+
+        with pytest.raises(SystemExit) as failure:
+            asyncio.run(harness.main())
+
+        assert failure.value.code == 2
+        refusal = capsys.readouterr().err
+        assert "at most 500" in refusal
+
     def test_a_table_over_the_published_cell_limit_is_refused(self, harness):
         refusal = harness.table_refusal(_oversized_table())
 
         assert refusal is not None
         assert "grid cells" in refusal
+
+    def test_a_table_the_contract_refuses_is_reported_by_the_dto(self, harness):
+        refusal = harness.table_refusal(_dto_refused_table())
+
+        # Under the grid limit, so this comes from the request DTO itself.
+        assert refusal is not None
+        assert "grid cells" not in refusal
+        assert refusal.startswith("InvalidInputError")
 
     def test_a_real_table_is_accepted(self, harness):
         table = harness.document_tables(_document())[0]
@@ -269,13 +316,73 @@ class TestCorpusIngestion:
         assert "HTTP 503" in str(failure.value)
         assert "no extractor" in str(failure.value)
 
+    def _document_with(self, *elements: dict[str, Any]) -> dict[str, Any]:
+        return {"document": {"elements": list(elements)}}
+
+    @staticmethod
+    def _table_element(element_id: str, ast: dict[str, Any]) -> dict[str, Any]:
+        return {"id": element_id, "type": "table", "text": None, "metadata": {"table_ast": ast}}
+
+    def test_ingestion_stops_at_the_bound_and_never_posts_the_rest(self, harness, tmp_path):
+        (tmp_path / "a.pdf").write_bytes(b"%PDF-a")
+        (tmp_path / "b.pdf").write_bytes(b"%PDF-b")
+        payload = self._document_with(self._table_element("element-1", deepcopy(TABLE_AST)))
+        client = _RecordingClient(
+            _Response(payload=payload), _Response(payload=payload), _Response(payload=payload)
+        )
+
+        corpus = asyncio.run(harness.load_corpus(tmp_path, "docling", client, 1))
+
+        # The bound is reached on the first document, so the second is never posted.
+        assert len(client.calls) == 1
+        assert client.calls[0]["files"]["file"][0] == "a.pdf"
+        assert corpus.documents == 1
+        assert [table["id"] for table in corpus.tables] == ["element-1"]
+        assert corpus.refused == []
+
+    def test_a_table_the_contract_refuses_is_recorded_and_the_rest_kept(self, harness, tmp_path):
+        (tmp_path / "a.pdf").write_bytes(b"%PDF-a")
+        accepted = self._table_element("element-1", deepcopy(TABLE_AST))
+        refused = self._table_element(
+            "element-2", {"body": [{"cells": [{"text": "x", "colspan": 0}]}]}
+        )
+        client = _RecordingClient(_Response(payload=self._document_with(accepted, refused)))
+
+        corpus = asyncio.run(harness.load_corpus(tmp_path, "docling", client, 10))
+
+        # Nothing is silently dropped: one table measured, one reported with its reason.
+        assert [table["id"] for table in corpus.tables] == ["element-1"]
+        assert len(corpus.refused) == 1
+        source, reason = corpus.refused[0]
+        assert source == "a.pdf:element-2"
+        assert "InvalidInputError" in reason
+        assert len(corpus.tables) + len(corpus.refused) == 2
+
+    def test_a_corpus_with_no_usable_table_stops_the_run(self, harness, tmp_path):
+        (tmp_path / "a.pdf").write_bytes(b"%PDF-a")
+        refused = self._table_element(
+            "element-2", {"body": [{"cells": [{"text": "x", "colspan": 0}]}]}
+        )
+        client = _RecordingClient(_Response(payload=self._document_with(refused)))
+
+        with pytest.raises(SystemExit) as failure:
+            asyncio.run(harness.load_corpus(tmp_path, "docling", client, 10))
+
+        assert "no table of the corpus is accepted" in str(failure.value)
+
+    def test_a_directory_without_a_pdf_is_refused(self, harness, tmp_path):
+        (tmp_path / "notes.txt").write_text("not a document")
+
+        with pytest.raises(SystemExit):
+            asyncio.run(harness.load_corpus(tmp_path, "docling", _RecordingClient(), 10))
+
 
 class TestRemoteMode:
     def _parser(self) -> argparse.ArgumentParser:
         return argparse.ArgumentParser(prog="measure_batch_ceiling.py")
 
     def _namespace(self, **overrides: Any) -> argparse.Namespace:
-        base = {"remote": False, "base_url": None}
+        base = {"remote": False, "base_url": None, "allow_insecure_http": False}
         return argparse.Namespace(**{**base, **overrides})
 
     def test_in_process_stays_the_default(self, harness, monkeypatch):
@@ -336,6 +443,59 @@ class TestRemoteMode:
         # Neither the URL's user info nor the key itself may be echoed.
         assert "s3cret" not in refusal
 
+    def test_plain_http_outside_loopback_would_send_the_key_in_clear_text(
+        self, harness, monkeypatch, capsys
+    ):
+        monkeypatch.setenv(harness.API_KEY_ENV, "s3cret")
+
+        with pytest.raises(SystemExit) as failure:
+            harness.resolve_remote(
+                self._namespace(remote=True, base_url="http://toolbox.example.net"),
+                self._parser(),
+            )
+
+        assert failure.value.code == 2
+        refusal = capsys.readouterr().err
+        assert "https" in refusal
+        assert "s3cret" not in refusal
+
+    @pytest.mark.parametrize(
+        "base_url", ["http://localhost:8002", "http://127.0.0.1:8002", "http://[::1]:8002"]
+    )
+    def test_plain_http_on_loopback_still_runs(self, harness, monkeypatch, capsys, base_url):
+        monkeypatch.setenv(harness.API_KEY_ENV, "s3cret")
+
+        remote = harness.resolve_remote(
+            self._namespace(remote=True, base_url=base_url), self._parser()
+        )
+
+        assert remote is not None
+        assert remote.base_url == base_url
+        # Nothing stays on this machine, so there is nothing to warn about.
+        assert capsys.readouterr().err == ""
+
+    def test_the_explicit_opt_in_runs_and_warns(self, harness, monkeypatch, capsys):
+        monkeypatch.setenv(harness.API_KEY_ENV, "s3cret")
+
+        remote = harness.resolve_remote(
+            self._namespace(
+                remote=True, base_url="http://toolbox.internal", allow_insecure_http=True
+            ),
+            self._parser(),
+        )
+
+        assert remote is not None
+        warning = capsys.readouterr().err
+        assert "clear text" in warning
+        assert "toolbox.internal" in warning
+        assert "s3cret" not in warning
+
+    def test_the_insecure_flag_without_the_mode_flag_is_refused(self, harness, capsys):
+        with pytest.raises(SystemExit):
+            harness.resolve_remote(self._namespace(allow_insecure_http=True), self._parser())
+
+        assert "--remote" in capsys.readouterr().err
+
     def test_in_process_sends_no_header_without_a_key(self, harness, monkeypatch):
         monkeypatch.delenv(harness.API_KEY_ENV, raising=False)
 
@@ -374,6 +534,9 @@ class TestRemoteMode:
         monkeypatch.setattr(harness, "boundary_lines", lambda: [])
         monkeypatch.setattr(harness, "operation_path", _not_measured)
         monkeypatch.setattr(harness, "remote_sample", lambda client: sample)
+        # The byte-limit probe is a local contract check: a remote run must not
+        # present it as the deployment's, and must not even run it.
+        monkeypatch.setattr(harness, "boundary_lines", _not_measured)
 
         asyncio.run(harness.main())
 
@@ -383,6 +546,8 @@ class TestRemoteMode:
         document = json.loads(output.read_text(encoding="utf-8"))
         assert document["mode"] == "remote"
         assert document["base_url"] == "https://toolbox.example.net"
+        assert document["boundary"] is None
+        assert document["boundary_scope"] == "omitted in remote mode"
         row = document["rows"][0]
         assert row["samples"] == 2
         assert row["median_s"] == 0.001
@@ -424,6 +589,8 @@ class TestDryRun:
         assert document["mode"] == "in-process"
         assert document["base_url"] is None
         assert document["within_budget"] is None
+        assert document["boundary"] == []
+        assert document["boundary_scope"] == "local"
         assert len(document["rows"]) == 1
         row = document["rows"][0]
         assert set(row) == PUBLISHED_ROW_KEYS | {"raw_samples"}

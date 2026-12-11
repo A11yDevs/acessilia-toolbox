@@ -72,7 +72,11 @@ sample times.
     without a transport, a second host or queueing in front of it. Use it to
     observe a real deployment, not to close the D12 acceptance rule on its own.
     ``--service`` keeps its meaning in both modes: one extra round of ``--slots``
-    concurrent calls, recorded with the outcome of each request.
+    concurrent calls, recorded with the outcome of each request. The byte-limit
+    probe of the ``boundary`` block is a check of the local checkout's contract,
+    not of the deployment, so a remote run leaves it out and records
+    ``boundary: null`` with ``boundary_scope: omitted in remote mode`` instead of
+    presenting a local probe as the deployment's.
 
 Corpus rows: ``--corpus``
 -------------------------
@@ -89,14 +93,16 @@ Ingestion adds the ``corpus`` shape name, which exists only when ``--corpus`` is
 given, cycles its tables to fill the request at the ceiling exactly as the
 synthetic shapes do, and leaves the five synthetic rows untouched.
 ``--corpus-tables`` bounds how many corpus tables one request of that row may
-hold, so a corpus of many documents stays inside the authorized load; extraction
-stops once that many usable tables are in hand, and a row that reaches the bound
-before the ceiling records the smaller request it sent. A table the contract
-itself refuses --- over the 100,000 grid cells of one table, or rejected by the
-request DTO --- is reported with its reason and left out instead of aborting the
-run. Ingestion executes a real extraction, so it needs the extraction backend
-the deployment is configured with, in both modes, and a ``--dry-run`` still
-extracts.
+hold, from 1 to the 500 tables the capability accepts in one request, so a
+corpus of many documents stays inside the authorized load; a larger value is
+refused, because the request it would build is one the contract rejects.
+Extraction stops once that many usable tables are in hand, and a row that
+reaches the bound before the ceiling records the smaller request it sent. A
+table the contract itself refuses --- over the 100,000 grid cells of one table,
+or rejected by the request DTO --- is reported with its reason and left out
+instead of aborting the run. Ingestion executes a real extraction, so it needs
+the extraction backend the deployment is configured with, in both modes, and a
+``--dry-run`` still extracts.
 
 Credential
 ----------
@@ -107,6 +113,14 @@ written to the JSON output; a remote run without it stops with a usage error
 naming the variable. A key present in the environment is also sent in in-process
 mode, to satisfy the local application's own check; with no key set the
 published rows are produced exactly as before.
+
+Because that key travels as a bearer header, a remote run fails closed on
+transport: ``https`` is accepted for any host, and plain ``http`` only for a
+loopback host (``localhost``, ``127.0.0.0/8``, ``::1``), which stays on this
+machine. Plain ``http`` to any other host is refused unless
+``--allow-insecure-http`` is given, and that flag prints a warning to stderr
+naming what travels in clear text, in the same spirit as the application's own
+``TOOLBOX_ALLOW_UNAUTHENTICATED`` opt-out.
 
 ``--dry-run``
 --------------
@@ -153,6 +167,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import ipaddress
 import json
 import mimetypes
 import os
@@ -424,9 +439,7 @@ async def extract_tables(
     return response.json().get("document") or {}
 
 
-async def load_corpus(
-    path: Path, provider: str, client: Any, limit: int, text_grid_cells: Callable[[str | None], int]
-) -> Corpus:
+async def load_corpus(path: Path, provider: str, client: Any, limit: int) -> Corpus:
     """Extract the corpus at ``path`` into at most ``limit`` usable tables."""
     documents = corpus_documents(path)
     if not documents:
@@ -484,6 +497,18 @@ def bearer_headers(remote: Remote | None) -> dict[str, str]:
     return {"Authorization": f"Bearer {key}"} if key else {}
 
 
+def loopback(host: str | None) -> bool:
+    """Whether a base-URL host stays on this machine, where plain http leaks nothing."""
+    if not host:
+        return False
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def resolve_remote(args: argparse.Namespace, parser: argparse.ArgumentParser) -> Remote | None:
     """The deployment to measure, or ``None`` for the default in-process mode."""
     if not args.remote:
@@ -492,6 +517,8 @@ def resolve_remote(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
                 "--base-url only applies with --remote; without it the operation path runs "
                 "in this process, which is the mode comparable with the published rows"
             )
+        if args.allow_insecure_http:
+            parser.error("--allow-insecure-http only applies with --remote")
         return None
     base_url = (args.base_url or os.environ.get(BASE_URL_ENV, "")).strip()
     if not base_url:
@@ -501,6 +528,18 @@ def resolve_remote(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
         parser.error(f"--remote needs an http(s) base URL, got {base_url!r}")
     if parts.username or parts.password:
         parser.error(f"the base URL must not carry credentials; use {API_KEY_ENV}")
+    if parts.scheme == "http" and not loopback(parts.hostname):
+        if not args.allow_insecure_http:
+            parser.error(
+                f"a plain http base URL sends {API_KEY_ENV} in clear text to {parts.hostname};"
+                " use https, or pass --allow-insecure-http if that network is trusted"
+            )
+        print(
+            f"warning: {parts.hostname} is reached over plain http, so the bearer credential and"
+            " every measured payload travel in clear text on that network",
+            file=sys.stderr,
+            flush=True,
+        )
     key = os.environ.get(API_KEY_ENV, "").strip()
     if not key:
         parser.error(
@@ -515,6 +554,17 @@ def positive(value: str) -> int:
     number = int(value)
     if number < 1:
         raise argparse.ArgumentTypeError(f"must be at least 1, got {number}")
+    return number
+
+
+def batch_tables(value: str) -> int:
+    """A corpus table count one request can hold: at least one, at most the batch limit."""
+    number = positive(value)
+    if number > MAX_TABLES:
+        raise argparse.ArgumentTypeError(
+            f"must be at most {MAX_TABLES}, the tables one {CAPABILITY} request may hold,"
+            f" got {number}"
+        )
     return number
 
 
@@ -741,9 +791,13 @@ async def main() -> None:
     )
     parser.add_argument(
         "--corpus-tables",
-        type=positive,
+        type=batch_tables,
         default=MAX_TABLES,
-        help="most corpus tables one request of the corpus row may hold (default: 500)",
+        help=(
+            "most corpus tables one request of the corpus row may hold, 1 to "
+            f"{MAX_TABLES}, the tables one {CAPABILITY} request accepts"
+            f" (default: {MAX_TABLES})"
+        ),
     )
     parser.add_argument(
         "--corpus-provider",
@@ -759,6 +813,14 @@ async def main() -> None:
         "--base-url",
         default=os.environ.get(BASE_URL_ENV),
         help=f"deployment base URL for --remote (default: ${BASE_URL_ENV})",
+    )
+    parser.add_argument(
+        "--allow-insecure-http",
+        action="store_true",
+        help=(
+            "accept a plain http base URL outside loopback, which sends the bearer credential "
+            "in clear text (default: https only, or loopback http)"
+        ),
     )
     parser.add_argument(
         "--dry-run",
@@ -800,7 +862,7 @@ async def main() -> None:
         if args.corpus is not None:
             assert client is not None
             corpus = await load_corpus(
-                args.corpus, args.corpus_provider, client, args.corpus_tables, text_grid_cells
+                args.corpus, args.corpus_provider, client, args.corpus_tables
             )
             shapes[CORPUS_SHAPE] = corpus_shape(corpus)
         names = [
@@ -903,7 +965,11 @@ async def main() -> None:
         "largest_ratio": spread,
         "slowest_times_ratio_s": verdict,
         "within_budget": None if verdict is None else verdict < BUDGET_SECONDS,
-        "boundary": boundary_lines(),
+        # The probe parses the local checkout's contract in this process, so a
+        # remote run does not report it: its rows would be the deployment's only
+        # by adjacency.
+        "boundary": None if remote is not None else boundary_lines(),
+        "boundary_scope": "local" if remote is None else "omitted in remote mode",
     }
     if args.json:
         args.json.write_text(json.dumps(document, indent=1), encoding="utf-8")
