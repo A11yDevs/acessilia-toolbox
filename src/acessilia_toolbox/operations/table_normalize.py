@@ -17,13 +17,17 @@ projection or text parsing: ``normalize_structured`` reports
 ``table_limits_exceeded``, the other operations reject the request.
 
 Version 2 is additive and leaves version 1 untouched: the same four operations
-and result shape, with one extra rule in ``assess_garble``. A batch is also
-limited by the explicit AST cell records it materializes
-(``MAX_BATCH_MATERIALIZED_CELLS``), a cost bound the logical grid and the 8 MiB
-request limit cannot express: 500 small tables are 500,000 records while each
-table stays far below 100,000 grid cells. Span-implied grid positions are not
-materialized cells, and the ceiling is scoped to ``assess_garble``; the other
-operations are not covered until measured. The value is provisional.
+and result shape, with two corrections. First, the logical grid counts the
+complete row-span extent, including the virtual rows a trailing ``rowspan``
+still implies after the last supplied row of a section, so a sparse table that
+version 1 accepted can be over the limit here; that extent is never counted as
+materialized cells. Second, ``assess_garble`` is limited by the explicit AST
+cell records the batch materializes (``MAX_BATCH_MATERIALIZED_CELLS``), a cost
+bound the logical grid and the 8 MiB request limit cannot express: 500 small
+tables are 500,000 records while each table stays far below 100,000 grid cells.
+Span-implied grid positions are not materialized cells, and the batch ceiling
+is scoped to ``assess_garble``; the other operations are not covered until
+measured. The value is provisional.
 
 See ``docs/table-normalize.md``.
 """
@@ -351,10 +355,16 @@ TableNormalizeResultAdapter: TypeAdapter[_Result] = TypeAdapter(
 # -- Limits -------------------------------------------------------------------
 
 
-def _placement_over_limits(sections: Iterable[Sequence[Mapping[str, Any]]]) -> bool:
+def _placement_over_limits(
+    sections: Iterable[Sequence[Mapping[str, Any]]], *, virtual_rows: bool = False
+) -> bool:
     """Place spans as docstruct does and stop at the first row over a limit.
 
-    A hostile span combination therefore never builds a huge grid.
+    A hostile span combination therefore never builds a huge grid. With
+    ``virtual_rows`` the rows a trailing ``rowspan`` still implies after the last
+    supplied row of a section are part of the extent too, as version 2 defines
+    the logical grid; docstruct projects each section on its own, so a span
+    never crosses a section boundary.
     """
     rows = columns = 0
     for section in sections:
@@ -391,20 +401,30 @@ def _placement_over_limits(sections: Iterable[Sequence[Mapping[str, Any]]]) -> b
                 if rows * columns > MAX_GRID_CELLS:
                     return True
             carried = following
+        if virtual_rows and carried:
+            rows += max(carried.values())
+            columns = max(columns, max(carried) + 1)
+            if rows * columns > MAX_GRID_CELLS:
+                return True
     return False
 
 
-def exceeds_grid_limits(table_ast: Mapping[str, Any]) -> bool:
+def exceeds_grid_limits(
+    table_ast: Mapping[str, Any], *, virtual_rows: bool = False
+) -> bool:
     """Whether a table is over the limits, without projecting it.
 
     The logical grid is rows times columns. It is counted on the normalized
     placement (rows without cells dropped, as docstruct normalizes them) and on
     the AST as received, where such a row under a row span still takes columns.
+    ``virtual_rows`` is the version-2 extent: rows implied by a trailing
+    ``rowspan`` are counted, and are never materialized cells.
     """
     received = [table_ast.get(name) or [] for name in _SECTIONS]
     normalized = [[row for row in section if row.get("cells")] for section in received]
-    return _placement_over_limits(normalized) or (
-        normalized != received and _placement_over_limits(received)
+    return _placement_over_limits(normalized, virtual_rows=virtual_rows) or (
+        normalized != received
+        and _placement_over_limits(received, virtual_rows=virtual_rows)
     )
 
 
@@ -467,12 +487,14 @@ def _assess_garble(
     raw: Mapping[str, Any],
     binding: Binding,
     check_deadline: Callable[[], None],
+    *,
+    virtual_rows: bool = False,
 ) -> AssessGarbleResult:
     # Every table is bounded before docstruct sees any of them.
     for target, source in zip(request.tables, raw["tables"], strict=True):
         check_deadline()
         ast = source["table_ast"]
-        if (ast is not None and exceeds_grid_limits(ast)) or (
+        if (ast is not None and exceeds_grid_limits(ast, virtual_rows=virtual_rows)) or (
             text_grid_cells(target.text) > MAX_GRID_CELLS
         ):
             raise _too_large()
@@ -536,6 +558,8 @@ def _normalize_structured(
     raw: Mapping[str, Any],
     binding: Binding,
     check_deadline: Callable[[], None],
+    *,
+    virtual_rows: bool = False,
 ) -> NormalizeResult:
     structured = request.structured_rows is not None
     ast: dict[str, Any]
@@ -570,7 +594,7 @@ def _normalize_structured(
         )
 
     verify = request.verify_linearizable
-    if exceeds_grid_limits(ast):
+    if exceeds_grid_limits(ast, virtual_rows=virtual_rows):
         return result(
             linearizable=False if verify else None, error_reason="table_limits_exceeded"
         )
@@ -607,11 +631,15 @@ def _ratio(numerator: int, denominator: int) -> float:
 
 
 def _compare_reread(
-    request: CompareRereadRequest, raw: Mapping[str, Any], binding: Binding
+    request: CompareRereadRequest,
+    raw: Mapping[str, Any],
+    binding: Binding,
+    *,
+    virtual_rows: bool = False,
 ) -> CompareResult:
     candidate: list[list[str]] = raw["candidate_rows"]
     _check_rows_grid(candidate)
-    if exceeds_grid_limits(raw["misread_ast"]):
+    if exceeds_grid_limits(raw["misread_ast"], virtual_rows=virtual_rows):
         raise _too_large()
     misread = raw_rows_from_table_ast(raw["misread_ast"])
     candidate_words = _words(candidate)
@@ -760,7 +788,7 @@ def _assess_garble_v2(
     materialized = batch_materialized_cells(raw["tables"])
     if materialized > MAX_BATCH_MATERIALIZED_CELLS:
         raise _batch_too_large(materialized)
-    result = _assess_garble(request, raw, binding, check_deadline)
+    result = _assess_garble(request, raw, binding, check_deadline, virtual_rows=True)
     return cast("AssessGarbleResultV2", _as_v2(result))
 
 
@@ -769,9 +797,11 @@ def run_table_normalize_v2(
 ) -> _ResultV2:
     """Execute one validated version-2 table operation; ``raw`` is the request as received.
 
-    The binding is the version-1 one: ``composition`` names the provider
-    composition that serves both versions, and the request itself (including
-    its ``contract``) is what separates their cache identities.
+    The grid checks use the version-2 logical extent (virtual rows included);
+    the batch ceiling is version 2's own rule for ``assess_garble``. The binding
+    is the version-1 one: ``composition`` names the provider composition that
+    serves both versions, and the request itself (including its ``contract``)
+    is what separates their cache identities.
     """
     binding = Binding.model_validate(binding_values(raw, COMPOSITION))
     if isinstance(request, AssessGarbleRequestV2):
@@ -779,8 +809,10 @@ def run_table_normalize_v2(
     if isinstance(request, BackfillFromTextRequestV2):
         return _as_v2(_backfill_from_text(request, binding))
     if isinstance(request, NormalizeStructuredRequestV2):
-        return _as_v2(_normalize_structured(request, raw, binding, check_deadline))
-    return _as_v2(_compare_reread(request, raw, binding))
+        return _as_v2(
+            _normalize_structured(request, raw, binding, check_deadline, virtual_rows=True)
+        )
+    return _as_v2(_compare_reread(request, raw, binding, virtual_rows=True))
 
 
 __all__ = [

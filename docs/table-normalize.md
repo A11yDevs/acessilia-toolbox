@@ -78,9 +78,25 @@ caller owns the precedence and the thresholds.
 ## Version 2
 
 `document.table.normalize@2` keeps the four operations, their request and
-result shape and every version-1 limit, and adds one bound, scoped to
-`assess_garble`: **100,000 materialized AST cells per batch**. A batch over it
-is one `400 invalid_input` with
+result shape and every version-1 limit, with two corrections from the
+maintainer disposition of 2026-12-11
+([A11yDevs/acessilia#1135 comment 7629816965](https://github.com/A11yDevs/acessilia/issues/1135#issuecomment-7629816965)).
+
+### The logical grid is the complete span extent
+
+Columns implied by `colspan` and rows implied by `rowspan` count, including
+the virtual rows a trailing `rowspan` still occupies after the last supplied
+row of a section, and empty rows covered by a span. Version 1 stops counting at
+the last supplied row, so a sparse table it accepted can be over the limit
+here. Spans are projected per section, as docstruct does, so a span does not
+cross a section boundary. This extent is never counted as materialized cells
+or against the 30 s CPU budget: a single cell with `colspan: 1000` and
+`rowspan: 100` is a 100,000-cell grid and one materialized cell.
+
+### `assess_garble` also has a batch ceiling
+
+**100,000 materialized AST cells per batch.** A batch over it is one
+`400 invalid_input` with
 `details.reason = "batch_materialized_cells_exceeded"`,
 `details.max_materialized_cells` and `details.materialized_cells`. No table is
 assessed and no result is partial.
@@ -96,7 +112,8 @@ the cost the grid and the request size cannot express.
 The batch ceiling is checked before the per-table grid limits and before
 docstruct reads any table. It is not applied to `backfill_from_text`,
 `normalize_structured` or `compare_reread`: those operations are not covered
-until each is measured, and they keep their current behavior.
+until each is measured, and they keep their current behavior. The per-table
+grid correction above does apply to all four.
 
 **The 100,000 value is provisional.** The host factor is not calibrated and the
 representative D12 measurement is still outstanding, so the value may be
@@ -132,7 +149,9 @@ occupies no column is not counted. An AST row with no cells under a `rowspan` is
 dropped by normalization yet occupies columns as received, so both placements
 are checked and the larger one decides. The maintainer ratified this reading of
 the 100,000 cell limit, and its application to every operation below, on
-2026-12-10.
+2026-12-10. In `@2` the extent is the complete one described in
+[Version 2](#the-logical-grid-is-the-complete-span-extent): the virtual rows a
+trailing `rowspan` implies are counted too.
 
 | Operation | What is counted | When | Over the limit |
 |---|---|---|---|

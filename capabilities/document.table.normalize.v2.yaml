@@ -7,9 +7,14 @@ description: >-
   the same request and result shape and the same 100000 logical grid cells per
   table, 1000 summed ``colspan`` per row and 500 tables per ``assess_garble``
   request. Version 1 stays published and unchanged
-  (A11yDevs/acessilia#1135). This version adds one rule, scoped to
-  ``assess_garble``: a batch whose explicit AST cell records exceed 100000 is
-  rejected before any table is analyzed, with ``invalid_input`` and
+  (A11yDevs/acessilia#1135). The per-table logical grid is the complete
+  normalized extent of every accepted ``rowspan`` and ``colspan``: rows implied
+  by a trailing ``rowspan`` after the last supplied row of a section count, as
+  do empty rows covered by a span, and that extent is never counted as
+  materialized cells. A sparse table version 1 accepted can therefore be over
+  the limit here. This version also adds one rule, scoped to ``assess_garble``:
+  a batch whose explicit AST cell records exceed 100000 is rejected before any
+  table is analyzed, with ``invalid_input`` and
   ``details.reason=batch_materialized_cells_exceeded``, identifying the limit
   and the observed count. Materialized cells are the cell objects the request
   carries; grid positions implied only by ``rowspan`` or ``colspan`` are not

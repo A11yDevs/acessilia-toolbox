@@ -30,6 +30,7 @@ from acessilia_toolbox.operations import table_normalize
 from acessilia_toolbox.operations.table_normalize import (
     MAX_BATCH_MATERIALIZED_CELLS,
     batch_materialized_cells,
+    exceeds_grid_limits,
 )
 from acessilia_toolbox.providers import create_adapter
 
@@ -196,6 +197,77 @@ def test_the_ceiling_is_scoped_to_assess_garble(monkeypatch: pytest.MonkeyPatch)
     assert execute(compare)["operation"] == "compare_reread"
     with pytest.raises(InvalidInputError):
         execute(batch(2))
+
+
+# -- the complete logical grid extent -------------------------------------------------
+
+
+#: One cell that occupies a 100,000-cell grid through its spans.
+SPAN_AT_THE_GRID_LIMIT = {"body": [{"cells": [{"text": "x", "colspan": 1_000, "rowspan": 100}]}]}
+#: The same cell one row further: 101,000 grid cells.
+SPAN_OVER_THE_GRID_LIMIT = {
+    "body": [{"cells": [{"text": "x", "colspan": 1_000, "rowspan": 101}]}]
+}
+
+
+def test_the_version_2_grid_includes_the_rows_a_trailing_row_span_implies() -> None:
+    assert exceeds_grid_limits(SPAN_AT_THE_GRID_LIMIT, virtual_rows=True) is False
+    assert exceeds_grid_limits(SPAN_OVER_THE_GRID_LIMIT, virtual_rows=True) is True
+
+
+def test_version_1_ignores_the_trailing_row_span_extent() -> None:
+    assert exceeds_grid_limits(SPAN_AT_THE_GRID_LIMIT) is False
+    assert exceeds_grid_limits(SPAN_OVER_THE_GRID_LIMIT) is False
+
+
+def test_a_sparse_table_over_the_version_2_extent_is_rejected_by_every_operation() -> None:
+    garble = table_request(
+        "assess_garble",
+        placeholder_text="p",
+        tables=[{"id": "t", "text": None, "table_ast": SPAN_OVER_THE_GRID_LIMIT}],
+    )
+    normalize = table_request(
+        "normalize_structured",
+        id="t",
+        table_ast=SPAN_OVER_THE_GRID_LIMIT,
+        caption=None,
+        notes=[],
+        warnings=[],
+        verify_linearizable=True,
+    )
+    compare = table_request(
+        "compare_reread",
+        id="t",
+        misread_ast=SPAN_OVER_THE_GRID_LIMIT,
+        candidate_rows=[["x"]],
+    )
+
+    # Version 1 accepts all three: it counts one explicit row of 1,000 columns.
+    for body in (garble, normalize, compare):
+        assert execute(body, version=1)["operation"] == body["operation"]
+
+    with pytest.raises(InvalidInputError) as garble_error:
+        execute(v2(garble))
+    assert garble_error.value.details["reason"] == "limit_exceeded"
+    with pytest.raises(InvalidInputError) as compare_error:
+        execute(v2(compare))
+    assert compare_error.value.details["reason"] == "limit_exceeded"
+    normalized = execute(v2(normalize))
+    assert (normalized["error_reason"], normalized["table_ast"]) == (
+        "table_limits_exceeded",
+        None,
+    )
+
+
+def test_the_virtual_extent_is_never_a_materialized_cell() -> None:
+    tables = [
+        {"id": str(index), "text": None, "table_ast": SPAN_AT_THE_GRID_LIMIT}
+        for index in range(100)
+    ]
+
+    assert batch_materialized_cells(tables) == 100
+    result = execute(v2(table_request("assess_garble", placeholder_text="p", tables=tables)))
+    assert len(result["tables"]) == 100
 
 
 # -- version 1 is unchanged --------------------------------------------------------
