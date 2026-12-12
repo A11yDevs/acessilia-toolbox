@@ -187,6 +187,16 @@ def _valid_request_id(request: dict[str, Any]) -> Any:
     return req_id
 
 
+def _decode_error_response(exc: InvalidInputError) -> dict[str, Any]:
+    """Separate syntax failures from policy refusals of a parseable envelope."""
+    reason = exc.details.get("reason")
+    if reason == "syntax":
+        return _rpc_error(-32700, "Parse error")
+    if reason == "object":
+        return _rpc_error(-32600, "Invalid Request")
+    return _rpc_error(-32602, "Invalid params", data={"reason": reason})
+
+
 def _decode_request(line: str) -> dict[str, Any]:
     # Three wrapper objects surround a normal parameters object: the request,
     # params and arguments. The tool validates its own parameters at depth 64.
@@ -203,10 +213,7 @@ def main_stdio() -> None:
         try:
             request = _decode_request(line)
         except InvalidInputError as exc:
-            code = -32600 if exc.details.get("reason") == "object" else -32700
-            serialized = json.dumps(
-                _rpc_error(code, "Invalid Request" if code == -32600 else "Parse error")
-            )
+            serialized = json.dumps(_decode_error_response(exc))
         else:
             try:
                 response = _handle_request(server, request)
