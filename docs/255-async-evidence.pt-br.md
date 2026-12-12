@@ -123,15 +123,29 @@ Ruff e mypy cobrem seis módulos de produção;
 `git diff --check` verifica espaços. Contratos publicados e arquitetura estão no
 conjunto acima. Avisos de depreciação existentes não equivalem a skips.
 
-**Qualificação nativa bloqueada:** SQLite real do host é **3.50.4**. Fixtures
-unitárias existentes e a preparação explícita dos processos independentes simulam
-somente a observação de versão suportada nesse host antigo. Transações reais em
-arquivos e saídas de processo são exercitadas; isso **não** comprova SQLite nativo
->=3.51.3, durabilidade do armazenamento-alvo, provedor real, instalação limpa
-isolada ou integração entre serviços. A guarda de produção segue inalterada e
-recusa a biblioteca nativa. Evidências de containers #258/#259 são históricas,
-não reexecuções nesta entrega. Reinício do host, falta de energia, perda de
-armazenamento e HA multi-host permanecem **NÃO DEMONSTRADOS**.
+Rodada de correção (revisão RV-01/RV-02, em HEAD posterior aos números acima):
+falha comprovada antes da entrada no provedor agora libera a reserva física, com
+testes de regressão de que um comando enfileirado ainda executa depois e de que
+falha dentro da chamada ao provedor mantém a reserva. O ciclo de vida observou
+**22 aprovados**, e uma seleção focada mais ampla (os mesmos módulos mais
+executor, operações, autoridade de cancelamento e guarda) **297 aprovados** com
+duas falhas que também falham no HEAD anterior sem alteração neste ambiente
+(`test_committed_openapi_document_matches_the_app` e
+`test_provenance_and_cache_bind_input_versions_and_repeat_the_same_observations`).
+A versão de SQLite abaixo é por ambiente de interpretador (RV-02).
+
+**Qualificação nativa bloqueada:** o SQLite carregado pelo ambiente CPython
+3.12.13 usado nesta execução local é **3.50.4** (outro interpretador instalado no
+mesmo host traz versão mais nova, então é uma observação do ambiente, não um fato
+do host inteiro). Fixtures unitárias existentes e a preparação explícita dos
+processos independentes simulam somente a observação de versão suportada nesse
+ambiente. Transações reais em arquivos e saídas de processo são exercitadas;
+isso **não** comprova SQLite nativo >=3.51.3, durabilidade do armazenamento-alvo,
+provedor real, instalação limpa isolada ou integração entre serviços. A guarda
+de produção segue inalterada e recusa a biblioteca nativa. Evidências de
+containers #258/#259 são históricas, não reexecuções nesta entrega. Reinício do
+host, falta de energia, perda de armazenamento e HA multi-host permanecem
+**NÃO DEMONSTRADOS**.
 
 Sensibilidade: contagem de entradas no provedor e sentinela que recusa registry
 volátil detectam reexecução/fallback ocultos. Barreiras distinguem objetos físicos

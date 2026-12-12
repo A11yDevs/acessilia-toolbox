@@ -59,7 +59,12 @@ authorize re-execution. Started artifact writes may remain after cancellation;
 the conditional terminal decision withholds success, as required by ADR-0035.
 Exceptions do not prove upstream termination. A successful provider return is
 physical-stop evidence even if subsequent result storage fails; other uncertain
-attempts require independent evidence/reconciliation.
+attempts require independent evidence/reconciliation. A failure proven to happen
+*before* provider entry -- input preparation, sealed-binding drift, or a
+pre-entry cancellation checkpoint -- is different: the executor marks it and the
+dispatcher confirms `provider_not_entered`, releasing the physical slot instead
+of stalling acquisition permanently. A cancellation, timeout or error raised
+inside the provider call is never marked and keeps its reservation.
 
 ## Seven mandatory #735 scenarios
 
@@ -134,9 +139,24 @@ mypy cover the six affected source modules;
 `git diff --check` checks whitespace. The published-contract and architecture
 tests are included above. Existing deprecation warnings do not represent skips.
 
-**Native qualification blocked:** the actual host library is SQLite **3.50.4**.
-Existing unit fixtures, including explicit setup inside the independent test
-processes, simulate only the supported-version observation on this older host.
+Correction round (review RV-01/RV-02, at a later HEAD than the figures above): a
+failure proven to happen before provider entry now releases the physical
+reservation, with regression tests that a queued command still runs afterwards
+and that a failure raised inside the provider call keeps its reservation. The
+lifecycle suite then observed **22 passed**, and a broader focused selection
+(the same modules plus executor, operations, cancellation-authority and guard
+suites) **297 passed** with two failures that also fail on the unmodified
+previous HEAD in this environment
+(`test_committed_openapi_document_matches_the_app` and
+`test_provenance_and_cache_bind_input_versions_and_repeat_the_same_observations`).
+The SQLite version below is per interpreter environment (RV-02).
+
+**Native qualification blocked:** the SQLite library loaded by the CPython
+3.12.13 environment used for this local run is **3.50.4** (another interpreter
+installed on the same host bundles a newer one, so this is an environment
+observation, not a host-wide fact). Existing unit fixtures, including explicit
+setup inside the independent test processes, simulate only the supported-version
+observation on that environment.
 Actual file transactions/process exits are exercised, but this is **not** evidence
 of the required native SQLite >=3.51.3, target storage durability, live provider,
 isolated clean installation or cross-service integration. The production startup
