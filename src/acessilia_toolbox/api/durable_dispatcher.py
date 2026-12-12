@@ -19,7 +19,7 @@ from typing import Any, BinaryIO
 
 from acessilia_toolbox.api.blocking import run_blocking
 from acessilia_toolbox.api.durable_results import verified_artifact
-from acessilia_toolbox.api.durable_wiring import _run_and_complete
+from acessilia_toolbox.api.durable_wiring import run_and_complete
 from acessilia_toolbox.core.durable_operations import DurableOperationStore, OperationRecord
 from acessilia_toolbox.core.durable_operations_policy import validate_identifier
 from acessilia_toolbox.core.errors import (
@@ -119,7 +119,11 @@ class DurableDispatcher:
         )
 
     async def run_once(self) -> OperationRecord | None:
-        """Acquire one recoverable command; share sync ownership and physical budgets."""
+        """Acquire one recoverable command; share sync ownership and physical budgets.
+
+        Expected toolbox errors from execution are arbitrated and suppressed. Any
+        other exception propagates after its terminal commit; ``run`` survives it.
+        """
         if not self.slots.acquire(blocking=False):
             return None
         try:
@@ -164,7 +168,7 @@ class DurableDispatcher:
                 # Expected terminal/fenced errors are arbitrated by the common
                 # executor; they never grant permission to redispatch.
                 with contextlib.suppress(ToolboxError):
-                    await _run_and_complete(
+                    await run_and_complete(
                         self.durable, self.runner, work,
                         prepare_input=prepare_input,
                         parameters=work.command_payload["parameters"],
@@ -182,10 +186,14 @@ class DurableDispatcher:
             self.slots.release()
 
     async def run(self, stop: asyncio.Event, *, poll_interval_s: float = 0.1) -> None:
-        """Poll with a fixed bound; stopping drains current work without cancelling it."""
+        """Poll with a fixed bound; stopping drains current work without cancelling it.
+
+        Per-iteration failures, toolbox or not, are logged and the loop pauses
+        for ``poll_interval_s`` before polling again; only ``stop`` ends it.
+        """
         if not math.isfinite(poll_interval_s) or poll_interval_s <= 0:
             raise ConfigurationError("dispatcher poll interval must be positive and finite")
-        last_error = None
+        last_error: str | None = None
         while not stop.is_set():
             try:
                 await self.run_once()
@@ -194,5 +202,18 @@ class DurableDispatcher:
                 if exc.code != last_error:
                     LOG.warning("durable dispatcher suspended: code=%s", exc.code)
                 last_error = exc.code
+            except Exception as exc:
+                # A non-toolbox error (adapter RuntimeError, HTTP client error)
+                # has already been arbitrated by run_and_complete: the attempt
+                # is committed failed and keeps its physical reservation, so it
+                # is never redispatched. One bad provider reply must not stop
+                # the worker: log, pause for the poll interval, continue.
+                key = f"unexpected:{type(exc).__name__}"
+                if key != last_error:
+                    LOG.error(
+                        "durable dispatcher iteration failed; pausing: %s",
+                        type(exc).__name__, exc_info=exc,
+                    )
+                last_error = key
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), timeout=poll_interval_s)

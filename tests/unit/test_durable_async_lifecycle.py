@@ -566,28 +566,70 @@ def test_unmarked_executor_failure_keeps_the_physical_reservation(
 ):
     # The negative direction of RV-01: without positive pre-entry evidence a
     # client-side error never proves that remote computation stopped (AR-03),
-    # so the reservation stays charged.
+    # so the reservation stays charged. The adapter's own execution call fails,
+    # so the real executor guard runs and must leave the error unmarked.
     dispatcher, _, _, artifacts = slice_
     asyncio.run(submit(dispatcher, artifacts))
-    entered, release = threading.Event(), threading.Event()
+    adapter_class = dispatcher.runner._adapter_factory
+    original = adapter_class.execute
 
-    def interrupted(*args, **kwargs):
-        entered.set()
-        assert release.wait(5)
+    def interrupted(self, *args, **kwargs):
+        original(self, *args, **kwargs)  # records actual provider entry
         raise ProviderUnavailableError("provider call interrupted")
 
-    monkeypatch.setattr(dispatcher.runner, "execute", interrupted)
+    monkeypatch.setattr(adapter_class, "execute", interrupted)
 
-    async def run():
-        work = asyncio.create_task(dispatcher.run_once())
-        assert await asyncio.to_thread(entered.wait, 3)
-        release.set()
-        return await work
-
-    record = asyncio.run(run())
+    record = asyncio.run(dispatcher.run_once())
+    assert calls(tmp_path) == ["called"]
     assert record.state == "failed"
     assert record.physical_execution == "possibly_active"
     assert dispatcher.durable.count_physical_slots_in_use().total_occupied == 1
+
+
+def test_worker_loop_survives_a_non_toolbox_provider_error(
+    slice_, tmp_path, monkeypatch, caplog,
+):
+    # A raw adapter exception (not a ToolboxError) is committed failed, keeps
+    # its reservation and propagates from run_once; the loop must log it and
+    # keep polling instead of dying on one bad provider reply.
+    dispatcher, _, _, artifacts = slice_
+    asyncio.run(submit(dispatcher, artifacts))
+    adapter_class = dispatcher.runner._adapter_factory
+    original = adapter_class.execute
+    polled = threading.Event()
+
+    def broken(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        raise RuntimeError("malformed provider reply")
+
+    monkeypatch.setattr(adapter_class, "execute", broken)
+    real_run_once = dispatcher.run_once
+    iterations = 0
+
+    async def counting_run_once():
+        nonlocal iterations
+        iterations += 1
+        if iterations >= 3:
+            polled.set()
+        return await real_run_once()
+
+    monkeypatch.setattr(dispatcher, "run_once", counting_run_once)
+
+    async def run():
+        stop = asyncio.Event()
+        work = asyncio.create_task(dispatcher.run(stop, poll_interval_s=0.01))
+        assert await asyncio.to_thread(polled.wait, 3)
+        assert not work.done()
+        stop.set()
+        await asyncio.wait_for(work, 3)
+
+    with caplog.at_level("ERROR", logger="acessilia_toolbox.api.durable_dispatcher"):
+        asyncio.run(run())
+    assert calls(tmp_path) == ["called"]
+    record = dispatcher.durable.get_operation(OPERATION, task_id=TASK)
+    assert record.state == "failed" and record.physical_execution == "possibly_active"
+    failures = [r for r in caplog.records if "iteration failed" in r.getMessage()]
+    assert len(failures) == 1 and failures[0].exc_info[0] is RuntimeError
 
 
 def test_renewal_covers_reference_publication_and_graceful_stop(slice_, monkeypatch):

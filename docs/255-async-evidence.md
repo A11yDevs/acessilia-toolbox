@@ -63,7 +63,9 @@ attempts require independent evidence/reconciliation. A failure proven to happen
 *before* provider entry (input preparation, sealed-binding drift, or a pre-entry
 cancellation checkpoint) is different: the executor marks it and the dispatcher
 confirms `provider_not_entered`, releasing the physical slot instead of stalling
-acquisition permanently. A cancellation, timeout or error raised
+acquisition permanently. This proves that no execution call started, not that no
+request reached the provider: pre-entry adapter hooks (request validation,
+reported-version probes) may contact a live endpoint. A cancellation, timeout or error raised
 inside the provider call is never marked and keeps its reservation.
 
 ## Seven mandatory #735 scenarios

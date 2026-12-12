@@ -63,7 +63,10 @@ exigem evidência independente/reconciliação. Falha comprovada *antes* da entr
 no provedor (preparação da entrada, divergência do binding selado ou ponto de
 cancelamento pré-entrada) é distinta: o executor a marca e o dispatcher confirma
 `provider_not_entered`, liberando a vaga física em vez de parar a aquisição
-permanentemente. Cancelamento, timeout ou erro levantado dentro da chamada ao
+permanentemente. Isso comprova que nenhuma chamada de execução foi iniciada, não
+que nenhuma requisição chegou ao provedor: hooks do adaptador anteriores à entrada
+(validação da requisição, sondagem de versão reportada) podem contatar um endpoint
+ativo. Cancelamento, timeout ou erro levantado dentro da chamada ao
 provedor nunca é marcado e mantém a reserva.
 
 ## Sete cenários obrigatórios da #735

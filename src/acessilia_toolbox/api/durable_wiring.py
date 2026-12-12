@@ -134,6 +134,13 @@ class _DurableCancelProxy:
     this pilot's bounded checkpoint count per execution, that trade-off is
     acceptable and keeps cancellation observation strictly consistent with
     the authoritative durable record instead of a second, driftable copy.
+
+    Clock: the store has no injected clock; each mutation takes an optional
+    ``now`` that defaults to ``time.time()``. The executor checkpoint has no
+    way to pass one, so the lease comparison here uses that same default wall
+    clock. A caller passing an explicit ``now`` to store methods (tests,
+    simulated time) is not mirrored here; the store's own fenced
+    ``complete_attempt`` remains the authoritative lease check either way.
     """
 
     def __init__(self, durable: DurableOperationStore, acquired: AcquiredWork) -> None:
@@ -232,7 +239,7 @@ async def _await_durable_terminal(
         await asyncio.sleep(poll_interval_s)
 
 
-async def _run_and_complete(
+async def run_and_complete(
     durable: DurableOperationStore,
     runner: CapabilityExecutor,
     acquired: AcquiredWork,
@@ -352,8 +359,10 @@ async def _run_and_complete(
             ):
                 # Either the failure happened while preparing the input (the
                 # executor was never called), or the executor proved it happened
-                # before its provider call. There is then no upstream
-                # computation to be uncertain about, so this is the only
+                # before its provider execution call. Pre-entry adapter hooks
+                # (request validation, version probes) may have contacted the
+                # provider, but no execution call was started, so there is no
+                # execution to be uncertain about and this is the only
                 # exceptional path allowed to release the physical reservation;
                 # a cancellation or timeout raised inside the provider call
                 # never reaches it.
@@ -362,8 +371,8 @@ async def _run_and_complete(
                     attempt_id=acquired.attempt_id,
                     evidence_kind="provider_not_entered",
                     evidence_detail=(
-                        "execution failed before provider entry; "
-                        "no upstream call was started"
+                        "execution failed before the provider execution call; "
+                        "no execution call was started"
                     ),
                 )
         finally:
@@ -485,7 +494,7 @@ async def admit_and_run(
                 expected_authority_id=expected_authority_id,
                 runner=runner,
             )
-        return await _run_and_complete(
+        return await run_and_complete(
             durable,
             runner,
             acquired,

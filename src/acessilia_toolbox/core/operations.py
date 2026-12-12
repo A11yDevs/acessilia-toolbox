@@ -535,10 +535,10 @@ PROVIDER_NOT_ENTERED_ATTR = "provider_not_entered"
 
 
 def mark_provider_not_entered(exc: BaseException) -> None:
-    """Record that ``exc`` was raised before any provider call started.
+    """Record that ``exc`` was raised before the provider execution call started.
 
     The executor marks its own pre-provider boundaries, so a caller arbitrating
-    the failure can distinguish "nothing started upstream" from "outcome
+    the failure can distinguish "no execution call started" from "outcome
     unknown" without parsing exception types or messages. Only the exception
     instance is marked; its type, message and details are preserved. A caller
     that re-raises a provider's own exception verbatim must not mark it.
@@ -553,7 +553,7 @@ def mark_provider_not_entered(exc: BaseException) -> None:
 
 
 def may_have_entered_provider(exc: BaseException) -> bool:
-    """Whether an upstream call may have started for this failure (conservative).
+    """Whether a provider execution call may have started for this failure (conservative).
 
     Returns ``False`` only with positive evidence: the executor marked the
     exception before provider entry. Any other exception -- including a

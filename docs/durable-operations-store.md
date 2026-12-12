@@ -89,7 +89,9 @@ Each worker acquisition increments `ownership_generation` (fencing token) and re
   One exception is proven, not assumed: when the executor fails before invoking the
   provider (manifest or input validation, output-contract preparation, cache-key
   preparation, a cancellation checkpoint), it marks the error as pre-entry and the
-  caller confirms `provider_not_entered`, because no upstream work could have started.
+  caller confirms `provider_not_entered`, because no execution call was started. Adapter
+  hooks run before that point (request validation, reported-version probes) may still
+  contact a live endpoint; the evidence covers execution, not every provider request.
   A cancellation, timeout or error raised inside the provider call is never marked and
   keeps its reservation. A local supervisor may confirm its own joined computation,
   without generalizing that evidence to independent HTTP providers. Live artifacts and

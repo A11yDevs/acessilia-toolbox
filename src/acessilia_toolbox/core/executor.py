@@ -99,9 +99,12 @@ class CapabilityExecutor:
     ) -> CapabilityResult:
         # Everything in this guard happens before any provider call: the
         # manifest, input and cache preparation, the cache read and the final
-        # cancellation checkpoint. A failure proven here started no upstream
-        # work, so the durable caller can confirm termination instead of
-        # charging a physical slot forever. The provider call itself is
+        # cancellation checkpoint. A failure proven here started no provider
+        # execution call, so the durable caller can confirm that no execution
+        # is running instead of charging a physical slot forever. This is not
+        # a claim that nothing reached the provider: adapter hooks run here
+        # (request validation, reported-version probes) may contact a live
+        # endpoint, but they start no execution. The provider call itself is
         # outside the guard: from there on an exception never proves remote
         # termination, and the error keeps its original type and message.
         try:
