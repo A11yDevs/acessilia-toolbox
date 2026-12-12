@@ -60,10 +60,10 @@ the conditional terminal decision withholds success, as required by ADR-0035.
 Exceptions do not prove upstream termination. A successful provider return is
 physical-stop evidence even if subsequent result storage fails; other uncertain
 attempts require independent evidence/reconciliation. A failure proven to happen
-*before* provider entry -- input preparation, sealed-binding drift, or a
-pre-entry cancellation checkpoint -- is different: the executor marks it and the
-dispatcher confirms `provider_not_entered`, releasing the physical slot instead
-of stalling acquisition permanently. A cancellation, timeout or error raised
+*before* provider entry (input preparation, sealed-binding drift, or a pre-entry
+cancellation checkpoint) is different: the executor marks it and the dispatcher
+confirms `provider_not_entered`, releasing the physical slot instead of stalling
+acquisition permanently. A cancellation, timeout or error raised
 inside the provider call is never marked and keeps its reservation.
 
 ## Seven mandatory #735 scenarios
