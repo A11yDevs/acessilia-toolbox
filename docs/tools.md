@@ -152,6 +152,58 @@ or overridden per request via the `table_mode` parameter. Setting
 `pipeline: vlm` (optionally with `vlm_engine`) switches docling-serve to
 the Granite Vision backend.
 
+## Table normalization (`document.table.normalize`)
+
+Deterministic table evidence composed in process by the `docstruct-tables`
+provider (`1.0.0+`). It never replaces a table or decides a review
+(A11yDevs/acessilia#1135). Two versions are published; the full contract is in
+[table-normalize.md](table-normalize.md).
+
+``` text
+document.table.normalize : table text/AST -> garble assessment, backfilled AST,
+                           normalized AST or reread metrics (one operation per request)
+```
+
+Both versions carry the same four operations, discriminated by `operation`:
+`assess_garble`, `backfill_from_text`, `normalize_structured` and
+`compare_reread`. A request and its result name their version in `contract`
+(`table-normalize@1` or `table-normalize@2`); a client that names no version
+receives the latest one, `@2`.
+
+| Version | Status | Request / result | What it adds |
+|---|---|---|---|
+| [`@1`](table-normalize.md) | published, stable, unchanged | `table-normalize-request@1` / `table-normalize-result@1` | The original contract. |
+| [`@2`](table-normalize.md#version-2) | published, latest | `table-normalize-request@2` / `table-normalize-result@2` | The complete span extent of the logical grid, and the `assess_garble` batch ceiling. |
+
+Limits shared by both versions: 500 tables per `assess_garble` request,
+100,000 logical grid cells per table (rows times columns of the normalized
+grid, in every operation), 1,000 summed `colspan` per row, `rowspan`/`colspan`
+10,000/1,000, an 8 MiB request and a 30 s execution budget.
+
+`@2` adds one limit, scoped to `assess_garble`:
+
+- **100,000 materialized AST cells per batch (provisional).** It counts the
+  explicit cell records a request carries in `header`, `body` or `footer` of a
+  `table_ast`, not the grid positions implied only by spans. A batch over it is
+  one `400 invalid_input` with `details.reason =
+  "batch_materialized_cells_exceeded"`, `details.max_materialized_cells` and
+  `details.materialized_cells`; no table is assessed and no result is partial.
+  The ceiling is aggregate: many small tables can exceed it together while each
+  stays far below the per-table grid limit. The 100,000 value is provisional
+  because the host factor is not calibrated and the representative D12
+  measurement is still outstanding.
+- The per-table logical grid is the complete span extent: virtual rows a
+  trailing `rowspan` implies after the last supplied row of a section, and
+  empty rows covered by a span, also count. A sparse table `@1` accepted can
+  therefore be over the limit in `@2`.
+
+`backfill_from_text`, `normalize_structured` and `compare_reread` are not
+covered by the batch ceiling; they keep their behavior. The maintainer
+disposition is recorded in
+[A11yDevs/acessilia#1135 comment 7629816965](https://github.com/A11yDevs/acessilia/issues/1135#issuecomment-7629816965),
+and the delivery in
+[acessilia-toolbox PR #316](https://github.com/A11yDevs/acessilia-toolbox/pull/316).
+
 ## Music (optical music recognition)
 
 ``` text
