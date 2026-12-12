@@ -21,7 +21,7 @@ from acessilia_toolbox.core.artifact import (
 from acessilia_toolbox.core.cache_observed_fields import (
     apply as apply_cache_observed_fields,
 )
-from acessilia_toolbox.core.capability import CapabilityRegistry
+from acessilia_toolbox.core.capability import CapabilityManifest, CapabilityRegistry
 from acessilia_toolbox.core.dispatch import AdapterFactory, invoke_provider, resolve_provider
 from acessilia_toolbox.core.errors import (
     ConfigurationError,
@@ -33,10 +33,18 @@ from acessilia_toolbox.core.execution_cache import read_cached, write_cached
 from acessilia_toolbox.core.execution_input import prepare_execution_input
 from acessilia_toolbox.core.input_memory import check_in_memory_size, read_in_memory
 from acessilia_toolbox.core.loggers import EXECUTOR_LOGGER
-from acessilia_toolbox.core.operations import CancellableOperation, ensure_not_cancelled
+from acessilia_toolbox.core.operations import (
+    CancellableOperation,
+    ensure_not_cancelled,
+    mark_provider_not_entered,
+)
 from acessilia_toolbox.core.output_validation import OutputValidator
 from acessilia_toolbox.core.pre_cache_validation import validate_before_cache
-from acessilia_toolbox.core.provider import PreCacheValidatingAdapter, ProviderRegistry
+from acessilia_toolbox.core.provider import (
+    PreCacheValidatingAdapter,
+    ProviderDescriptor,
+    ProviderRegistry,
+)
 from acessilia_toolbox.core.request_validation import validate_input
 from acessilia_toolbox.core.result_builder import CapabilityResult, build_result
 from acessilia_toolbox.core.version_constraints import (
@@ -68,6 +76,13 @@ class CapabilityExecutor:
             output_validation if output_validation is not None else OutputValidator()
         )
 
+    def operation_binding(
+        self, capability_id: str, capability_version: int, provider_id: str
+    ) -> tuple[CapabilityManifest, ProviderDescriptor]:
+        """Resolve explicit durable bindings against this executor's actual configuration."""
+        manifest = self._capabilities.get(capability_id, capability_version)
+        return manifest, self._providers.resolve(manifest.id, provider_id)
+
     def execute(
         self,
         capability_id: str,
@@ -82,70 +97,84 @@ class CapabilityExecutor:
         no_cache: bool = False,
         operation: CancellableOperation | None = None,
     ) -> CapabilityResult:
-        ensure_not_cancelled(operation)
-        manifest = self._capabilities.get(capability_id, capability_version)
-        validate_input(manifest, payload, filename, media_type)
-
-        if manifest.output.by_reference:
-            # Fail before the provider runs: its output could not be kept anyway.
-            self._require_store()
-
-        dispatch = resolve_provider(
-            self._providers, self._adapter_factory, manifest.id, provider_id
-        )
+        # Everything in this guard happens before any provider call: the
+        # manifest, input and cache preparation, the cache read and the final
+        # cancellation checkpoint. A failure proven here started no provider
+        # execution call, so the durable caller can confirm that no execution
+        # is running instead of charging a physical slot forever. This is not
+        # a claim that nothing reached the provider: adapter hooks run here
+        # (request validation, reported-version probes) may contact a live
+        # endpoint, but they start no execution. The provider call itself is
+        # outside the guard: from there on an exception never proves remote
+        # termination, and the error keeps its original type and message.
         try:
-            self.output_validation.prepare(manifest, dispatch.descriptor.id)
-        except ConfigurationError:
             ensure_not_cancelled(operation)
-            raise
-        ensure_not_cancelled(operation)
-        # Before any cache access: a hit must not outlive the request contract.
-        payload, validated = validate_before_cache(
-            dispatch,
-            manifest,
-            payload,
-            media_type=media_type,
-            parameters=parameters,
-            operation=operation,
-            filename=filename,
-        )
-        prepared = prepare_execution_input(
-            payload,
-            manifest=manifest,
-            dispatch=dispatch,
-            providers=self._providers,
-            adapter_factory=self._adapter_factory,
-            filename=filename,
-            media_type=media_type,
-            parameters=parameters,
-            language=language,
-        )
+            manifest = self._capabilities.get(capability_id, capability_version)
+            validate_input(manifest, payload, filename, media_type)
 
-        if manifest.execution.cacheable and not no_cache and prepared.cache_eligible:
-            cached = read_cached(
-                self._cache,
-                prepared.cache_key,
-                store=self._store,
-                allow_inline_json=not manifest.output.by_reference,
-                manifest=manifest,
-                descriptor=dispatch.descriptor,
-                expected_version=prepared.queried_version,
-                expected_model_versions=prepared.versions,
-                enforce_version_match=(
-                    prepared.uses_reported_probe or prepared.version_trust == "fixed"
-                ),
-                validate_document=lambda result: self.output_validation.check(
-                    manifest, dispatch.descriptor.id, result.document, source="cache",
-                    operation=operation,
-                ).document,
+            if manifest.output.by_reference:
+                # Fail before the provider runs: its output could not be kept anyway.
+                self._require_store()
+
+            dispatch = resolve_provider(
+                self._providers, self._adapter_factory, manifest.id, provider_id
             )
-            if cached is not None:
+            try:
+                self.output_validation.prepare(manifest, dispatch.descriptor.id)
+            except ConfigurationError:
                 ensure_not_cancelled(operation)
-                # Members only the cache can answer (a hit, a served mode) are
-                # recorded in the stored document the adapter declares them for.
-                return apply_cache_observed_fields(dispatch.adapter, manifest, cached)
+                raise
+            ensure_not_cancelled(operation)
+            # Before any cache access: a hit must not outlive the request contract.
+            payload, validated = validate_before_cache(
+                dispatch,
+                manifest,
+                payload,
+                media_type=media_type,
+                parameters=parameters,
+                operation=operation,
+                filename=filename,
+            )
+            prepared = prepare_execution_input(
+                payload,
+                manifest=manifest,
+                dispatch=dispatch,
+                providers=self._providers,
+                adapter_factory=self._adapter_factory,
+                filename=filename,
+                media_type=media_type,
+                parameters=parameters,
+                language=language,
+            )
 
-        ensure_not_cancelled(operation)
+            if manifest.execution.cacheable and not no_cache and prepared.cache_eligible:
+                cached = read_cached(
+                    self._cache,
+                    prepared.cache_key,
+                    store=self._store,
+                    allow_inline_json=not manifest.output.by_reference,
+                    manifest=manifest,
+                    descriptor=dispatch.descriptor,
+                    expected_version=prepared.queried_version,
+                    expected_model_versions=prepared.versions,
+                    enforce_version_match=(
+                        prepared.uses_reported_probe or prepared.version_trust == "fixed"
+                    ),
+                    validate_document=lambda result: self.output_validation.check(
+                        manifest, dispatch.descriptor.id, result.document, source="cache",
+                        operation=operation,
+                    ).document,
+                )
+                if cached is not None:
+                    ensure_not_cancelled(operation)
+                    # Members only the cache can answer (a hit, a served mode) are
+                    # recorded in the stored document the adapter declares them for.
+                    return apply_cache_observed_fields(dispatch.adapter, manifest, cached)
+
+            ensure_not_cancelled(operation)
+        except Exception as exc:
+            mark_provider_not_entered(exc)
+            raise
         if validated is None:
             extraction = invoke_provider(
                 dispatch,

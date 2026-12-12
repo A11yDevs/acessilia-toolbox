@@ -26,7 +26,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -279,6 +279,7 @@ class AcquiredWork:
     capability_version: int
     provider_id: str
     command_payload: dict[str, Any]
+    contract_binding: dict[str, Any]
     provider_binding: dict[str, Any]
     ownership_generation: int
     execution_attempt_number: int
@@ -1372,6 +1373,9 @@ class DurableOperationStore:
         lease_ttl_s: float = 30.0,
         upstream_deadline_s: float = 120.0,
         max_physical_concurrency: int = 4,
+        capability_id: str | None = None,
+        capability_version: int | None = None,
+        recoverable_input_only: bool = False,
         now: float | None = None,
     ) -> AcquiredWork | None:
         """Directly acquire the oldest eligible queued operation without a broker (DO-01).
@@ -1379,6 +1383,8 @@ class DurableOperationStore:
         Re-verifies the SQLite >= 3.51.3 runtime guard, respects conservative DO-03
         physical capacity (ACTIVE + POSSIBLY_ACTIVE), suppresses cancelled operations,
         and atomically increments ``ownership_generation`` for fencing.
+        Optional selectors leave unsupported capability/version and request-owned
+        upload commands queued for their compatible executor, without claiming them.
         """
         require_supported_sqlite_version()
         authority_id = self._ensure_initialized()
@@ -1408,10 +1414,16 @@ class DurableOperationStore:
                 WHERE authority_id = ?
                   AND state = 'queued'
                   AND cancel_requested_at IS NULL
+                  AND (? IS NULL OR capability_id = ?)
+                  AND (? IS NULL OR capability_version = ?)
+                  AND (? = 0 OR json_type(contract_binding_json, '$.uploaded_input') IS NULL)
                 ORDER BY admitted_at ASC, operation_id ASC
                 LIMIT 1
                 """,
-                (authority_id,),
+                (
+                    authority_id, capability_id, capability_id,
+                    capability_version, capability_version, int(recoverable_input_only),
+                ),
             ).fetchone()
             if candidate is None:
                 return None
@@ -1488,6 +1500,7 @@ class DurableOperationStore:
             capability_version=int(candidate["capability_version"]),
             provider_id=str(candidate["provider_id"]),
             command_payload=json.loads(candidate["command_payload_json"]),
+            contract_binding=json.loads(candidate["contract_binding_json"]),
             provider_binding=json.loads(candidate["provider_binding_json"]),
             ownership_generation=new_gen,
             execution_attempt_number=new_attempt_num,
@@ -1633,6 +1646,7 @@ class DurableOperationStore:
             capability_version=int(candidate["capability_version"]),
             provider_id=str(candidate["provider_id"]),
             command_payload=json.loads(candidate["command_payload_json"]),
+            contract_binding=json.loads(candidate["contract_binding_json"]),
             provider_binding=json.loads(candidate["provider_binding_json"]),
             ownership_generation=new_gen,
             execution_attempt_number=new_attempt_num,
@@ -1743,6 +1757,7 @@ class DurableOperationStore:
         outcome: TerminalOperationState,
         result_inline: Mapping[str, Any] | None = None,
         result_artifact_id: str | None = None,
+        output_artifact_ids: Sequence[str] = (),
         error: Mapping[str, Any] | None = None,
         provenance: Mapping[str, Any] | None = None,
         now: float | None = None,
@@ -1750,8 +1765,9 @@ class DurableOperationStore:
         """Fenced conditional terminal arbitration (ADR-0035 + DO-06).
 
         Rejects any worker whose ``ownership_generation`` or ``worker_id`` no longer
-        owns the ``running`` operation with ``StaleOwnershipError`` without mutating
-        the operational record. If ``cancel_requested`` was persisted prior to terminal
+        owns the ``running`` operation, or whose lease expired, with
+        ``StaleOwnershipError`` without mutating the operational record.
+        If ``cancel_requested`` was persisted prior to terminal
         commit, cancellation wins and no successful output payload is retained.
 
         This arbitrates the logical outcome ONLY. Returning/raising from an HTTP
@@ -1768,6 +1784,8 @@ class DurableOperationStore:
         adapter must independently verify the referenced artifact's existence and
         retention protection (e.g. via its own artifact store) BEFORE invoking
         ``complete_attempt``, entirely outside this short write transaction.
+        ``output_artifact_ids`` protects the verified envelope's referenced outputs
+        atomically with its terminal decision, for the same result recovery horizon.
         """
         authority_id = self._ensure_initialized()
         op_id = validate_identifier(operation_id, "operation_id")
@@ -1778,6 +1796,9 @@ class DurableOperationStore:
         canonical_out_artifact = (
             canonical_artifact_id(result_artifact_id) if result_artifact_id is not None else None
         )
+        protected_outputs = {canonical_artifact_id(value) for value in output_artifact_ids}
+        if canonical_out_artifact is not None:
+            protected_outputs.add(canonical_out_artifact)
         serialized_inline: str | None = None
         if outcome == "finished" and result_inline is not None:
             serialized_inline = canonical_json(dict(result_inline), allow_nan=False)
@@ -1813,6 +1834,8 @@ class DurableOperationStore:
                 row["state"] != "running"
                 or int(row["ownership_generation"]) != ownership_generation
                 or row["current_worker_id"] != bound_worker_id
+                or row["lease_expires_at"] is None
+                or float(row["lease_expires_at"]) <= ts
             ):
                 self._metrics.record_stale_completion_rejected()
                 raise StaleOwnershipError(
@@ -1947,14 +1970,17 @@ class DurableOperationStore:
                 if effective_outcome == "finished"
                 else ts + self.config.retention.artifact_grace_s
             )
-            if effective_outcome == "finished" and stored_artifact is not None:
-                cur.execute(
+            if effective_outcome == "finished":
+                cur.executemany(
                     """
                     INSERT OR REPLACE INTO operation_artifacts (
                         authority_id, operation_id, artifact_id, role, protected_until
                     ) VALUES (?, ?, ?, 'output', ?)
                     """,
-                    (authority_id, op_id, stored_artifact, artifact_protected_until),
+                    [
+                        (authority_id, op_id, artifact_id, artifact_protected_until)
+                        for artifact_id in sorted(protected_outputs)
+                    ],
                 )
             cur.execute(
                 """

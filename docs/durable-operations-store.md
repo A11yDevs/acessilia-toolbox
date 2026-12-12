@@ -86,14 +86,22 @@ Each worker acquisition increments `ownership_generation` (fencing token) and re
   A remote timeout, lost connection, other executor exception or client-process exit is
   not proof that the provider stopped. REST confirms completion separately after an actual
   successful synchronous result; exceptional paths remain charged until explicit evidence.
-  A local supervisor may confirm its own joined computation, without generalizing that
-  evidence to independent HTTP providers. Live artifacts and terminal markers remain
-  protected while the physical reservation is unresolved.
+  One exception is proven, not assumed: when the executor fails before invoking the
+  provider (manifest or input validation, output-contract preparation, cache-key
+  preparation, a cancellation checkpoint), it marks the error as pre-entry and the
+  caller confirms `provider_not_entered`, because no execution call was started. Adapter
+  hooks run before that point (request validation, reported-version probes) may still
+  contact a live endpoint; the evidence covers execution, not every provider request.
+  A cancellation, timeout or error raised inside the provider call is never marked and
+  keeps its reservation. A local supervisor may confirm its own joined computation,
+  without generalizing that evidence to independent HTTP providers. Live artifacts and
+  terminal markers remain protected while the physical reservation is unresolved.
 - **Verifiable evidence required:** A `POSSIBLY_ACTIVE` attempt transitions to
   `CONFIRMED_STOPPED` (releasing its slot and changing `physical_execution` to `drained`)
   ONLY through `confirm_attempt_terminated()` or `confirm_worker_terminated()` carrying a
   valid `evidence_kind` (`worker_exit_confirmed`, `provider_termination_confirmed`,
-  `worker_returned_after_fence`, or `operator_reconciled`) and non-empty `evidence_detail`.
+  `provider_not_entered`, `worker_returned_after_fence`, or `operator_reconciled`) and
+  non-empty `evidence_detail`.
 
 REST applies `TOOLBOX_MAX_CONCURRENT_EXECUTIONS` to durable acquisition as well as its
 local request semaphore. Releasing a drained HTTP request's local slot does not free its
@@ -264,9 +272,12 @@ blocking work and lease renewal have drained.
 
 Query/poll reconciliation moves expired ownership to conservative recovery. Cancellation
 survives restart and suppresses reacquisition; possibly active work continues consuming
-capacity until explicit physical termination evidence is supplied. This synchronous pilot
-has no standalone background dispatcher: a queued operation requires an identical request
-to execute, and an orphaned attempt requires reconciliation/evidence before safe retry.
+capacity until explicit physical termination evidence is supplied. The public application
+does not start a dispatcher automatically. The opt-in internal `DurableDispatcher` handles
+recoverable `math.recognize@1` commands without a waiting request; its host must explicitly
+construct, run and drain it. Without that host, queued work still requires an identical
+request. Orphaned attempts require reconciliation and physical-termination evidence before
+safe retry. See the [internal async evidence and limits](255-async-evidence.md).
 Named `POST /v1/artifacts` uploads are refused before admission when the durable
 store is enabled, rather than creating an independent volatile operation. Upload input
 without operation headers, then use its immutable artifact reference for identified
@@ -282,11 +293,13 @@ while completed/in-flight shared artifact/cache writes may remain. Authority los
 ownership stops cooperative publication. Legacy identified sync conflicts stay
 `400 invalid_input`; the explicitly negotiated candidate profile returns `409 operation_conflict`.
 
-Current limits: REST replay supports inline retained results, not store results delivered
-only by reference; the store's inline result cap remains 64 KiB. There is no independent
+REST replay supports inline results and verified references to the unchanged execution
+envelope; the store's inline result cap remains 64 KiB. There is no independent
 preparation/joiner concurrency budget on this pilot path. Retention maintenance is explicit
-(`prune_retention`), not a new background service. Full async dispatch, provider qualification,
-consumer integration and post-window late-ID prevention remain separate work.
+(`prune_retention`), not a new background service. Public async submission, provider
+qualification and consumer integration remain separate work. Post-window server-side
+late-ID prevention is deferred by the ratified policy; consumers must prohibit replay
+after expiry, including after marker deletion.
 
 ## 8. Evidence and qualification boundary
 

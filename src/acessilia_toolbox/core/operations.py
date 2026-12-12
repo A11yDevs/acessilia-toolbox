@@ -528,6 +528,42 @@ def ensure_not_cancelled(operation: CancellableOperation | None) -> None:
         )
 
 
+#: Attribute set on an exception raised *before* the capability provider was
+#: invoked. It lives on the exception instance, never in ``details``, so it is
+#: not persisted in an error snapshot or replayed to a consumer.
+PROVIDER_NOT_ENTERED_ATTR = "provider_not_entered"
+
+
+def mark_provider_not_entered(exc: BaseException) -> None:
+    """Record that ``exc`` was raised before the provider execution call started.
+
+    The executor marks its own pre-provider boundaries, so a caller arbitrating
+    the failure can distinguish "no execution call started" from "outcome
+    unknown" without parsing exception types or messages. Only the exception
+    instance is marked; its type, message and details are preserved. A caller
+    that re-raises a provider's own exception verbatim must not mark it.
+    """
+    try:
+        setattr(exc, PROVIDER_NOT_ENTERED_ATTR, True)
+    except AttributeError:
+        # An exception class with __slots__ and no __dict__ cannot carry the
+        # marker. Not marking is always safe: the caller keeps the
+        # conservative reservation instead of releasing it.
+        return
+
+
+def may_have_entered_provider(exc: BaseException) -> bool:
+    """Whether a provider execution call may have started for this failure (conservative).
+
+    Returns ``False`` only with positive evidence: the executor marked the
+    exception before provider entry. Any other exception -- including a
+    cancellation raised inside the provider call -- keeps physical capacity
+    charged, because a client-side error never proves that remote computation
+    stopped.
+    """
+    return getattr(exc, PROVIDER_NOT_ENTERED_ATTR, False) is not True
+
+
 def _validated(value: str | None, name: str) -> str:
     if value is None or not value:
         raise InvalidInputError(f"{name} is required with operation headers")
@@ -542,4 +578,6 @@ __all__ = [
     "OperationRegistry",
     "OperationState",
     "ensure_not_cancelled",
+    "mark_provider_not_entered",
+    "may_have_entered_provider",
 ]
