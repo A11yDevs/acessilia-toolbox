@@ -169,6 +169,130 @@ class TestSyntheticRowsAreUntouched:
         assert len(harness.request_bytes(tables)) <= 40_000
 
 
+class TestVersionTwo:
+    """``--version`` selects the published version, and the same rows are built.
+
+    Version 2 adds the ``assess_garble`` batch ceiling over materialized AST
+    cells. What these cases pin is that the harness keeps the version-1 row
+    construction (a byte ceiling, nothing trimmed), carries the selected
+    contract in the request and times the selected entrypoint, so a version-2
+    run is comparable with the published version-1 figures.
+    """
+
+    def test_the_default_is_version_one(self, harness):
+        assert harness.CONTRACTS[1] == "table-normalize@1"
+        assert harness.service_form(1)["version"] == "1"
+
+    def test_the_request_carries_the_selected_contract(self, harness):
+        tables = harness.fitting(harness.SHAPES["span-grid"], 40_000)
+
+        one = json.loads(harness.request_bytes(tables))
+        two = json.loads(harness.request_bytes(tables, 2))
+
+        assert one["contract"] == "table-normalize@1"
+        assert two["contract"] == "table-normalize@2"
+        # Same tables, same operation: only the contract differs.
+        assert one["tables"] == two["tables"]
+        assert one["operation"] == two["operation"] == "assess_garble"
+
+    def test_the_version_two_request_parses_with_the_version_two_adapter(self, harness):
+        from acessilia_toolbox.operations.docstruct_envelope import parse_envelope
+
+        tables = harness.fitting(harness.SHAPES["span-grid"], 40_000)
+
+        parse_envelope(
+            harness.request_bytes(tables, 2),
+            harness.request_adapter(2),
+            "table-normalize",
+        )
+
+    def test_a_capability_version_outside_the_published_ones_is_refused(
+        self, harness, monkeypatch, capsys
+    ):
+        monkeypatch.setattr(
+            sys, "argv", ["measure_batch_ceiling.py", "--version", "3", "--dry-run"]
+        )
+
+        with pytest.raises(SystemExit) as failure:
+            asyncio.run(harness.main())
+
+        assert failure.value.code == 2
+        assert "1, 2" in capsys.readouterr().err
+
+    def test_a_dry_run_of_version_two_records_the_version(
+        self, harness, harness_environment, monkeypatch, tmp_path
+    ):
+        output = tmp_path / "run.json"
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "measure_batch_ceiling.py",
+                "--version",
+                "2",
+                "--shapes",
+                "span-grid",
+                "--ceiling",
+                "30000",
+                "--dry-run",
+                "--json",
+                str(output),
+            ],
+        )
+        monkeypatch.setattr(harness, "boundary_lines", lambda version=1: [])
+        monkeypatch.setattr(harness, "measure_operation", _not_measured)
+
+        asyncio.run(harness.main())
+
+        document = json.loads(output.read_text(encoding="utf-8"))
+        assert document["capability"] == "document.table.normalize"
+        assert document["version"] == 2
+        assert document["contract"] == "table-normalize@2"
+        assert document["materialized_ceiling"] is None
+        row = document["rows"][0]
+        assert row["request_bytes"] <= 30_000
+        assert row["samples"] == 0
+
+    def test_the_materialized_bound_builds_the_largest_request_the_ceiling_admits(self, harness):
+        shape = harness.SHAPES["dense-100k-cells"]
+
+        unbounded = harness.fitting(shape, 8 * 1024 * 1024)
+        bounded = harness.fitting(shape, 8 * 1024 * 1024, version=2, max_materialized=200_000)
+
+        # Every dense table is 100,000 materialized cells, so the bound admits two.
+        assert len(bounded) == 2
+        assert harness.materialized_cells(bounded) == 200_000
+        assert len(unbounded) > len(bounded)
+
+    def test_materialized_cells_counts_ast_cell_records_only(self, harness):
+        # A spanning cell is one record for a 100,000-cell logical grid.
+        span = {"id": "t0", "text": None, "table_ast": harness.span_ast(100, 1000)}
+        # A text-only table carries no AST record.
+        text = {"id": "t1", "text": "a|b", "table_ast": None}
+        dense = {"id": "t2", "text": None, "table_ast": harness.dense_ast(2, 3)}
+
+        assert harness.materialized_cells([span]) == 1
+        assert harness.materialized_cells([text]) == 0
+        assert harness.materialized_cells([span, text, dense]) == 7
+
+    def test_the_operation_path_times_the_selected_entrypoint(self, harness, monkeypatch):
+        from acessilia_toolbox.operations.table_normalize import run_table_normalize_v2
+
+        tables = harness.fitting(harness.SHAPES["span-grid"], 40_000)
+        payload = harness.request_bytes(tables, 2)
+        called: list[str] = []
+
+        def v2(request, raw, check_deadline):
+            called.append("v2")
+            return run_table_normalize_v2(request, raw, check_deadline)
+
+        monkeypatch.setattr(harness, "operation_runner", lambda version=1: v2)
+
+        harness.operation_path(payload, 2)
+
+        assert called == ["v2"]
+
+
 class TestCorpusIngestion:
     def test_only_table_elements_become_targets(self, harness):
         tables = harness.document_tables(_document())
@@ -533,7 +657,7 @@ class TestRemoteMode:
 
         monkeypatch.setattr(harness, "boundary_lines", lambda: [])
         monkeypatch.setattr(harness, "operation_path", _not_measured)
-        monkeypatch.setattr(harness, "remote_sample", lambda client: sample)
+        monkeypatch.setattr(harness, "remote_sample", lambda client, version=1: sample)
         # The byte-limit probe is a local contract check: a remote run must not
         # present it as the deployment's, and must not even run it.
         monkeypatch.setattr(harness, "boundary_lines", _not_measured)

@@ -1,12 +1,24 @@
-"""Measure the batch-size ceiling of ``document.table.normalize@1`` assess_garble.
+"""Measure the batch-size ceiling of ``document.table.normalize`` assess_garble.
 
 Reproducible harness for pre-implementation task D12 of the C-10 Core phase
 (A11yDevs/acessilia#1135): section 4 of ``1135-ownership-sequencing-package.md``
 points at section 5.3.1 of ``core-1135-c10-phase2-implementation-spec.md``. The
-published D12 figures (issue comment 7629450327) were produced by this script,
-so its rows and reported metrics are kept as they are: a later run must stay
-comparable with them. Nothing here is a test and no production code imports it;
-it changes no capability, schema, manifest, provider config or exported contract.
+published D12 figures (issue comment 7629450327) were produced by this script
+against version 1, so its rows and reported metrics are kept as they are: a
+later run must stay comparable with them. Nothing here is a test and no
+production code imports it; it changes no capability, schema, manifest,
+provider config or exported contract.
+
+``--version`` selects which published version of the capability is measured
+(default ``1``). Version 2 adds the ``assess_garble`` batch ceiling over
+materialized AST cells (``MAX_BATCH_MATERIALIZED_CELLS``), so a version-2 run
+answers a narrower question than the version-1 one: does a request that the
+ceiling admits still fit the 30 s budget? The rows are built exactly as before
+(the largest request under the byte ceiling) and are *not* trimmed to the batch
+ceiling, because a request the contract refuses is an outcome worth recording,
+not an input to be silently avoided. The request carries the contract of the
+selected version (``table-normalize@1`` or ``table-normalize@2``), the form
+names it, and the JSON output records it next to the mode.
 
 What is measured
 ----------------
@@ -197,8 +209,16 @@ PDF_SUFFIX = ".pdf"
 BASE_URL_ENV = "TOOLBOX_BASE_URL"
 API_KEY_ENV = "TOOLBOX_API_KEY"
 CLIENT_TIMEOUT_SECONDS = 900.0
+#: The published versions of the capability this harness can measure, and the
+#: request contract each one validates.
+CONTRACTS: dict[int, str] = {1: "table-normalize@1", 2: "table-normalize@2"}
 #: The form the Core SDK sends with the request body as the uploaded file.
 SERVICE_FORM = {"provider": PROVIDER, "version": "1", "no_cache": "True"}
+
+
+def service_form(version: int = 1) -> dict[str, str]:
+    """The multipart form fields of one request to the selected version."""
+    return {**SERVICE_FORM, "version": str(version)}
 
 
 # -- Input shapes -------------------------------------------------------------
@@ -265,11 +285,11 @@ SHAPES: dict[str, Shape] = {
 }
 
 
-def request_bytes(tables: Sequence[dict[str, Any]]) -> bytes:
+def request_bytes(tables: Sequence[dict[str, Any]], version: int = 1) -> bytes:
     """The request exactly as the Core SDK serializes it before upload."""
     return json.dumps(
         {
-            "contract": "table-normalize@1",
+            "contract": CONTRACTS[version],
             "operation": "assess_garble",
             "placeholder_text": PLACEHOLDER,
             "tables": list(tables),
@@ -279,12 +299,46 @@ def request_bytes(tables: Sequence[dict[str, Any]]) -> bytes:
     ).encode("utf-8")
 
 
-def fitting(shape: Shape, ceiling: int, cap: int = MAX_TABLES) -> list[dict[str, Any]]:
-    """The largest number of identical tables whose request stays within ``ceiling``."""
+def materialized_cells(tables: Sequence[Mapping[str, Any]]) -> int:
+    """Explicit AST cell records the request carries: the version-2 ceiling dimension.
+
+    One cell object counts once, whatever its ``rowspan`` or ``colspan``; grid
+    positions implied only by spans are not records, and a text-only table
+    contributes none. This mirrors the definition of
+    ``MAX_BATCH_MATERIALIZED_CELLS`` in the capability, and is kept local so the
+    harness also runs against the version-1 revision that produced the
+    published rows.
+    """
+    total = 0
+    for table in tables:
+        ast = table.get("table_ast")
+        if ast is None:
+            continue
+        for section in ("header", "body", "footer"):
+            for row in ast.get(section) or ():
+                total += len(row.get("cells") or ())
+    return total
+
+
+def fitting(
+    shape: Shape,
+    ceiling: int,
+    cap: int = MAX_TABLES,
+    version: int = 1,
+    max_materialized: int | None = None,
+) -> list[dict[str, Any]]:
+    """The largest number of identical tables whose request stays within ``ceiling``.
+
+    ``max_materialized`` bounds the same request by explicit AST cell records,
+    which is the dimension the version-2 batch ceiling is expressed in; it is
+    ``None`` for a version-1 run, where only the byte ceiling applies.
+    """
     tables: list[dict[str, Any]] = []
     while len(tables) < cap:
         candidate = [*tables, shape.make(len(tables))]
-        if len(request_bytes(candidate)) > ceiling:
+        if len(request_bytes(candidate, version)) > ceiling:
+            break
+        if max_materialized is not None and materialized_cells(candidate) > max_materialized:
             break
         tables = candidate
     return tables
@@ -381,17 +435,38 @@ def document_tables(document: Mapping[str, Any]) -> list[dict[str, Any]]:
     return tables
 
 
-def table_refusal(table: Mapping[str, Any]) -> str | None:
+def request_adapter(version: int = 1) -> Any:
+    """The request DTO of one published version of the capability."""
+    from acessilia_toolbox.operations.table_normalize import (
+        TableNormalizeRequestAdapter,
+        TableNormalizeV2RequestAdapter,
+    )
+
+    return TableNormalizeRequestAdapter if version == 1 else TableNormalizeV2RequestAdapter
+
+
+def operation_runner(version: int = 1) -> Any:
+    """The entrypoint of one published version: the operation path the provider runs."""
+    from acessilia_toolbox.operations.table_normalize import (
+        run_table_normalize,
+        run_table_normalize_v2,
+    )
+
+    return run_table_normalize if version == 1 else run_table_normalize_v2
+
+
+def table_refusal(table: Mapping[str, Any], version: int = 1) -> str | None:
     """Why the contract refuses a request holding this table alone, or ``None``.
 
-    The same two limits ``assess_garble`` enforces are applied here, before the
+    The same limits ``assess_garble`` enforces are applied here, before the
     run, so one oversized or malformed corpus table cannot turn every sample of
-    the row into ``invalid_input``.
+    the row into ``invalid_input``. The grid check is the version-1 one; the DTO
+    is the selected version's, so a table the selected contract refuses is
+    reported and left out.
     """
     from acessilia_toolbox.operations.docstruct_envelope import parse_envelope
     from acessilia_toolbox.operations.table_normalize import (
         MAX_GRID_CELLS,
-        TableNormalizeRequestAdapter,
         exceeds_grid_limits,
         text_grid_cells,
     )
@@ -403,7 +478,9 @@ def table_refusal(table: Mapping[str, Any]) -> str | None:
         return f"over the {MAX_GRID_CELLS} grid cells of one table"
     try:
         parse_envelope(
-            request_bytes([dict(table)]), TableNormalizeRequestAdapter, "table-normalize"
+            request_bytes([dict(table)], version),
+            request_adapter(version),
+            "table-normalize",
         )
     except Exception as error:  # a refusal is a reported outcome, not an abort
         return f"{type(error).__name__}: {str(error)[:120]}"
@@ -439,7 +516,9 @@ async def extract_tables(
     return response.json().get("document") or {}
 
 
-async def load_corpus(path: Path, provider: str, client: Any, limit: int) -> Corpus:
+async def load_corpus(
+    path: Path, provider: str, client: Any, limit: int, version: int = 1
+) -> Corpus:
     """Extract the corpus at ``path`` into at most ``limit`` usable tables."""
     documents = corpus_documents(path)
     if not documents:
@@ -454,7 +533,7 @@ async def load_corpus(path: Path, provider: str, client: Any, limit: int) -> Cor
         for table in found:
             if len(corpus.tables) >= limit:
                 break
-            refusal = table_refusal(table)
+            refusal = table_refusal(table, version)
             if refusal is not None:
                 corpus.refused.append((f"{document.name}:{table['id']}", refusal))
                 continue
@@ -557,6 +636,16 @@ def positive(value: str) -> int:
     return number
 
 
+def capability_version(value: str) -> int:
+    """A published version of the capability this harness can measure."""
+    number = int(value)
+    if number not in CONTRACTS:
+        raise argparse.ArgumentTypeError(
+            f"must be one of {', '.join(str(one) for one in CONTRACTS)}, got {number}"
+        )
+    return number
+
+
 def batch_tables(value: str) -> int:
     """A corpus table count one request can hold: at least one, at most the batch limit."""
     number = positive(value)
@@ -579,14 +668,14 @@ def describe_response(response: Any) -> str:
     return str(detail)[:160]
 
 
-def remote_sample(client: Any) -> Callable[[bytes], float]:
+def remote_sample(client: Any, version: int = 1) -> Callable[[bytes], float]:
     """One request through the deployed facade, timed as its client observes it."""
 
     def sample(payload: bytes) -> float:
         started = time.perf_counter()
         response = client.post(
             ENDPOINT,
-            data=SERVICE_FORM,
+            data=service_form(version),
             files={"file": ("request.json", payload, "application/json")},
         )
         elapsed = time.perf_counter() - started
@@ -650,17 +739,18 @@ class RowResult:
         }
 
 
-def operation_path(payload: bytes) -> float:
-    """Wall clock of what the provider runs, without the deadline aborting it."""
+def operation_path(payload: bytes, version: int = 1) -> float:
+    """Wall clock of what the provider runs, without the deadline aborting it.
+
+    The version-2 path is the version-2 entrypoint, so the batch ceiling of the
+    contract is part of what is timed; a request it refuses raises here and is
+    recorded as that row's outcome.
+    """
     from acessilia_toolbox.operations.docstruct_envelope import parse_envelope
-    from acessilia_toolbox.operations.table_normalize import (
-        TableNormalizeRequestAdapter,
-        run_table_normalize,
-    )
 
     started = time.perf_counter()
-    raw, request = parse_envelope(payload, TableNormalizeRequestAdapter, "table-normalize")
-    result = run_table_normalize(request, raw, lambda: None)
+    raw, request = parse_envelope(payload, request_adapter(version), "table-normalize")
+    result = operation_runner(version)(request, raw, lambda: None)
     result.model_dump(mode="json")
     return time.perf_counter() - started
 
@@ -690,7 +780,9 @@ def measure_operation(
         print(f"  operation round {round_number}/{rounds}: {detail}", flush=True)
 
 
-async def measure_service(row: RowResult, payload: bytes, slots: int, client: Any) -> None:
+async def measure_service(
+    row: RowResult, payload: bytes, slots: int, client: Any, version: int = 1
+) -> None:
     """One round of ``slots`` concurrent calls through the REST facade."""
 
     async def one() -> None:
@@ -698,7 +790,7 @@ async def measure_service(row: RowResult, payload: bytes, slots: int, client: An
         try:
             response = await client.post(
                 ENDPOINT,
-                data=SERVICE_FORM,
+                data=service_form(version),
                 files={"file": ("request.json", payload, "application/json")},
             )
         except Exception as error:  # the outcome is the measurement
@@ -728,16 +820,15 @@ async def measure_service(row: RowResult, payload: bytes, slots: int, client: An
         )
 
 
-def boundary_lines() -> list[dict[str, Any]]:
+def boundary_lines(version: int = 1) -> list[dict[str, Any]]:
     """Whether the request limit is enforced at 8 MiB exactly, on a valid request."""
     from acessilia_toolbox.core.errors import UploadTooLargeError
     from acessilia_toolbox.operations.docstruct_envelope import (
         MAX_REQUEST_BYTES,
         parse_envelope,
     )
-    from acessilia_toolbox.operations.table_normalize import TableNormalizeRequestAdapter
 
-    body = request_bytes(fitting(SHAPES["text-1mb"], MAX_REQUEST_BYTES))
+    body = request_bytes(fitting(SHAPES["text-1mb"], MAX_REQUEST_BYTES, version=version), version)
     padded = body + b" " * (MAX_REQUEST_BYTES - len(body))
     results: list[dict[str, Any]] = []
     for label, payload in (
@@ -746,7 +837,7 @@ def boundary_lines() -> list[dict[str, Any]]:
         ("one byte over the limit", padded + b" "),
     ):
         try:
-            parse_envelope(payload, TableNormalizeRequestAdapter, "table-normalize")
+            parse_envelope(payload, request_adapter(version), "table-normalize")
             outcome = "accepted"
         except UploadTooLargeError:
             outcome = "rejected: UploadTooLargeError"
@@ -765,6 +856,17 @@ async def main() -> None:
         help="Toolbox checkout to measure (default: the repository containing this script)",
     )
     parser.add_argument(
+        "--version",
+        type=capability_version,
+        default=1,
+        help=(
+            "published version of the capability to measure, 1 or 2 (default: 1). "
+            "Version 2 adds the assess_garble batch ceiling over materialized AST "
+            "cells; the rows are built the same way, so a request it refuses is a "
+            "recorded outcome"
+        ),
+    )
+    parser.add_argument(
         "--ceiling",
         type=positive,
         default=PUBLISHED_REQUEST_LIMIT,
@@ -776,6 +878,16 @@ async def main() -> None:
         type=positive,
         default=4,
         help="capability execution slots per round (not test parallelism)",
+    )
+    parser.add_argument(
+        "--materialized",
+        type=positive,
+        help=(
+            "also bound every row by this many materialized AST cells, the dimension "
+            "the version-2 batch ceiling is expressed in. Without it a row is bounded "
+            "by the byte ceiling alone, as the published version-1 rows were; with it, "
+            "the same request can be measured against both versions"
+        ),
     )
     parser.add_argument("--service", action="store_true", help="also call through the REST facade")
     parser.add_argument(
@@ -845,7 +957,10 @@ async def main() -> None:
     client = measurement_client(remote) if (args.service or args.corpus) else None
     sync_client = None
     if remote is None:
-        sample = operation_path
+
+        def sample(payload: bytes) -> float:
+            return operation_path(payload, args.version)
+
     else:
         import httpx
 
@@ -854,7 +969,7 @@ async def main() -> None:
             timeout=CLIENT_TIMEOUT_SECONDS,
             headers=bearer_headers(remote),
         )
-        sample = remote_sample(sync_client)
+        sample = remote_sample(sync_client, args.version)
 
     rows: list[RowResult] = []
     try:
@@ -862,7 +977,7 @@ async def main() -> None:
         if args.corpus is not None:
             assert client is not None
             corpus = await load_corpus(
-                args.corpus, args.corpus_provider, client, args.corpus_tables
+                args.corpus, args.corpus_provider, client, args.corpus_tables, args.version
             )
             shapes[CORPUS_SHAPE] = corpus_shape(corpus)
         names = [
@@ -884,27 +999,30 @@ async def main() -> None:
             else f"remote {remote.base_url}, not comparable with the published D12 rows"
         )
         print(
-            f"mode {mode}\nceiling {args.ceiling} B ({args.ceiling / MIB:.2f} MiB),"
+            f"mode {mode}\ncapability {CAPABILITY}@{args.version} ({CONTRACTS[args.version]})"
+            f"\nceiling {args.ceiling} B ({args.ceiling / MIB:.2f} MiB),"
             f" {args.rounds} rounds x {args.slots} slots, load {load_start[0]:.2f}\n"
         )
 
         for name in names:
             shape = shapes[name]
             cap = args.corpus_tables if name == CORPUS_SHAPE else MAX_TABLES
-            tables = fitting(shape, args.ceiling, cap)
+            tables = fitting(shape, args.ceiling, cap, args.version, args.materialized)
             if not tables:
                 print(f"{name}: no table fits under the ceiling, skipped")
                 continue
-            payload = request_bytes(tables)
+            payload = request_bytes(tables, args.version)
+            bound = "" if args.materialized is None else f" at {args.materialized:,} cells"
             row = RowResult(
-                label=f"{name} [{shape.label}]",
+                label=f"{name} [{shape.label}]{bound}",
                 ceiling=args.ceiling,
                 request_bytes=len(payload),
                 **census(tables, text_grid_cells),
             )
             print(
                 f"{row.label}\n  {row.tables} tables, {row.request_bytes} B,"
-                f" {row.grid_cells} grid cells, text {row.text_bytes} B, ast {row.ast_bytes} B"
+                f" {row.grid_cells} grid cells, text {row.text_bytes} B, ast {row.ast_bytes} B,"
+                f" {materialized_cells(tables):,} materialized cells"
             )
             if args.dry_run:
                 print("  dry run: request built, no sample taken", flush=True)
@@ -913,7 +1031,7 @@ async def main() -> None:
             measure_operation(row, payload, args.slots, args.rounds, sample)
             if args.service:
                 assert client is not None
-                await measure_service(row, payload, args.slots, client)
+                await measure_service(row, payload, args.slots, client, args.version)
             rows.append(row)
     finally:
         if client is not None:
@@ -949,11 +1067,15 @@ async def main() -> None:
     print(f"load average {load_start[0]:.2f} -> {load_end[0]:.2f}")
 
     document = {
+        "capability": CAPABILITY,
+        "version": args.version,
+        "contract": CONTRACTS[args.version],
         "ceiling": args.ceiling,
         "rounds": args.rounds,
         "slots": args.slots,
         "mode": "in-process" if remote is None else "remote",
         "base_url": None if remote is None else remote.base_url,
+        "materialized_ceiling": args.materialized,
         "dry_run": args.dry_run,
         "budget_seconds": BUDGET_SECONDS,
         "load_average": [list(load_start), list(load_end)],
