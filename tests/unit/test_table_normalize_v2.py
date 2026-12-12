@@ -76,7 +76,13 @@ def batch(*sizes: int, contract: str = "table-normalize@2") -> dict[str, Any]:
     return {**body, "contract": contract}
 
 
-OVER = batch(*[1_000] * 100, 1)  # 100,001 materialized cells, every table tiny
+def batch_of(materialized: int) -> dict[str, Any]:
+    """A batch of exactly ``materialized`` explicit AST cells, in 1,000-cell tables."""
+    tables, left = divmod(materialized, 1_000)
+    return batch(*[1_000] * tables, *([left] if left else []))
+
+
+OVER = batch_of(LIMIT + 1)  # 100,001 materialized cells, every table tiny
 
 
 # -- the value and its declaration ---------------------------------------------
@@ -114,25 +120,27 @@ def test_the_provisional_value_and_its_uncertainty_are_declared() -> None:
 # -- the ceiling at its boundary ------------------------------------------------
 
 
-def test_a_batch_at_the_limit_is_accepted() -> None:
-    body = batch(*[1_000] * 100)
+@pytest.mark.parametrize("materialized", [LIMIT - 1, LIMIT], ids=["one-under", "at-limit"])
+def test_a_batch_within_the_ceiling_is_accepted(materialized: int) -> None:
+    body = batch_of(materialized)
 
     result = execute(body)
 
     assert result["contract"] == "table-normalize@2"
-    assert len(result["tables"]) == 100
+    assert len(result["tables"]) == len(body["tables"])
 
 
-def test_one_materialized_cell_over_the_limit_is_rejected() -> None:
+@pytest.mark.parametrize("materialized", [LIMIT + 1, 150_000], ids=["one-over", "half-again"])
+def test_a_batch_over_the_ceiling_is_a_400_invalid_input(materialized: int) -> None:
     with pytest.raises(InvalidInputError) as raised:
-        execute(OVER)
+        execute(batch_of(materialized))
 
     error = raised.value
-    assert error.http_status == 400
+    assert (error.code, error.http_status) == ("invalid_input", 400)
     assert error.details == {
         "reason": "batch_materialized_cells_exceeded",
         "max_materialized_cells": LIMIT,
-        "materialized_cells": LIMIT + 1,
+        "materialized_cells": materialized,
     }
 
 
@@ -173,6 +181,16 @@ def test_spans_are_one_materialized_cell_each() -> None:
     assert len(result["tables"]) == 101
 
 
+def test_every_section_contributes_materialized_cells() -> None:
+    tree = {
+        "header": [{"cells": [{"text": "h"}, {"text": "h2"}]}],
+        "body": [{"cells": [{"text": "b"}]}],
+        "footer": [{"cells": [{"text": "f"}]}],
+    }
+
+    assert batch_materialized_cells([{"id": "t", "text": None, "table_ast": tree}]) == 4
+
+
 def test_text_only_tables_materialize_no_ast_cells(monkeypatch: pytest.MonkeyPatch) -> None:
     tables = [{"id": str(index), "text": "a|b\nc|d", "table_ast": None} for index in range(500)]
     monkeypatch.setattr(table_normalize, "MAX_BATCH_MATERIALIZED_CELLS", 1)
@@ -208,16 +226,48 @@ SPAN_AT_THE_GRID_LIMIT = {"body": [{"cells": [{"text": "x", "colspan": 1_000, "r
 SPAN_OVER_THE_GRID_LIMIT = {
     "body": [{"cells": [{"text": "x", "colspan": 1_000, "rowspan": 101}]}]
 }
+#: A row span over empty rows: the empty rows it covers are rows of the extent.
+EMPTY_ROWS_AT_THE_GRID_LIMIT = {
+    "body": [{"cells": [{"text": "x", "colspan": 1_000, "rowspan": 100}]}, *[{"cells": []}] * 99]
+}
+#: The same span one row further: the trailing row is virtual in version 2.
+EMPTY_ROWS_OVER_THE_GRID_LIMIT = {
+    "body": [{"cells": [{"text": "x", "colspan": 1_000, "rowspan": 101}]}, *[{"cells": []}] * 99]
+}
 
 
-def test_the_version_2_grid_includes_the_rows_a_trailing_row_span_implies() -> None:
-    assert exceeds_grid_limits(SPAN_AT_THE_GRID_LIMIT, virtual_rows=True) is False
-    assert exceeds_grid_limits(SPAN_OVER_THE_GRID_LIMIT, virtual_rows=True) is True
-
-
-def test_version_1_ignores_the_trailing_row_span_extent() -> None:
-    assert exceeds_grid_limits(SPAN_AT_THE_GRID_LIMIT) is False
-    assert exceeds_grid_limits(SPAN_OVER_THE_GRID_LIMIT) is False
+@pytest.mark.parametrize(
+    ("tree", "version_1", "version_2"),
+    [
+        (SPAN_AT_THE_GRID_LIMIT, False, False),
+        (SPAN_OVER_THE_GRID_LIMIT, False, True),
+        (EMPTY_ROWS_AT_THE_GRID_LIMIT, False, False),
+        (EMPTY_ROWS_OVER_THE_GRID_LIMIT, False, True),
+        ({"body": [{"cells": [{"text": "a", "colspan": 1_000}]}] * 101}, True, True),
+        ({"body": [{"cells": [{"text": "a", "colspan": 1_000}, {"text": "b"}]}]}, True, True),
+        (
+            {"body": [{"cells": [{"text": "x", "rowspan": 2}]}, {"cells": [{"text": "y"}]}]},
+            False,
+            False,
+        ),
+        (ast(*[[]] * 5_000, ["a"] * 1_000), False, False),
+    ],
+    ids=[
+        "trailing-span-at-limit",
+        "trailing-span-over",
+        "covered-empty-row-at-limit",
+        "covered-empty-row-over",
+        "wide-span-over",
+        "row-colspan-over",
+        "span-collision",
+        "cell-less-rows",
+    ],
+)
+def test_the_version_2_extent(
+    tree: dict[str, Any], version_1: bool, version_2: bool
+) -> None:
+    assert exceeds_grid_limits(tree) is version_1
+    assert exceeds_grid_limits(tree, virtual_rows=True) is version_2
 
 
 def test_a_sparse_table_over_the_version_2_extent_is_rejected_by_every_operation() -> None:
@@ -347,3 +397,28 @@ def test_unversioned_rest_dispatch_serves_version_2(
     assert (latest.status_code, latest.json()["capability"]) == (200, f"{TABLES}@2")
     assert (stale.status_code, stale.json()["code"]) == (400, "invalid_input")
     assert (pinned.status_code, pinned.json()["capability"]) == (200, f"{TABLES}@1")
+
+
+def test_the_batch_ceiling_is_a_400_invalid_input_over_rest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("acessilia_toolbox.api.auth.TOOLBOX_API_KEY", "v2-test-key")
+    app = create_app(
+        CapabilityRegistry.from_directory(ROOT / "capabilities"),
+        ProviderRegistry([descriptor(TABLES)]),
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            f"/v1/capabilities/{TABLES}:execute",
+            files={"file": ("request.json", payload(OVER), "application/json")},
+            headers={"Authorization": "Bearer v2-test-key"},
+        )
+
+    assert response.status_code == 400
+    error = response.json()
+    assert error["code"] == "invalid_input"
+    assert error["details"] == {
+        "reason": "batch_materialized_cells_exceeded",
+        "max_materialized_cells": LIMIT,
+        "materialized_cells": LIMIT + 1,
+    }
