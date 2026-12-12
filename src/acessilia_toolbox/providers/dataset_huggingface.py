@@ -87,6 +87,11 @@ class HuggingFaceDatasetProvider:
     def list_datasets(self) -> Sequence[DatasetInfo]:
         return [self._build_info(did, ddef) for did, ddef in self._defs.items()]
 
+    def resolve_revision(self, dataset_id: str, revision: str | None = None) -> str | None:
+        """Check dataset ownership and preserve the optional Hugging Face ref."""
+        self._resolve_def(dataset_id)
+        return validate_repo_path(revision, "revision") if revision is not None else None
+
     def describe(self, dataset_id: str, revision: str | None = None) -> DatasetInfo:
         ddef = self._resolve_def(dataset_id)
         info = self._build_info(dataset_id, ddef)

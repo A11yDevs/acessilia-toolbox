@@ -23,11 +23,15 @@ from acessilia_toolbox.core.executor import CapabilityExecutor
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
 from acessilia_toolbox.core.schema_refs import schema_filename
 from acessilia_toolbox.providers.dataset import DatasetAdapter
-from acessilia_toolbox.providers.dataset_github import GitHubDatasetProvider
+from acessilia_toolbox.providers.dataset_github import (
+    GitHubDatasetProvider,
+)
 from acessilia_toolbox.providers.dataset_huggingface import HuggingFaceDatasetProvider
 from acessilia_toolbox.providers.storage import FilesystemArtifactStore
 
 ROOT = Path(__file__).resolve().parents[2]
+GITHUB_FIXTURE_DEFAULT = "b" * 40
+GITHUB_FIXTURE_REVISION = "a" * 40
 
 
 def schema(ref: str) -> dict[str, Any]:
@@ -46,9 +50,12 @@ def gateway(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch,
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.delenv("HF_TOKEN", raising=False)
     kind = request.param
+    config: dict[str, Any] = {"mirror": True}
+    if kind == "github":
+        config["default_revision"] = GITHUB_FIXTURE_DEFAULT
     descriptor = ProviderDescriptor(
         id=f"dataset-{kind}", version="1", transport="in_process",
-        capabilities=list(DATASET_REST_BINDINGS), config={"mirror": True},
+        capabilities=list(DATASET_REST_BINDINGS), config=config,
     )
     provider = (GitHubDatasetProvider if kind == "github" else HuggingFaceDatasetProvider)(
         descriptor
@@ -56,19 +63,25 @@ def gateway(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch,
     dataset = "acessilia-dataset" if kind == "github" else "dr-docbench"
     split = "input" if kind == "github" else "dev"
     provider._defs = {dataset: copy.deepcopy(provider._defs[dataset])}
-    provider._defs[dataset]["splits"] = {
-        split: provider._defs[dataset]["splits"][split]
-    }
+    if kind == "huggingface":
+        provider._defs[dataset]["splits"] = {
+            split: provider._defs[dataset]["splits"][split]
+        }
     state = {"empty": False, "listing_status": 200}
 
     def upstream(req: httpx.Request) -> httpx.Response:
         path = req.url.path
         if kind == "github":
+            if req.url.host == "api.github.com":
+                return httpx.Response(200, json={"sha": GITHUB_FIXTURE_REVISION})
             if path.endswith("/input/manifest.csv"):
                 if state["listing_status"] != 200:
                     return httpx.Response(state["listing_status"])
-                csv = "id,format\n" + ("" if state["empty"] else "one,pdf\ntwo,pdf\n")
-                return httpx.Response(200, text=csv)
+                header = "id,format,original_filename\n"
+                rows = "" if state["empty"] else "one,pdf,one.pdf\ntwo,pdf,two.pdf\n"
+                return httpx.Response(200, text=header + rows)
+            if path.endswith(("/manifest.csv", "/ground_truth.csv")):
+                return httpx.Response(404)
             return httpx.Response(200, content=b"artifact", headers={"content-type": "text/plain"})
         if "/tree/rev/" in path:
             if state["listing_status"] != 200:
@@ -160,7 +173,11 @@ def test_each_provider_rest_and_mcp_result_conforms(
     validate(manifest.output.schema_ref, document)
     if capability == "dataset.describe":
         assert value["item_count"] is value["license"] is value["citation"] is None
-        assert value["default_revision"] == "rev"
+        if gateway.kind == "github":
+            assert value["default_revision"] == GITHUB_FIXTURE_DEFAULT
+            assert value["revisions"] == sorted({GITHUB_FIXTURE_DEFAULT, "rev"})
+        else:
+            assert value["default_revision"] == "rev"
     elif capability == "dataset.list_items":
         assert len(value) == 1
         assert value[0]["id"] == ("two" if gateway.kind == "github" else "doc_p2")
@@ -190,11 +207,18 @@ def test_empty_collections_are_empty_arrays(gateway: SimpleNamespace, capability
 
 
 def test_empty_discovery_and_split_lists(gateway: SimpleNamespace) -> None:
-    gateway.provider._defs[gateway.dataset]["splits"] = {}
+    if gateway.kind == "huggingface":
+        gateway.provider._defs[gateway.dataset]["splits"] = {}
+    else:
+        gateway.state["empty"] = True
     splits = gateway.client.get(f"/v1/datasets/{gateway.dataset}/splits")
-    assert splits.json() == []
-    validate("artifact/dataset-splits@1", splits.json())
-    assert json.loads(mcp_text(gateway, "dataset.list_splits", arguments(gateway))) == []
+    value = splits.json()
+    if gateway.kind == "github":
+        assert [(split["id"], split["item_count"]) for split in value] == [("input", 0)]
+    else:
+        assert value == []
+    validate("artifact/dataset-splits@1", value)
+    assert json.loads(mcp_text(gateway, "dataset.list_splits", arguments(gateway))) == value
     gateway.provider._defs = {}
     datasets = gateway.client.get("/v1/datasets")
     assert datasets.json() == []
@@ -210,7 +234,12 @@ def test_sync_reports_disabled_mirroring_and_item_failure(
     path = binding.path.format(**arguments(gateway))
     params = {"revision": "rev", "split": gateway.split}
     result = gateway.client.post(path, params=params)
-    assert result.json() == [{"status": "skipped", "reason": "mirroring is disabled"}]
+    assert result.json() == [{
+        "status": "skipped",
+        "reason": "mirroring is disabled",
+        "requested_revision": "rev",
+        "revision": GITHUB_FIXTURE_REVISION if gateway.kind == "github" else "rev",
+    }]
     validate(binding.output_schema, result.json())
     document = json.loads(mcp_text(gateway, "dataset.sync", arguments(gateway)))
     assert document == result.json()
@@ -277,7 +306,7 @@ def test_upstream_listing_status_matches_documented_behavior(
         binding.path.format(**arguments(gateway)), params={"revision": "rev"},
     )
     text = mcp_text(gateway, "dataset.list_items", arguments(gateway))
-    if status == 404:
+    if status == 404 and gateway.kind == "huggingface":
         assert result.status_code == 200
         assert result.json() == json.loads(text) == []
         validate(binding.output_schema, result.json())

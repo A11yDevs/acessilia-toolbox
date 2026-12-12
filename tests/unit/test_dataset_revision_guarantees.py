@@ -5,7 +5,6 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
-from tests.unit.test_dataset_cache_recovery import Cache
 
 from acessilia_toolbox.core.capability import CapabilityRegistry
 from acessilia_toolbox.core.executor import CapabilityExecutor
@@ -16,6 +15,8 @@ from acessilia_toolbox.providers.dataset_github import GitHubDatasetProvider
 from acessilia_toolbox.providers.dataset_huggingface import HuggingFaceDatasetProvider
 from acessilia_toolbox.providers.storage import FilesystemArtifactStore
 
+GITHUB_COMMITS = {1: "a" * 40, 2: "b" * 40}
+
 
 @pytest.fixture(params=["github", "huggingface"])
 def remote(request):
@@ -25,9 +26,24 @@ def remote(request):
     def serve(call):
         seen.append(call.url)
         path = call.url.path
-        if request.param == "github" and path.endswith("manifest.csv"):
-            rows = "id,format\n" + "".join(f"item_{i},pdf\n" for i in range(generation[0]))
-            return httpx.Response(200, text=rows)
+        if request.param == "github":
+            if call.url.host == "api.github.com":
+                assert path == "/repos/A11yDevs/acessilia-dataset/commits/main"
+                return httpx.Response(200, json={"sha": GITHUB_COMMITS[generation[0]]})
+            assert call.url.host == "raw.githubusercontent.com"
+            _, _, sha, file = path.lstrip("/").split("/", 3)
+            size = next(size for size, commit in GITHUB_COMMITS.items() if commit == sha)
+            if file == "input/manifest.csv":
+                rows = "id,original_filename,format\n" + "".join(
+                    f"{i:03d},{i:03d}.pdf,pdf\n" for i in range(1, size + 1)
+                )
+                return httpx.Response(200, text=rows)
+            if file.startswith("input/") and file.endswith(".pdf"):
+                return httpx.Response(
+                    200, content=f"generation-{size}".encode(),
+                    headers={"content-type": "application/pdf"},
+                )
+            return httpx.Response(404)
         if "/tree/" in path:
             if path.endswith("/dev"):
                 names = ["subject"]
@@ -41,7 +57,10 @@ def remote(request):
         return httpx.Response(200, content=f"generation-{generation[0]}".encode(),
                               headers={"content-type": "application/octet-stream"})
 
-    descriptor = ProviderDescriptor(id=f"dataset-{request.param}")
+    descriptor = ProviderDescriptor(
+        id=f"dataset-{request.param}",
+        config={"default_revision": GITHUB_COMMITS[1]} if request.param == "github" else {},
+    )
     factory = GitHubDatasetProvider if request.param == "github" else HuggingFaceDatasetProvider
     provider = factory(descriptor)
     provider._http.close()
@@ -57,7 +76,9 @@ def remote(request):
 def executor_for(provider, descriptor, capability, *, store=None, mirror=False):
     descriptor.capabilities = [capability]
     descriptor.config["mirror"] = mirror
-    adapter = DatasetAdapter(descriptor, provider, cache=Cache(None), store=store)
+    entries = {}
+    adapter_cache = Mock(get=entries.get, put=entries.__setitem__)
+    adapter = DatasetAdapter(descriptor, provider, cache=adapter_cache, store=store)
     execution_cache = Mock()
     execution_cache.get.side_effect = AssertionError("dataset queries must not read executor cache")
     execution_cache.put.side_effect = AssertionError(
@@ -89,16 +110,30 @@ def test_remote_listing_changes_after_metadata_ttl_but_not_on_no_cache(
     reads = len(seen)
     generation[0] = 2
     retained = query(executor, capability, parameters, no_cache=True)
-    assert retained.document == first.document
-    assert len(seen) == reads  # no_cache does not override the adapter's metadata TTL.
+    retained_reads = len(seen)
     clock[0] += module._META_TTL + 1
     current = query(executor, capability, parameters)
-    assert len(seen) > reads
+    if descriptor.id == "dataset-github":
+        # The adapter keys cache entries by the resolved commit. A branch
+        # move selects a new snapshot immediately; a pinned default is fixed.
+        expected = 2 if revision else 1
+        assert retained.document == current.document
+        expected_commits = {GITHUB_COMMITS[1], GITHUB_COMMITS[expected]}
+        assert {
+            url.path.split("/")[3]
+            for url in seen if url.host == "raw.githubusercontent.com"
+        } == expected_commits
+    else:
+        # Hugging Face keeps its existing TTL for mutable revision lookups.
+        expected = 2
+        assert retained.document == first.document
+        assert retained_reads == reads
+        assert len(seen) > retained_reads
     if capability == "dataset.list_splits":
         assert first.document[0]["item_count"] == 1
-        assert current.document[0]["item_count"] == 2
+        assert current.document[0]["item_count"] == expected
     else:
-        assert len(first.document) == 1 and len(current.document) == 2
+        assert len(first.document) == 1 and len(current.document) == expected
     assert not any(result.provenance.cache_hit for result in (first, retained, current))
     execution_cache.get.assert_not_called()
     execution_cache.put.assert_not_called()
@@ -122,25 +157,37 @@ def test_artifact_bytes_follow_optional_mirror_ttl_without_executor_reuse(
     generation[0] = 2
     next_result = query(executor, "dataset.get_artifact", parameters, no_cache=True)
     assert bytes.fromhex(first.document["payload"]) == b"generation-1"
-    assert bytes.fromhex(next_result.document["payload"]) == (
-        b"generation-1" if mirror else b"generation-2"
-    )
-    assert len(seen) == (1 if mirror else 2)
+    github = descriptor.id == "dataset-github"
+    reads = [url for url in seen if url.host != "api.github.com"]
+    expected_next = b"generation-1" if mirror else b"generation-2"
+    if github:
+        expected_next = b"generation-2" if revision else b"generation-1"
+        expected_commit = GITHUB_COMMITS[2 if revision else 1]
+        assert next_result.document["revision"] == expected_commit
+        assert next_result.document["requested_revision"] == (revision or expected_commit)
+    assert bytes.fromhex(next_result.document["payload"]) == expected_next
+    assert len(reads) == (1 if mirror and not (github and revision) else 2)
     clock[0] += module._ARTIFACT_TTL + 1
     current = query(executor, "dataset.get_artifact", parameters)
-    assert bytes.fromhex(current.document["payload"]) == b"generation-2"
-    assert len(seen) == (2 if mirror else 3)
+    expected_current = b"generation-1" if github and not revision else b"generation-2"
+    assert bytes.fromhex(current.document["payload"]) == expected_current
+    assert len([url for url in seen if url.host != "api.github.com"]) == len(reads) + 1
     assert not any(result.provenance.cache_hit for result in (first, next_result, current))
     execution_cache.get.assert_not_called()
     execution_cache.put.assert_not_called()
 
 
 def test_local_discovery_is_stable_without_remote_reads(remote):
-    provider, _, dataset_id, _, generation, seen = remote
+    provider, descriptor, dataset_id, _, generation, seen = remote
     before = (provider.list_datasets(), provider.describe(dataset_id, "main"))
     generation[0] = 2
     assert (provider.list_datasets(), provider.describe(dataset_id, "main")) == before
+    executor, execution_cache = executor_for(provider, descriptor, "dataset.describe")
+    result = query(executor, "dataset.describe", {"dataset_id": dataset_id, "revision": "main"})
+    assert result.document == before[1].model_dump(mode="json")
     assert seen == []
+    execution_cache.get.assert_not_called()
+    execution_cache.put.assert_not_called()
     registry = CapabilityRegistry.from_directory(Path("capabilities"))
     assert registry.get("dataset.list").execution.deterministic
     assert registry.get("dataset.describe").execution.deterministic

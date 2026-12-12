@@ -17,7 +17,10 @@ from acessilia_toolbox.core.errors import (
 )
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
 from acessilia_toolbox.providers.dataset import DatasetAdapter
-from acessilia_toolbox.providers.dataset_github import GitHubDatasetProvider
+from acessilia_toolbox.providers.dataset_github import (
+    DATASET_REFERENCE_REVISION,
+    GitHubDatasetProvider,
+)
 from acessilia_toolbox.providers.dataset_huggingface import HuggingFaceDatasetProvider
 from acessilia_toolbox.providers.dataset_paths import validate_repo_path
 
@@ -119,8 +122,9 @@ def test_github_artifact_path_is_encoded_without_changing_filename(
         assert provider.get_artifact("acessilia-dataset", path)[0] == b"fixture"
     finally:
         provider._http.close()
-    assert seen[0].path == "/A11yDevs/acessilia-dataset/main/" + path
-    assert seen[0].raw_path == b"/A11yDevs/acessilia-dataset/main/input/" + expected_raw
+    assert seen[0].path == f"/A11yDevs/acessilia-dataset/{DATASET_REFERENCE_REVISION}/" + path
+    prefix = f"/A11yDevs/acessilia-dataset/{DATASET_REFERENCE_REVISION}/input/".encode()
+    assert seen[0].raw_path == prefix + expected_raw
     assert not seen[0].query
     assert not seen[0].fragment
 
