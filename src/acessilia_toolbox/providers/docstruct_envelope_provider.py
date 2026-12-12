@@ -64,7 +64,8 @@ class DocstructEnvelopeProvider:
     capability: ClassVar[str]
     label: ClassVar[str]
     composition: ClassVar[str]
-    request_adapter: ClassVar[TypeAdapter[Any]]
+    #: The request adapter of each capability version this adapter serves.
+    request_adapters: ClassVar[Mapping[int, TypeAdapter[Any]]]
     #: The capability versions whose request this adapter validates before the cache.
     pre_cache_validated: ClassVar[frozenset[tuple[str, int]]]
 
@@ -101,6 +102,16 @@ class DocstructEnvelopeProvider:
             )
         )
 
+    def request_adapter_for(self, capability_version: int) -> TypeAdapter[Any]:
+        """The adapter of one served version; an unserved version is a provider error."""
+        try:
+            return self.request_adapters[capability_version]
+        except KeyError:
+            raise ProviderExecutionError(
+                f"unsupported {self.label} capability/version: "
+                f"{self.capability}@{capability_version}"
+            ) from None
+
     def validate_request(
         self,
         capability_id: str,
@@ -112,17 +123,18 @@ class DocstructEnvelopeProvider:
     ) -> ValidatedRequest:
         """Decode and strictly validate one request, once, before the cache is read."""
         started = perf_counter()
-        if capability_id != self.capability or capability_version != 1:
+        if capability_id != self.capability:
             raise ProviderExecutionError(
                 f"unsupported {self.label} capability/version: "
                 f"{capability_id}@{capability_version}"
             )
+        adapter = self.request_adapter_for(capability_version)
         if media_type != "application/json":
             raise UnsupportedMediaTypeError(f"{self.label} requires application/json")
         if parameters:
             raise InvalidInputError(f"{self.label} accepts no execution parameters")
 
-        raw, request = parse_envelope(payload, self.request_adapter, self.label)
+        raw, request = parse_envelope(payload, adapter, self.label)
         return ValidatedRequest(
             capability_id,
             capability_version,

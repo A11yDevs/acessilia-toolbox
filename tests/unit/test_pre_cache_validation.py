@@ -115,6 +115,8 @@ class Case:
     shrink_limit: Callable[[pytest.MonkeyPatch], None]
     error: type[ToolboxError]
     status: int
+    #: The published contract version the payload is written for.
+    version: int = 1
 
 
 def _shrink_batch_limit(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -151,13 +153,24 @@ CASES = [
         UploadTooLargeError,
         413,
     ),
-    # The two strict-envelope C-10 capabilities share one byte limit (#1135).
+    # The two strict-envelope C-10 capabilities share one byte limit (#1135),
+    # and the tables capability publishes two versions of its contract.
     Case(
         TABLES,
         lambda: envelope_payload(envelope_sample("assess_garble")),
         _shrink(docstruct_envelope, "MAX_REQUEST_BYTES"),
         UploadTooLargeError,
         413,
+    ),
+    Case(
+        TABLES,
+        lambda: envelope_payload(
+            envelope_sample("assess_garble") | {"contract": "table-normalize@2"}
+        ),
+        _shrink(docstruct_envelope, "MAX_REQUEST_BYTES"),
+        UploadTooLargeError,
+        413,
+        version=2,
     ),
     Case(
         VISUAL,
@@ -176,7 +189,9 @@ CASES = [
     ),
 ]
 
-every_case = pytest.mark.parametrize("case", CASES, ids=lambda case: case.capability)
+every_case = pytest.mark.parametrize(
+    "case", CASES, ids=lambda case: f"{case.capability}@{case.version}"
+)
 
 
 def executor(cache: MemoryCache) -> CapabilityExecutor:
@@ -200,13 +215,15 @@ def test_a_warm_entry_is_not_consumed_once_the_request_breaks_a_limit(
     data = case.payload()
     source = (lambda: io.BytesIO(data)) if streamed else (lambda: data)
     cache = MemoryCache()
-    assert run(cache, case.capability, source()).provenance.cache_hit is False
-    assert run(cache, case.capability, source()).provenance.cache_hit is True
+    first = run(cache, case.capability, source(), capability_version=case.version)
+    repeated = run(cache, case.capability, source(), capability_version=case.version)
+    assert first.provenance.cache_hit is False
+    assert repeated.provenance.cache_hit is True
     reads, writes = list(cache.reads), list(cache.writes)
 
     case.shrink_limit(monkeypatch)
     with pytest.raises(case.error) as rejected:
-        run(cache, case.capability, source())
+        run(cache, case.capability, source(), capability_version=case.version)
 
     assert rejected.value.http_status == case.status
     assert (cache.reads, cache.writes) == (reads, writes)
@@ -222,7 +239,7 @@ def test_a_cold_rejection_reaches_neither_the_cache_nor_the_provider(monkeypatch
     cache = MemoryCache()
 
     with pytest.raises(case.error) as rejected:
-        run(cache, case.capability, case.payload())
+        run(cache, case.capability, case.payload(), capability_version=case.version)
 
     assert rejected.value.http_status == case.status
     assert (cache.reads, cache.writes) == ([], [])
@@ -261,12 +278,12 @@ def test_the_body_is_decoded_once_on_a_miss_and_once_on_a_hit(monkeypatch, case:
     monkeypatch.setattr(json, "loads", counting_loads)
     cache = MemoryCache()
 
-    miss = run(cache, case.capability, data)
+    miss = run(cache, case.capability, data, capability_version=case.version)
     assert len(decodes) == 1
     assert len(executed) == 1
     assert executed[0] is parsed[0]
 
-    hit = run(cache, case.capability, data)
+    hit = run(cache, case.capability, data, capability_version=case.version)
     assert hit.provenance.cache_hit is True
     assert hit.document == miss.document
     assert (len(decodes), len(parsed), len(executed)) == (2, 2, 1)
@@ -332,6 +349,8 @@ VALIDATED_BEFORE_THE_CACHE = {
         VISUAL,
     )
 } | {
+    # The version-2 table contract is cacheable and takes a strict request DTO.
+    "document.table.normalize@2",
     # A binary body, but a closed parameter contract and the 32 MiB ceiling of
     # pdf.render@3 have to hold on a cache hit too (#1131).
     "pdf.render@3",

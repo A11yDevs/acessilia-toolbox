@@ -1,7 +1,8 @@
-"""Publish the version-1 visual-context and table-normalize request/result schemas.
+"""Publish the visual-context and table-normalize request/result schemas.
 
-All four are generated from the compositions' own discriminated Pydantic DTOs
-(``acessilia_toolbox.operations.visual_context`` and ``.table_normalize``).
+All six are generated from the compositions' own discriminated Pydantic DTOs
+(``acessilia_toolbox.operations.visual_context`` and ``.table_normalize``):
+version 1 of each capability plus the version-2 table-normalize pair.
 
 Usage:
     python scripts/export_visual_table_schemas.py            # rewrite
@@ -19,6 +20,8 @@ from typing import Any
 from acessilia_toolbox.operations.table_normalize import (
     TableNormalizeRequestAdapter,
     TableNormalizeResultAdapter,
+    TableNormalizeV2RequestAdapter,
+    TableNormalizeV2ResultAdapter,
 )
 from acessilia_toolbox.operations.visual_context import (
     VisualContextRequestAdapter,
@@ -30,20 +33,22 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def outputs() -> dict[Path, str]:
     files: dict[Path, str] = {}
-    pairs: tuple[tuple[str, Any], ...] = (
-        ("visual-context-request", VisualContextRequestAdapter),
-        ("visual-context-result", VisualContextResultAdapter),
-        ("table-normalize-request", TableNormalizeRequestAdapter),
-        ("table-normalize-result", TableNormalizeResultAdapter),
+    pairs: tuple[tuple[str, int, Any], ...] = (
+        ("visual-context-request", 1, VisualContextRequestAdapter),
+        ("visual-context-result", 1, VisualContextResultAdapter),
+        ("table-normalize-request", 1, TableNormalizeRequestAdapter),
+        ("table-normalize-result", 1, TableNormalizeResultAdapter),
+        ("table-normalize-request", 2, TableNormalizeV2RequestAdapter),
+        ("table-normalize-result", 2, TableNormalizeV2ResultAdapter),
     )
-    for name, adapter in pairs:
+    for name, version, adapter in pairs:
         schema = {
             "$schema": "https://json-schema.org/draft/2020-12/schema",
-            "$id": f"urn:a11y-devs:schema:{name}:1.0.0",
+            "$id": f"urn:a11y-devs:schema:{name}:{version}.0.0",
             "type": "object",
             **adapter.json_schema(),
         }
-        files[ROOT / "schemas" / f"{name}@1.json"] = (
+        files[ROOT / "schemas" / f"{name}@{version}.json"] = (
             json.dumps(schema, indent=2, ensure_ascii=False) + "\n"
         )
     return files

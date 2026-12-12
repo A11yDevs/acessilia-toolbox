@@ -1,0 +1,539 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:a11y-devs:schema:table-normalize-result:2.0.0",
+  "type": "object",
+  "$defs": {
+    "AssessGarbleResultV2": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "table-normalize@2",
+          "title": "Contract",
+          "type": "string"
+        },
+        "binding": {
+          "$ref": "#/$defs/Binding"
+        },
+        "operation": {
+          "const": "assess_garble",
+          "title": "Operation",
+          "type": "string"
+        },
+        "tables": {
+          "items": {
+            "$ref": "#/$defs/GarbleAssessment"
+          },
+          "maxItems": 500,
+          "title": "Tables",
+          "type": "array"
+        }
+      },
+      "required": [
+        "contract",
+        "binding",
+        "operation",
+        "tables"
+      ],
+      "title": "AssessGarbleResultV2",
+      "type": "object"
+    },
+    "BackfillResultV2": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "table-normalize@2",
+          "title": "Contract",
+          "type": "string"
+        },
+        "binding": {
+          "$ref": "#/$defs/Binding"
+        },
+        "operation": {
+          "const": "backfill_from_text",
+          "title": "Operation",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "input_fingerprint": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Input Fingerprint",
+          "type": "string"
+        },
+        "backfilled": {
+          "title": "Backfilled",
+          "type": "boolean"
+        },
+        "table_ast": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OutputTableAst"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "row_count": {
+          "minimum": 0,
+          "title": "Row Count",
+          "type": "integer"
+        },
+        "column_count": {
+          "minimum": 0,
+          "title": "Column Count",
+          "type": "integer"
+        },
+        "has_header": {
+          "title": "Has Header",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "contract",
+        "binding",
+        "operation",
+        "id",
+        "input_fingerprint",
+        "backfilled",
+        "table_ast",
+        "row_count",
+        "column_count",
+        "has_header"
+      ],
+      "title": "BackfillResultV2",
+      "type": "object"
+    },
+    "Binding": {
+      "additionalProperties": false,
+      "properties": {
+        "request_fingerprint": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Request Fingerprint",
+          "type": "string"
+        },
+        "input_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Input Digest",
+          "type": "string"
+        },
+        "versions": {
+          "$ref": "#/$defs/Versions"
+        }
+      },
+      "required": [
+        "request_fingerprint",
+        "input_digest",
+        "versions"
+      ],
+      "title": "Binding",
+      "type": "object"
+    },
+    "CellMetadata": {
+      "additionalProperties": false,
+      "properties": {
+        "column_index": {
+          "maximum": 999,
+          "minimum": 0,
+          "title": "Column Index",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "column_index"
+      ],
+      "title": "CellMetadata",
+      "type": "object"
+    },
+    "CompareResultV2": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "table-normalize@2",
+          "title": "Contract",
+          "type": "string"
+        },
+        "binding": {
+          "$ref": "#/$defs/Binding"
+        },
+        "operation": {
+          "const": "compare_reread",
+          "title": "Operation",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "candidate_garble_reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "collapsed_rows",
+                "duplicated_cells"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Candidate Garble Reason"
+        },
+        "misread_columns": {
+          "minimum": 0,
+          "title": "Misread Columns",
+          "type": "integer"
+        },
+        "candidate_columns": {
+          "minimum": 0,
+          "title": "Candidate Columns",
+          "type": "integer"
+        },
+        "shared_word_ratio": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Shared Word Ratio",
+          "type": "number"
+        },
+        "kept_word_ratio": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Kept Word Ratio",
+          "type": "number"
+        },
+        "candidate_has_text": {
+          "title": "Candidate Has Text",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "contract",
+        "binding",
+        "operation",
+        "id",
+        "candidate_garble_reason",
+        "misread_columns",
+        "candidate_columns",
+        "shared_word_ratio",
+        "kept_word_ratio",
+        "candidate_has_text"
+      ],
+      "title": "CompareResultV2",
+      "type": "object"
+    },
+    "GarbleAssessment": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "has_structured_content": {
+          "title": "Has Structured Content",
+          "type": "boolean"
+        },
+        "column_count": {
+          "minimum": 0,
+          "title": "Column Count",
+          "type": "integer"
+        },
+        "garble_reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "collapsed_rows",
+                "duplicated_cells"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Garble Reason"
+        },
+        "can_backfill_from_text": {
+          "title": "Can Backfill From Text",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "has_structured_content",
+        "column_count",
+        "garble_reason",
+        "can_backfill_from_text"
+      ],
+      "title": "GarbleAssessment",
+      "type": "object"
+    },
+    "NormalizeResultV2": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "table-normalize@2",
+          "title": "Contract",
+          "type": "string"
+        },
+        "binding": {
+          "$ref": "#/$defs/Binding"
+        },
+        "operation": {
+          "const": "normalize_structured",
+          "title": "Operation",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "valid": {
+          "title": "Valid",
+          "type": "boolean"
+        },
+        "linearizable": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Linearizable"
+        },
+        "table_ast": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OutputTableAst"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "row_count": {
+          "minimum": 0,
+          "title": "Row Count",
+          "type": "integer"
+        },
+        "column_count": {
+          "minimum": 0,
+          "title": "Column Count",
+          "type": "integer"
+        },
+        "error_reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "empty_table",
+                "no_text",
+                "not_linearizable",
+                "table_limits_exceeded"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Error Reason"
+        }
+      },
+      "required": [
+        "contract",
+        "binding",
+        "operation",
+        "id",
+        "valid",
+        "linearizable",
+        "table_ast",
+        "row_count",
+        "column_count",
+        "error_reason"
+      ],
+      "title": "NormalizeResultV2",
+      "type": "object"
+    },
+    "OutputCell": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "header": {
+          "title": "Header",
+          "type": "boolean"
+        },
+        "scope": {
+          "enum": [
+            "none",
+            "row",
+            "col",
+            "rowgroup",
+            "colgroup"
+          ],
+          "title": "Scope",
+          "type": "string"
+        },
+        "rowspan": {
+          "maximum": 10000,
+          "minimum": 1,
+          "title": "Rowspan",
+          "type": "integer"
+        },
+        "colspan": {
+          "maximum": 1000,
+          "minimum": 1,
+          "title": "Colspan",
+          "type": "integer"
+        },
+        "metadata": {
+          "$ref": "#/$defs/CellMetadata",
+          "title": "Metadata"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "OutputCell",
+      "type": "object"
+    },
+    "OutputMetadata": {
+      "additionalProperties": false,
+      "properties": {
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "warnings"
+      ],
+      "title": "OutputMetadata",
+      "type": "object"
+    },
+    "OutputRow": {
+      "additionalProperties": false,
+      "properties": {
+        "cells": {
+          "items": {
+            "$ref": "#/$defs/OutputCell"
+          },
+          "title": "Cells",
+          "type": "array"
+        }
+      },
+      "required": [
+        "cells"
+      ],
+      "title": "OutputRow",
+      "type": "object"
+    },
+    "OutputTableAst": {
+      "additionalProperties": false,
+      "properties": {
+        "caption": {
+          "title": "Caption",
+          "type": "string"
+        },
+        "header": {
+          "items": {
+            "$ref": "#/$defs/OutputRow"
+          },
+          "title": "Header",
+          "type": "array"
+        },
+        "body": {
+          "items": {
+            "$ref": "#/$defs/OutputRow"
+          },
+          "minItems": 1,
+          "title": "Body",
+          "type": "array"
+        },
+        "footer": {
+          "items": {
+            "$ref": "#/$defs/OutputRow"
+          },
+          "title": "Footer",
+          "type": "array"
+        },
+        "metadata": {
+          "$ref": "#/$defs/OutputMetadata",
+          "title": "Metadata"
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "title": "OutputTableAst",
+      "type": "object"
+    },
+    "Versions": {
+      "additionalProperties": false,
+      "properties": {
+        "composition": {
+          "const": "table-normalize/1.0.0",
+          "title": "Composition",
+          "type": "string"
+        },
+        "provider": {
+          "minLength": 1,
+          "title": "Provider",
+          "type": "string"
+        },
+        "docstruct": {
+          "minLength": 1,
+          "title": "Docstruct",
+          "type": "string"
+        }
+      },
+      "required": [
+        "composition",
+        "provider",
+        "docstruct"
+      ],
+      "title": "Versions",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "assess_garble": "#/$defs/AssessGarbleResultV2",
+      "backfill_from_text": "#/$defs/BackfillResultV2",
+      "compare_reread": "#/$defs/CompareResultV2",
+      "normalize_structured": "#/$defs/NormalizeResultV2"
+    },
+    "propertyName": "operation"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/AssessGarbleResultV2"
+    },
+    {
+      "$ref": "#/$defs/BackfillResultV2"
+    },
+    {
+      "$ref": "#/$defs/NormalizeResultV2"
+    },
+    {
+      "$ref": "#/$defs/CompareResultV2"
+    }
+  ]
+}

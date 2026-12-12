@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import Any
+from typing import Any, ClassVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 
 from acessilia_toolbox.operations.visual_context import (
     COMPOSITION,
@@ -21,7 +21,7 @@ class DocstructVisualProvider(DocstructEnvelopeProvider):
     capability = CAPABILITY
     label = "visual-context"
     composition = COMPOSITION
-    request_adapter = VisualContextRequestAdapter
+    request_adapters: ClassVar[Mapping[int, TypeAdapter[Any]]] = {1: VisualContextRequestAdapter}
     pre_cache_validated = frozenset({(CAPABILITY, 1)})
 
     def run(

@@ -1,0 +1,57 @@
+id: document.table.normalize
+version: 2
+description: >-
+  Execute one deterministic table operation, discriminated by the
+  ``operation`` field, exactly as version 1 does: ``assess_garble``,
+  ``backfill_from_text``, ``normalize_structured`` and ``compare_reread``, with
+  the same request and result shape and the same 100000 logical grid cells per
+  table, 1000 summed ``colspan`` per row and 500 tables per ``assess_garble``
+  request. Version 1 stays published and unchanged
+  (A11yDevs/acessilia#1135). The per-table logical grid is the complete
+  normalized extent of every accepted ``rowspan`` and ``colspan``: rows implied
+  by a trailing ``rowspan`` after the last supplied row of a section count, as
+  do empty rows covered by a span, and that extent is never counted as
+  materialized cells. A sparse table version 1 accepted can therefore be over
+  the limit here. This version also adds one rule, scoped to ``assess_garble``:
+  a batch whose explicit AST cell records exceed 100000 is rejected before any
+  table is analyzed, with ``invalid_input`` and
+  ``details.reason=batch_materialized_cells_exceeded``, identifying the limit
+  and the observed count. Materialized cells are the cell objects the request
+  carries; grid positions implied only by ``rowspan`` or ``colspan`` are not
+  cells. The ceiling bounds cost, which neither the logical grid (500 small
+  tables stay far below it per table) nor the request size expresses; the 8 MiB
+  request limit stays a transport limit, never a cost proxy.
+  ``backfill_from_text``, ``normalize_structured`` and ``compare_reread`` are
+  not covered by the batch ceiling until each is measured, and keep their
+  current behavior. The 100000 value is provisional: the host factor is not
+  calibrated and the representative D12 measurement is still outstanding, so
+  it may be revised in a later version. Clients that name no version now
+  receive version 2 and must send ``contract: table-normalize@2``; clients
+  pinned to version 1 keep its behavior.
+
+input:
+  schema: artifact/table-normalize-request@2
+  media_types:
+    - application/json
+
+output:
+  schema: artifact/table-normalize-result@2
+  media_types:
+    - application/json
+
+execution:
+  deterministic: true
+  idempotent: true
+  cacheable: true
+  timeout_hint_seconds: 30
+  pre_cache_validation: true
+
+semantics:
+  requires:
+    - structured
+  produces:
+    - table_normalized
+
+providers:
+  - id: docstruct-tables
+    version: "1.0.0+"
