@@ -354,6 +354,10 @@ VALIDATED_BEFORE_THE_CACHE = {
     # A binary body, but a closed parameter contract and the 32 MiB ceiling of
     # pdf.render@3 have to hold on a cache hit too (#1131).
     "pdf.render@3",
+    # The same for document.math.mark_inline@1: the PDF travels by reference,
+    # and its pages/policy/elements parameters plus the 12 MiB ceiling decide
+    # the request before the cache (#1132, R6 section 5.2).
+    "document.math.mark_inline@1",
 }
 #: No strict request DTO: media inputs, loose JSON read by the provider, or rules
 #: that belong to the provider's configuration or runtime and are not promoted.

@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:a11y-devs:schema:inline-math-result:1.0.0",
+  "$defs": {
+    "Binding": {
+      "additionalProperties": false,
+      "description": "What the result was bound to: the request and the components behind it.",
+      "properties": {
+        "request_fingerprint": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Request Fingerprint",
+          "type": "string"
+        },
+        "versions": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "required": [
+            "docstruct",
+            "docstruct_math",
+            "pymupdf",
+            "span_source_digest"
+          ],
+          "title": "Versions",
+          "type": "object"
+        }
+      },
+      "required": [
+        "request_fingerprint",
+        "versions"
+      ],
+      "title": "Binding",
+      "type": "object"
+    },
+    "ClaimedOverlay": {
+      "additionalProperties": false,
+      "description": "An overlay candidate this capability read inline math in.",
+      "properties": {
+        "overlay_id": {
+          "title": "Overlay Id",
+          "type": "string"
+        },
+        "host_id": {
+          "title": "Host Id",
+          "type": "string"
+        },
+        "outcome": {
+          "const": "inline-math",
+          "title": "Outcome",
+          "type": "string"
+        },
+        "input_fingerprint": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Input Fingerprint",
+          "type": "string"
+        }
+      },
+      "required": [
+        "overlay_id",
+        "host_id",
+        "outcome",
+        "input_fingerprint"
+      ],
+      "title": "ClaimedOverlay",
+      "type": "object"
+    },
+    "ElementResult": {
+      "additionalProperties": false,
+      "description": "What became of one element: its final text/table, and the run counts.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "input_fingerprint": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Input Fingerprint",
+          "type": "string"
+        },
+        "changed": {
+          "title": "Changed",
+          "type": "boolean"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text"
+        },
+        "table_ast": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Table Ast"
+        },
+        "matched_runs": {
+          "minimum": 0,
+          "title": "Matched Runs",
+          "type": "integer"
+        },
+        "unmatched_runs": {
+          "minimum": 0,
+          "title": "Unmatched Runs",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "input_fingerprint",
+        "changed",
+        "matched_runs",
+        "unmatched_runs"
+      ],
+      "title": "ElementResult",
+      "type": "object"
+    },
+    "InlineMathStats": {
+      "additionalProperties": false,
+      "description": "Document-level totals: elements processed, and the runs written or not.",
+      "properties": {
+        "elements": {
+          "minimum": 0,
+          "title": "Elements",
+          "type": "integer"
+        },
+        "marked": {
+          "minimum": 0,
+          "title": "Marked",
+          "type": "integer"
+        },
+        "unmatched": {
+          "minimum": 0,
+          "title": "Unmatched",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "elements",
+        "marked",
+        "unmatched"
+      ],
+      "title": "InlineMathStats",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "contract": {
+      "const": "inline-math@1",
+      "title": "Contract",
+      "type": "string"
+    },
+    "binding": {
+      "$ref": "#/$defs/Binding"
+    },
+    "status": {
+      "enum": [
+        "marked",
+        "spans_unavailable"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "stats": {
+      "$ref": "#/$defs/InlineMathStats"
+    },
+    "results": {
+      "items": {
+        "$ref": "#/$defs/ElementResult"
+      },
+      "maxItems": 2000,
+      "title": "Results",
+      "type": "array"
+    },
+    "claimed_overlays": {
+      "items": {
+        "$ref": "#/$defs/ClaimedOverlay"
+      },
+      "maxItems": 2000,
+      "title": "Claimed Overlays",
+      "type": "array"
+    }
+  },
+  "required": [
+    "contract",
+    "binding",
+    "status",
+    "stats",
+    "results",
+    "claimed_overlays"
+  ],
+  "title": "InlineMathResult",
+  "type": "object"
+}

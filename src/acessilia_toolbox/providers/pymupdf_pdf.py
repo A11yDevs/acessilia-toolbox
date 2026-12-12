@@ -344,11 +344,12 @@ class PyMuPDFProvider:
         )
 
     def versions(self) -> dict[str, str]:
-        if fitz is None:
+        release = pymupdf_version()
+        if release is None:
             return {"provider": self.descriptor.version}
         return {
             "provider": self.descriptor.version,
-            "pymupdf": str(fitz.version[0]),
+            "pymupdf": release,
         }
 
     def health(self) -> ProviderHealth:
@@ -363,7 +364,7 @@ class PyMuPDFProvider:
         return ProviderHealth(
             provider=self.descriptor.id,
             healthy=True,
-            version=str(fitz.version[0]),
+            version=pymupdf_version(),
             checked_at=checked_at,
         )
 
@@ -405,66 +406,7 @@ class PyMuPDFProvider:
     def _text_spans(
         self, payload: bytes | BinaryIO, params: dict[str, Any]
     ) -> dict[str, Any]:
-        """The text layer of the requested pages as lines of styled spans.
-
-        Coordinates are the unrotated page space PyMuPDF extracts in (top-left
-        origin, points); a rotated page reports its rotation. Image blocks and
-        whitespace-only spans are skipped and spans are trimmed (``_span``):
-        TeX writes inter-word glue as spans of its own, about a third of a
-        page's spans, and the gap they leave is still in the boxes around it.
-        """
-        requested = params.get("pages")
-        try:
-            with _open_document(payload, "pdf", provider_id=self.descriptor.id) as doc:
-                page_count = len(doc)
-                numbers = self._span_page_numbers(requested, page_count)
-                try:
-                    # A password-protected PDF opens but fails on its first page.
-                    loaded = [doc[number - 1] for number in numbers]
-                except Exception as error:
-                    raise InvalidInputError(
-                        f"cannot open the input as application/pdf: {error}",
-                        provider=self.descriptor.id,
-                    ) from error
-                pages = [
-                    _page_spans(page, number)
-                    for page, number in zip(loaded, numbers, strict=True)
-                ]
-        except (InvalidInputError, ProviderExecutionError):
-            raise
-        except Exception as error:
-            raise InvalidInputError(
-                f"cannot open the input as application/pdf: {error}",
-                provider=self.descriptor.id,
-            ) from error
-        return {"page_count": page_count, "coord_origin": "TOPLEFT", "pages": pages}
-
-    def _span_page_numbers(self, requested: Any, page_count: int) -> list[int]:
-        if requested is None:
-            if page_count > MAX_SPAN_PAGES:
-                raise InvalidInputError(
-                    f"the document has {page_count} pages; request at most "
-                    f"{MAX_SPAN_PAGES} with the pages parameter",
-                    provider=self.descriptor.id,
-                )
-            return list(range(1, page_count + 1))
-        if (
-            not isinstance(requested, list)
-            or not requested
-            or len(requested) > MAX_SPAN_PAGES
-            or any(type(number) is not int for number in requested)
-        ):
-            raise InvalidInputError(
-                f"pages must be a list of 1 to {MAX_SPAN_PAGES} page numbers",
-                provider=self.descriptor.id,
-            )
-        out_of_range = [n for n in requested if not 1 <= n <= page_count]
-        if out_of_range:
-            raise InvalidInputError(
-                f"pages {out_of_range} out of range (1-{page_count})",
-                provider=self.descriptor.id,
-            )
-        return sorted(set(requested))
+        return text_spans(payload, params.get("pages"), provider_id=self.descriptor.id)
 
     def _render(
         self, payload: bytes | BinaryIO, filename: str, params: dict[str, Any]
@@ -781,6 +723,86 @@ def _clip_used(rect: Any, page_rect: Any, origin: str) -> dict[str, Any]:
         "bottom": bottom,
         "coord_origin": origin,
     }
+
+
+def pymupdf_version() -> str | None:
+    """The release PyMuPDF reports, or ``None`` when PyMuPDF is not installed.
+
+    One reading for every consumer: ``document.text.spans`` publishes it in the
+    provenance and ``document.math.mark_inline`` binds its cache identity to it
+    (Core addendum R6, section 5.4).
+    """
+    return None if fitz is None else str(fitz.__version__)
+
+
+def text_spans(
+    payload: bytes | BinaryIO, pages: Any = None, *, provider_id: str = "pymupdf-pdf"
+) -> dict[str, Any]:
+    """The text layer of the requested pages as lines of styled spans.
+
+    Coordinates are the unrotated page space PyMuPDF extracts in (top-left
+    origin, points); a rotated page reports its rotation. Image blocks and
+    whitespace-only spans are skipped and spans are trimmed (``_span``):
+    TeX writes inter-word glue as spans of its own, about a third of a
+    page's spans, and the gap they leave is still in the boxes around it.
+
+    ``document.text.spans`` and ``document.math.mark_inline`` read the text
+    layer through this one function, so a capability that needs spans reuses
+    this provider instead of holding an extraction of its own (ADR-0032).
+    """
+    try:
+        with _open_document(payload, "pdf", provider_id=provider_id) as doc:
+            page_count = len(doc)
+            numbers = _span_page_numbers(pages, page_count, provider_id)
+            try:
+                # A password-protected PDF opens but fails on its first page.
+                loaded = [doc[number - 1] for number in numbers]
+            except Exception as error:
+                raise InvalidInputError(
+                    f"cannot open the input as application/pdf: {error}",
+                    provider=provider_id,
+                ) from error
+            content = [
+                _page_spans(page, number)
+                for page, number in zip(loaded, numbers, strict=True)
+            ]
+    except (InvalidInputError, ProviderExecutionError):
+        raise
+    except Exception as error:
+        raise InvalidInputError(
+            f"cannot open the input as application/pdf: {error}",
+            provider=provider_id,
+        ) from error
+    return {"page_count": page_count, "coord_origin": "TOPLEFT", "pages": content}
+
+
+def _span_page_numbers(requested: Any, page_count: int, provider: str) -> list[int]:
+    """The pages to read, in order: every page, or the requested ones, checked."""
+    if requested is None:
+        if page_count > MAX_SPAN_PAGES:
+            raise InvalidInputError(
+                f"the document has {page_count} pages; request at most "
+                f"{MAX_SPAN_PAGES} with the pages parameter",
+                provider=provider,
+            )
+        return list(range(1, page_count + 1))
+    if (
+        not isinstance(requested, list | tuple)
+        or not requested
+        or len(requested) > MAX_SPAN_PAGES
+        or any(type(number) is not int for number in requested)
+    ):
+        raise InvalidInputError(
+            f"pages must be a list of 1 to {MAX_SPAN_PAGES} page numbers",
+            provider=provider,
+        )
+    out_of_range = [number for number in requested if not 1 <= number <= page_count]
+    if out_of_range:
+        raise InvalidInputError(
+            f"pages {out_of_range} out of range (1-{page_count})",
+            provider=provider,
+        )
+    return sorted(set(requested))
 
 
 def _clip_rect(page_rect: Any, box: ClipBox | None, provider: str) -> Any:

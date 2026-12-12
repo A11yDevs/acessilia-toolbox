@@ -1,0 +1,414 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:a11y-devs:schema:inline-math-request:1.0.0",
+  "$defs": {
+    "ElementPlacement": {
+      "additionalProperties": false,
+      "description": "Where an element lies: one page and its box there.",
+      "properties": {
+        "page_number": {
+          "minimum": 1,
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "bbox": {
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Bbox",
+          "type": "array"
+        }
+      },
+      "required": [
+        "page_number",
+        "bbox"
+      ],
+      "title": "ElementPlacement",
+      "type": "object"
+    },
+    "ElementWithPlacements": {
+      "additionalProperties": false,
+      "description": "One element the caller may have inline math in, with its provenance.\n\n``input_fingerprint`` is computed by the caller before the request and is\nechoed back verbatim: the capability never recomputes consumer identity.",
+      "properties": {
+        "id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "paragraph",
+            "heading",
+            "table",
+            "list_item",
+            "caption",
+            "footnote",
+            "other"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "input_fingerprint": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Input Fingerprint",
+          "type": "string"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "maxLength": 12582912,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text"
+        },
+        "table_ast": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Table Ast"
+        },
+        "placements": {
+          "items": {
+            "$ref": "#/$defs/ElementPlacement"
+          },
+          "maxItems": 2000,
+          "title": "Placements",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "input_fingerprint",
+        "placements"
+      ],
+      "title": "ElementWithPlacements",
+      "type": "object"
+    },
+    "OverlayCandidate": {
+      "additionalProperties": false,
+      "description": "An overlay region that may host inline math (a picture or formula region).",
+      "properties": {
+        "id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "page_number": {
+          "minimum": 1,
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "bbox": {
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Bbox",
+          "type": "array"
+        },
+        "text": {
+          "maxLength": 12582912,
+          "title": "Text",
+          "type": "string"
+        },
+        "input_fingerprint": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Input Fingerprint",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "page_number",
+        "bbox",
+        "text",
+        "input_fingerprint"
+      ],
+      "title": "OverlayCandidate",
+      "type": "object"
+    },
+    "TextSpan": {
+      "additionalProperties": false,
+      "description": "One span of a ``text-spans@1`` page: ``document.text.spans`` publishes it.",
+      "properties": {
+        "text": {
+          "maxLength": 12582912,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "font": {
+          "maxLength": 256,
+          "title": "Font",
+          "type": "string"
+        },
+        "size": {
+          "minimum": 0.0,
+          "title": "Size",
+          "type": "number"
+        },
+        "flags": {
+          "minimum": 0,
+          "title": "Flags",
+          "type": "integer"
+        },
+        "bbox": {
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Bbox",
+          "type": "array"
+        },
+        "origin": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Origin",
+          "type": "array"
+        }
+      },
+      "required": [
+        "text",
+        "font",
+        "size",
+        "flags",
+        "bbox",
+        "origin"
+      ],
+      "title": "TextSpan",
+      "type": "object"
+    },
+    "TextSpanLine": {
+      "additionalProperties": false,
+      "properties": {
+        "bbox": {
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Bbox",
+          "type": "array"
+        },
+        "spans": {
+          "items": {
+            "$ref": "#/$defs/TextSpan"
+          },
+          "maxItems": 2000,
+          "minItems": 1,
+          "title": "Spans",
+          "type": "array"
+        }
+      },
+      "required": [
+        "bbox",
+        "spans"
+      ],
+      "title": "TextSpanLine",
+      "type": "object"
+    },
+    "TextSpansPage": {
+      "additionalProperties": false,
+      "description": "A ``text-spans@1`` page object, minus the redundant ``page_number``.\n\nThe fixture is the page as ``document.text.spans`` returns it, keyed by the\npage number the request supplies, so a capture of production output can be\nreplayed verbatim.",
+      "properties": {
+        "width": {
+          "minimum": 0.0,
+          "title": "Width",
+          "type": "number"
+        },
+        "height": {
+          "minimum": 0.0,
+          "title": "Height",
+          "type": "number"
+        },
+        "rotation": {
+          "enum": [
+            0,
+            90,
+            180,
+            270
+          ],
+          "title": "Rotation",
+          "type": "integer"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/TextSpanLine"
+          },
+          "maxItems": 2000,
+          "title": "Lines",
+          "type": "array"
+        }
+      },
+      "required": [
+        "width",
+        "height",
+        "rotation",
+        "lines"
+      ],
+      "title": "TextSpansPage",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "The closed operation parameter object (``inline-math-request@1``).\n\nExactly one source of spans: the production route names the pages of the\nPDF the execute envelope resolved, and leaves the fixture fields out; the\ntest-only fixture route carries ``spans_by_page`` with\n``coord_origin=\"TOPLEFT\"`` and names no pages.",
+  "properties": {
+    "contract": {
+      "const": "inline-math@1",
+      "title": "Contract",
+      "type": "string"
+    },
+    "pages": {
+      "anyOf": [
+        {
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "maxItems": 200,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Pages"
+    },
+    "coord_origin": {
+      "anyOf": [
+        {
+          "const": "TOPLEFT",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Coord Origin"
+    },
+    "spans_by_page": {
+      "anyOf": [
+        {
+          "type": "object",
+          "patternProperties": {
+            "^[1-9]\\d*$": {
+              "$ref": "#/$defs/TextSpansPage"
+            }
+          },
+          "additionalProperties": false,
+          "minProperties": 1
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Spans By Page"
+    },
+    "policy": {
+      "default": "fonts",
+      "enum": [
+        "off",
+        "fonts"
+      ],
+      "title": "Policy",
+      "type": "string"
+    },
+    "elements": {
+      "items": {
+        "$ref": "#/$defs/ElementWithPlacements"
+      },
+      "maxItems": 2000,
+      "title": "Elements",
+      "type": "array"
+    },
+    "overlay_candidates": {
+      "items": {
+        "$ref": "#/$defs/OverlayCandidate"
+      },
+      "maxItems": 2000,
+      "title": "Overlay Candidates",
+      "type": "array"
+    }
+  },
+  "required": [
+    "contract",
+    "elements",
+    "overlay_candidates"
+  ],
+  "title": "InlineMathParameters",
+  "type": "object"
+}
