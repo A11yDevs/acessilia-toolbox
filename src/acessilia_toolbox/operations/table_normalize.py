@@ -1,4 +1,4 @@
-"""Version-1 DTOs and the four operations of ``document.table.normalize@1``.
+"""DTOs and the four operations of ``document.table.normalize``, versions 1 and 2.
 
 C-10 phase 1 (A11yDevs/acessilia#1135) composes the pure docstruct table
 functions and returns evidence; which table to keep, replace or review stays
@@ -16,6 +16,15 @@ grid cells (rows times columns of the normalized grid), checked before any
 projection or text parsing: ``normalize_structured`` reports
 ``table_limits_exceeded``, the other operations reject the request.
 
+Version 2 is additive and leaves version 1 untouched: the same four operations
+and result shape, with one extra rule in ``assess_garble``. A batch is also
+limited by the explicit AST cell records it materializes
+(``MAX_BATCH_MATERIALIZED_CELLS``), a cost bound the logical grid and the 8 MiB
+request limit cannot express: 500 small tables are 500,000 records while each
+table stays far below 100,000 grid cells. Span-implied grid positions are not
+materialized cells, and the ceiling is scoped to ``assess_garble``; the other
+operations are not covered until measured. The value is provisional.
+
 See ``docs/table-normalize.md``.
 """
 
@@ -23,7 +32,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
 from docstruct.tables.ast import (
     linearize_table_for_text,
@@ -56,6 +65,7 @@ from acessilia_toolbox.operations.docstruct_envelope import (
 
 COMPOSITION = "table-normalize/1.0.0"
 CONTRACT: Literal["table-normalize@1"] = "table-normalize@1"
+CONTRACT_V2: Literal["table-normalize@2"] = "table-normalize@2"
 
 MAX_TABLES = 500
 MAX_ROWS = 10_000
@@ -68,6 +78,10 @@ MAX_ROWSPAN = 10_000
 MAX_COLSPAN = 1_000
 MAX_ROW_COLSPAN = 1_000
 MAX_GRID_CELLS = 100_000
+#: Explicit AST cell records one ``assess_garble`` batch of version 2 may carry.
+#: Provisional: the host factor is not calibrated and the representative D12
+#: measurement is outstanding (A11yDevs/acessilia#1135).
+MAX_BATCH_MATERIALIZED_CELLS = 100_000
 
 _TABLE_WORD = re.compile(r"\w{2,}")
 _SECTIONS = ("header", "body", "footer")
@@ -633,23 +647,173 @@ def run_table_normalize(
     raise InvalidInputError("unsupported table-normalize operation")
 
 
+# -- Version 2 ----------------------------------------------------------------
+#
+# ``document.table.normalize@2`` publishes the four operations of version 1
+# with the same request and result shape, and adds one rule to
+# ``assess_garble``: the batch ceiling over materialized AST cells. The
+# versions are separate contracts, so version 1 keeps its own DTOs, adapters and
+# execution untouched, and every version-2 class below only restates the
+# ``contract`` member it publishes. The ``assignment`` ignores are the price of
+# that restatement: pydantic narrows the field, mypy compares it with the
+# version-1 literal it inherits.
+
+
+class AssessGarbleRequestV2(AssessGarbleRequest):
+    contract: Literal["table-normalize@2"]  # type: ignore[assignment]
+
+
+class BackfillFromTextRequestV2(BackfillFromTextRequest):
+    contract: Literal["table-normalize@2"]  # type: ignore[assignment]
+
+
+class NormalizeStructuredRequestV2(NormalizeStructuredRequest):
+    contract: Literal["table-normalize@2"]  # type: ignore[assignment]
+
+
+class CompareRereadRequestV2(CompareRereadRequest):
+    contract: Literal["table-normalize@2"]  # type: ignore[assignment]
+
+
+_RequestV2 = (
+    AssessGarbleRequestV2
+    | BackfillFromTextRequestV2
+    | NormalizeStructuredRequestV2
+    | CompareRereadRequestV2
+)
+TableNormalizeV2RequestAdapter: TypeAdapter[_RequestV2] = TypeAdapter(
+    Annotated[_RequestV2, Field(discriminator="operation")]
+)
+
+
+class AssessGarbleResultV2(AssessGarbleResult):
+    contract: Literal["table-normalize@2"]  # type: ignore[assignment]
+
+
+class BackfillResultV2(BackfillResult):
+    contract: Literal["table-normalize@2"]  # type: ignore[assignment]
+
+
+class NormalizeResultV2(NormalizeResult):
+    contract: Literal["table-normalize@2"]  # type: ignore[assignment]
+
+
+class CompareResultV2(CompareResult):
+    contract: Literal["table-normalize@2"]  # type: ignore[assignment]
+
+
+_ResultV2 = AssessGarbleResultV2 | BackfillResultV2 | NormalizeResultV2 | CompareResultV2
+TableNormalizeV2ResultAdapter: TypeAdapter[_ResultV2] = TypeAdapter(
+    Annotated[_ResultV2, Field(discriminator="operation")]
+)
+
+
+def batch_materialized_cells(tables: Iterable[Mapping[str, Any]]) -> int:
+    """Explicit AST cell records of an ``assess_garble`` batch.
+
+    One cell object counts once, whatever its ``rowspan`` or ``colspan``: the
+    virtual grid positions a span occupies are not materialized records. A
+    table with no AST contributes nothing; a text-only table is bounded by the
+    request size and the per-table grid limit instead.
+    """
+    total = 0
+    for table in tables:
+        ast = table.get("table_ast")
+        if ast is None:
+            continue
+        for name in _SECTIONS:
+            for row in ast.get(name) or ():
+                total += len(row.get("cells") or ())
+    return total
+
+
+def _batch_too_large(materialized: int) -> InvalidInputError:
+    return InvalidInputError(
+        f"assess_garble batch has {materialized} materialized cells; "
+        f"the limit is {MAX_BATCH_MATERIALIZED_CELLS}",
+        reason="batch_materialized_cells_exceeded",
+        max_materialized_cells=MAX_BATCH_MATERIALIZED_CELLS,
+        materialized_cells=materialized,
+    )
+
+
+def _as_v2(result: _Result) -> _ResultV2:
+    """A version-1 result validated as the version-2 contract of its operation.
+
+    Both versions publish the same result shape; only the ``contract`` member
+    differs, so the unchanged operations are carried over by validation rather
+    than by a second copy of each of them.
+    """
+    return TableNormalizeV2ResultAdapter.validate_python(
+        {**result.model_dump(mode="json"), "contract": CONTRACT_V2}
+    )
+
+
+def _assess_garble_v2(
+    request: AssessGarbleRequestV2,
+    raw: Mapping[str, Any],
+    binding: Binding,
+    check_deadline: Callable[[], None],
+) -> AssessGarbleResultV2:
+    # The aggregate bound is decided before the per-table grid checks and
+    # before docstruct reads any table.
+    materialized = batch_materialized_cells(raw["tables"])
+    if materialized > MAX_BATCH_MATERIALIZED_CELLS:
+        raise _batch_too_large(materialized)
+    result = _assess_garble(request, raw, binding, check_deadline)
+    return cast("AssessGarbleResultV2", _as_v2(result))
+
+
+def run_table_normalize_v2(
+    request: _RequestV2, raw: Mapping[str, Any], check_deadline: Callable[[], None]
+) -> _ResultV2:
+    """Execute one validated version-2 table operation; ``raw`` is the request as received.
+
+    The binding is the version-1 one: ``composition`` names the provider
+    composition that serves both versions, and the request itself (including
+    its ``contract``) is what separates their cache identities.
+    """
+    binding = Binding.model_validate(binding_values(raw, COMPOSITION))
+    if isinstance(request, AssessGarbleRequestV2):
+        return _assess_garble_v2(request, raw, binding, check_deadline)
+    if isinstance(request, BackfillFromTextRequestV2):
+        return _as_v2(_backfill_from_text(request, binding))
+    if isinstance(request, NormalizeStructuredRequestV2):
+        return _as_v2(_normalize_structured(request, raw, binding, check_deadline))
+    return _as_v2(_compare_reread(request, raw, binding))
+
+
 __all__ = [
     "COMPOSITION",
     "CONTRACT",
+    "CONTRACT_V2",
+    "MAX_BATCH_MATERIALIZED_CELLS",
     "MAX_GRID_CELLS",
     "MAX_ROW_COLSPAN",
     "MAX_TABLES",
     "AssessGarbleRequest",
+    "AssessGarbleRequestV2",
     "AssessGarbleResult",
+    "AssessGarbleResultV2",
     "BackfillFromTextRequest",
+    "BackfillFromTextRequestV2",
     "BackfillResult",
+    "BackfillResultV2",
     "CompareRereadRequest",
+    "CompareRereadRequestV2",
     "CompareResult",
+    "CompareResultV2",
     "NormalizeResult",
+    "NormalizeResultV2",
     "NormalizeStructuredRequest",
+    "NormalizeStructuredRequestV2",
     "TableNormalizeRequestAdapter",
     "TableNormalizeResultAdapter",
+    "TableNormalizeV2RequestAdapter",
+    "TableNormalizeV2ResultAdapter",
+    "batch_materialized_cells",
     "exceeds_grid_limits",
     "run_table_normalize",
+    "run_table_normalize_v2",
     "text_grid_cells",
 ]

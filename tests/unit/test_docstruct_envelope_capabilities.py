@@ -200,7 +200,7 @@ def test_schemas_are_generated_from_the_operational_dtos() -> None:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     outputs = module.outputs()
-    assert len(outputs) == 4
+    assert len(outputs) == 6
     for path, content in outputs.items():
         assert path.read_text(encoding="utf-8") == content
 
@@ -298,9 +298,11 @@ def test_size_media_type_parameters_and_capability_errors(capability: str) -> No
         execute_bytes(capability, b"{}", media_type="text/plain")
     with pytest.raises(InvalidInputError):
         execute_bytes(capability, b"{}", parameters={"strategy": "x"})
-    for wrong in ({"capability_version": 2},):
-        with pytest.raises(ProviderExecutionError):
-            execute_bytes(capability, b"{}", **wrong)
+    # Version 2 of the tables capability is published; version 1 is the last
+    # one of the visual-context capability. Both adapters refuse an unserved one.
+    unsupported = 2 if capability == VISUAL else 3
+    with pytest.raises(ProviderExecutionError):
+        execute_bytes(capability, b"{}", capability_version=unsupported)
 
 
 OPERATION_MODULES = [
@@ -418,6 +420,7 @@ def test_cancellation_is_a_409_with_no_stored_or_cached_result(
             payload(sample(operation)),
             filename="request.json",
             media_type="application/json",
+            capability_version=1,
             operation=pending,
         )
 
@@ -440,7 +443,11 @@ def test_cache_is_idempotent_and_invalidated_by_a_new_composition(
 
     def execute() -> Any:
         return runtime.execute(
-            capability, data, filename="request.json", media_type="application/json"
+            capability,
+            data,
+            filename="request.json",
+            media_type="application/json",
+            capability_version=1,
         )
 
     first, repeated = execute(), execute()
@@ -481,13 +488,21 @@ def test_every_deployment_registers_both_providers(config: Path) -> None:
 def test_contract_publishes_both_capabilities_with_published_schemas() -> None:
     contract = json.loads((ROOT / "contract/toolbox-contract.json").read_text(encoding="utf-8"))
     refs = {entry["ref"]: entry["status"] for entry in contract["schema_refs"]}
-    published = {c["id"]: c for c in contract["capabilities"]}
+    published = {(c["id"], c["version"]): c for c in contract["capabilities"]}
 
     for capability, provider in PROVIDERS.items():
-        entry = published[capability]
-        assert (entry["version"], entry["providers"]) == (1, [provider])
+        entry = published[(capability, 1)]
+        assert entry["providers"] == [provider]
         assert entry["execution"]["deterministic"] is True
         assert refs[entry["input"]["schema"]] == refs[entry["output"]["schema"]] == "published"
+
+    # The tables capability publishes version 2 next to version 1.
+    version_2 = published[(TABLES, 2)]
+    assert version_2["providers"] == [PROVIDERS[TABLES]]
+    assert version_2["execution"]["pre_cache_validation"] is True
+    for side in ("input", "output"):
+        assert version_2[side]["schema"].endswith("@2")
+        assert refs[version_2[side]["schema"]] == "published"
 
 
 def test_authenticated_rest_dispatch_and_typed_errors(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -503,7 +518,9 @@ def test_authenticated_rest_dispatch_and_typed_errors(monkeypatch: pytest.Monkey
             endpoint = f"/v1/capabilities/{capability}:execute"
             assert client.post(endpoint, files=files).status_code == 401
 
-            response = client.post(endpoint, files=files, headers=headers)
+            # Version 2 is the latest table-normalize contract, so a version-1
+            # body is only served when the caller pins it (see test_table_normalize_v2).
+            response = client.post(endpoint, files=files, headers=headers, data={"version": "1"})
 
             assert response.status_code == 200, response.text
             assert response.json()["capability"] == f"{capability}@1"
