@@ -56,6 +56,7 @@ from acessilia_toolbox.core.errors import (
     ToolboxError,
 )
 from acessilia_toolbox.core.operation_retention import ERROR_SNAPSHOT_BYTES, bounded_json
+from acessilia_toolbox.core.operations import may_have_entered_provider
 
 if TYPE_CHECKING:
     from acessilia_toolbox.core.durable_operations import AcquiredWork, DurableOperationStore
@@ -248,6 +249,12 @@ async def _run_and_complete(
     proxy = _DurableCancelProxy(durable, acquired)
     stop_renewal = asyncio.Event()
     provider_completed = False
+    #: Provider entry is tracked separately from the logical outcome: a failure
+    #: proven before the provider call started (input preparation, sealed-binding
+    #: drift, pre-entry cancellation) must not leave physical capacity charged
+    #: forever, while any other exception keeps the conservative DO-03 charge.
+    provider_failure: BaseException | None = None
+    executor_entered = False
 
     async def renew() -> None:
         while not stop_renewal.is_set():
@@ -275,6 +282,7 @@ async def _run_and_complete(
     renewal = asyncio.create_task(renew())
     try:
         payload, filename, media_type = await prepare_input()
+        executor_entered = True
         result = await run_blocking(
             runner.execute,
             acquired.capability_id,
@@ -321,6 +329,7 @@ async def _run_and_complete(
             )
         return response
     except BaseException as exc:
+        provider_failure = exc
         cancelled = await _complete_failed(durable, acquired, exc)
         if cancelled:
             raise OperationCancelledError(
@@ -337,6 +346,25 @@ async def _run_and_complete(
                     attempt_id=acquired.attempt_id,
                     evidence_kind="provider_termination_confirmed",
                     evidence_detail="provider execution returned a completed result",
+                )
+            elif provider_failure is not None and (
+                not executor_entered or not may_have_entered_provider(provider_failure)
+            ):
+                # Either the failure happened while preparing the input (the
+                # executor was never called), or the executor proved it happened
+                # before its provider call. There is then no upstream
+                # computation to be uncertain about, so this is the only
+                # exceptional path allowed to release the physical reservation;
+                # a cancellation or timeout raised inside the provider call
+                # never reaches it.
+                await run_blocking(
+                    durable.confirm_attempt_terminated,
+                    attempt_id=acquired.attempt_id,
+                    evidence_kind="provider_not_entered",
+                    evidence_detail=(
+                        "execution failed before provider entry; "
+                        "no upstream call was started"
+                    ),
                 )
         finally:
             stop_renewal.set()

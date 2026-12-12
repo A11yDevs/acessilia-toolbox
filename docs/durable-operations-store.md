@@ -86,14 +86,20 @@ Each worker acquisition increments `ownership_generation` (fencing token) and re
   A remote timeout, lost connection, other executor exception or client-process exit is
   not proof that the provider stopped. REST confirms completion separately after an actual
   successful synchronous result; exceptional paths remain charged until explicit evidence.
-  A local supervisor may confirm its own joined computation, without generalizing that
-  evidence to independent HTTP providers. Live artifacts and terminal markers remain
-  protected while the physical reservation is unresolved.
+  One exception is proven, not assumed: when the executor fails before invoking the
+  provider (manifest or input validation, output-contract preparation, cache-key
+  preparation, a cancellation checkpoint), it marks the error as pre-entry and the
+  caller confirms `provider_not_entered`, because no upstream work could have started.
+  A cancellation, timeout or error raised inside the provider call is never marked and
+  keeps its reservation. A local supervisor may confirm its own joined computation,
+  without generalizing that evidence to independent HTTP providers. Live artifacts and
+  terminal markers remain protected while the physical reservation is unresolved.
 - **Verifiable evidence required:** A `POSSIBLY_ACTIVE` attempt transitions to
   `CONFIRMED_STOPPED` (releasing its slot and changing `physical_execution` to `drained`)
   ONLY through `confirm_attempt_terminated()` or `confirm_worker_terminated()` carrying a
   valid `evidence_kind` (`worker_exit_confirmed`, `provider_termination_confirmed`,
-  `worker_returned_after_fence`, or `operator_reconciled`) and non-empty `evidence_detail`.
+  `provider_not_entered`, `worker_returned_after_fence`, or `operator_reconciled`) and
+  non-empty `evidence_detail`.
 
 REST applies `TOOLBOX_MAX_CONCURRENT_EXECUTIONS` to durable acquisition as well as its
 local request semaphore. Releasing a drained HTTP request's local slot does not free its

@@ -31,6 +31,7 @@ from acessilia_toolbox.core.durable_operations_policy import (
     StaleOwnershipError,
 )
 from acessilia_toolbox.core.errors import (
+    ConfigurationError,
     OperationNotFoundError,
     ProviderUnavailableError,
     ToolboxError,
@@ -359,6 +360,11 @@ def test_typed_no_recognition_is_retained_without_invalid_latex_or_retry(tmp_pat
                 runner=dispatcher.runner,
             )
         assert replayed.value.code == "fixture_no_recognition"
+        # The error came from inside the provider call, so it is not proof of
+        # physical termination (AR-03): the reservation stays charged until
+        # explicit evidence, unlike a failure proven before provider entry.
+        assert record.physical_execution == "possibly_active"
+        assert dispatcher.durable.count_physical_slots_in_use().total_occupied == 1
         assert asyncio.run(dispatcher.run_once()) is None
         assert calls(tmp_path) == ["called"]
     finally:
@@ -525,6 +531,63 @@ def test_changed_sealed_provider_refuses_before_provider_entry(slice_, tmp_path)
     record = asyncio.run(dispatcher.run_once())
     assert record.state == "failed" and record.error["code"] == "configuration_error"
     assert calls(tmp_path) == []
+    # RV-01: the failure is proven to happen before provider entry, so the
+    # physical reservation must be released. Keeping it would permanently
+    # consume the dispatcher's only slot and stop every later acquisition.
+    assert record.physical_execution == "drained"
+    assert dispatcher.durable.count_physical_slots_in_use().total_occupied == 0
+    assert asyncio.run(submit(dispatcher, artifacts, operation_id="after")).state == "queued"
+    following = asyncio.run(dispatcher.run_once())
+    assert following is not None and following.state == "finished"
+    assert calls(tmp_path) == ["called"]
+
+
+def test_executor_internal_pre_provider_failure_releases_capacity(
+    slice_, tmp_path, monkeypatch,
+):
+    # RV-01 through the executor's own boundary: output-contract preparation
+    # fails before any provider call, so the attempt must not stay charged.
+    dispatcher, _, _, artifacts = slice_
+    asyncio.run(submit(dispatcher, artifacts))
+
+    def refuse(manifest, provider_id):
+        raise ConfigurationError("output contract cannot be prepared")
+
+    monkeypatch.setattr(dispatcher.runner.output_validation, "prepare", refuse)
+    record = asyncio.run(dispatcher.run_once())
+    assert record.state == "failed" and record.error["code"] == "configuration_error"
+    assert record.physical_execution == "drained"
+    assert dispatcher.durable.count_physical_slots_in_use().total_occupied == 0
+    assert calls(tmp_path) == []
+
+
+def test_unmarked_executor_failure_keeps_the_physical_reservation(
+    slice_, tmp_path, monkeypatch,
+):
+    # The negative direction of RV-01: without positive pre-entry evidence a
+    # client-side error never proves that remote computation stopped (AR-03),
+    # so the reservation stays charged.
+    dispatcher, _, _, artifacts = slice_
+    asyncio.run(submit(dispatcher, artifacts))
+    entered, release = threading.Event(), threading.Event()
+
+    def interrupted(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        raise ProviderUnavailableError("provider call interrupted")
+
+    monkeypatch.setattr(dispatcher.runner, "execute", interrupted)
+
+    async def run():
+        work = asyncio.create_task(dispatcher.run_once())
+        assert await asyncio.to_thread(entered.wait, 3)
+        release.set()
+        return await work
+
+    record = asyncio.run(run())
+    assert record.state == "failed"
+    assert record.physical_execution == "possibly_active"
+    assert dispatcher.durable.count_physical_slots_in_use().total_occupied == 1
 
 
 def test_renewal_covers_reference_publication_and_graceful_stop(slice_, monkeypatch):

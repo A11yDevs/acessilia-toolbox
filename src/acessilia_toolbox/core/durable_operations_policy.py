@@ -64,6 +64,7 @@ AttemptPhysicalState = Literal["ACTIVE", "POSSIBLY_ACTIVE", "CONFIRMED_STOPPED",
 PhysicalTerminationEvidenceKind = Literal[
     "worker_exit_confirmed",
     "provider_termination_confirmed",
+    "provider_not_entered",
     "worker_returned_after_fence",
     "operator_reconciled",
 ]
@@ -80,6 +81,7 @@ VALID_TERMINATION_EVIDENCE_KINDS: frozenset[str] = frozenset(
     {
         "worker_exit_confirmed",
         "provider_termination_confirmed",
+        "provider_not_entered",
         "worker_returned_after_fence",
         "operator_reconciled",
     }
