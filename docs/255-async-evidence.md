@@ -17,6 +17,10 @@ OpenAPI, legacy schemas and `artifact/latex@1` are unchanged; `observe` remains 
 deployment default. The selected provider is a deterministic test double, not a
 production provider/model choice or evidence of real remote inference.
 
+> Superseded target: this evidence covers the `@1` slice as delivered. The dispatcher
+> was later retargeted to `math.recognize@2` (#322, step 1); see
+> [the durable operations store](durable-operations-store.md#73-execution-recovery-and-compatibility).
+
 Submission verifies bounded immutable input before durable admission and seals
 the executor's effective capability/provider bindings. Matching retained
 submissions observe the same record without reopening input. Workers acquire

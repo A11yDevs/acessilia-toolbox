@@ -2,8 +2,11 @@
 
 No REST submit route or application startup hook is installed. A host explicitly
 constructs this dispatcher and owns ``run(stop)`` (including shutdown/drain).
-The only supported slice is math.recognize@1 with immutable stored input; this
-chooses no production provider and introduces no logical/Core effect authority.
+The only supported slice is math.recognize@2 (the call selected for G07,
+A11yDevs/acessilia-toolbox#322) with immutable stored input; this chooses no
+production provider and introduces no logical/Core effect authority. The
+closed @2 parameter object is validated before admission, so a command that
+its contract would refuse is never queued.
 """
 
 from __future__ import annotations
@@ -29,10 +32,13 @@ from acessilia_toolbox.core.errors import (
 )
 from acessilia_toolbox.core.executor import CapabilityExecutor
 from acessilia_toolbox.core.fingerprint import canonical_json
+from acessilia_toolbox.operations.math_recognize import (
+    CAPABILITY_ID,
+    CAPABILITY_VERSION,
+    parse_math_recognize_v2_request,
+)
 
 LOG = logging.getLogger(__name__)
-CAPABILITY_ID = "math.recognize"
-CAPABILITY_VERSION = 1
 MAX_INPUT_BYTES = 200 * 1024 * 1024
 
 
@@ -78,9 +84,12 @@ class DurableDispatcher:
         no_cache: bool = False,
         max_attempts: int = 3,
     ) -> OperationRecord:
-        """Verify recoverable input, then admit; never execute on submission.
+        """Verify recoverable input and @2 parameters, then admit; never execute.
 
         Matching retained submissions need neither input nor provider execution.
+        A new submission whose parameters ``math.recognize@2`` refuses fails
+        with its 400 before admission: inside the provider call that refusal
+        could not prove physical termination and would keep a slot charged.
         Callers must not replay an expired identity, including after its marker
         was deleted: opaque IDs cannot establish that history server-side.
         """
@@ -96,8 +105,10 @@ class DurableDispatcher:
             def verify() -> None:
                 with verified_artifact(
                     self.runner, input_artifact_id, max_bytes=MAX_INPUT_BYTES
-                ):
-                    pass
+                ) as (_, ref):
+                    parse_math_recognize_v2_request(
+                        media_type=ref.media_type, parameters=parameters
+                    )
 
             await run_blocking(verify)
         return await run_blocking(

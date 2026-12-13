@@ -274,8 +274,10 @@ Query/poll reconciliation moves expired ownership to conservative recovery. Canc
 survives restart and suppresses reacquisition; possibly active work continues consuming
 capacity until explicit physical termination evidence is supplied. The public application
 does not start a dispatcher automatically. The opt-in internal `DurableDispatcher` handles
-recoverable `math.recognize@1` commands without a waiting request; its host must explicitly
-construct, run and drain it. Without that host, queued work still requires an identical
+recoverable `math.recognize@2` commands (#322) without a waiting request; its host must
+explicitly construct, run and drain it. It admits only parameters the closed @2 object
+accepts, refusing others with `400 invalid_input` before admission, and never claims
+commands sealed for another capability or version, including `math.recognize@1`. Without that host, queued work still requires an identical
 request. Orphaned attempts require reconciliation and physical-termination evidence before
 safe retry. See the [internal async evidence and limits](255-async-evidence.md).
 Named `POST /v1/artifacts` uploads are refused before admission when the durable
