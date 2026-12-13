@@ -175,7 +175,7 @@ jobs:
   tests:
     name: tests (Python 3.12)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
 
     env:
       PYTHONDONTWRITEBYTECODE: "1"
@@ -231,7 +231,7 @@ jobs:
         run: python -m pytest tests/integration/test_dataset_legacy_paths.py -v
 
       - name: Run tests
-        run: timeout --signal=INT --kill-after=60 900 python -m pytest tests/unit/ -v --junitxml=test-results.xml
+        run: python -m pytest tests/unit/ -v --junitxml=test-results.xml
 
       - name: Validate persistence, readiness and REST response contracts
         run: >-
