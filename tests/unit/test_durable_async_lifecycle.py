@@ -25,6 +25,7 @@ from tests.fixtures.durable_async import (
 )
 from tests.fixtures.durable_rest import _qualified_sqlite_if_older_host  # noqa: F401
 
+from acessilia_toolbox.api import durable_dispatcher
 from acessilia_toolbox.api.durable_dispatcher import DurableDispatcher
 from acessilia_toolbox.core.durable_operations_policy import (
     OperationAuthorityUnavailableError,
@@ -32,6 +33,7 @@ from acessilia_toolbox.core.durable_operations_policy import (
 )
 from acessilia_toolbox.core.errors import (
     ConfigurationError,
+    InvalidInputError,
     OperationNotFoundError,
     ProviderUnavailableError,
     ToolboxError,
@@ -48,6 +50,20 @@ def slice_(tmp_path, monkeypatch):
 
 def get_result(client, operation=OPERATION):
     return client.get(f"/v1/operations/{operation}/result", headers=HEADERS)
+
+
+def assert_recognized_v2(document, latex="x^2"):
+    """The retained result is the published ``math-recognition@2`` document."""
+    assert document["contract"] == "math-recognition@2"
+    assert document["outcome"] == "recognized"
+    assert [candidate["latex"] for candidate in document["candidates"]] == [latex]
+    assert document["provenance"]["provider"] == PROVIDER
+
+
+def test_dispatcher_targets_math_recognize_version_2():
+    assert (durable_dispatcher.CAPABILITY_ID, durable_dispatcher.CAPABILITY_VERSION) == (
+        "math.recognize", 2,
+    )
 
 
 def test_submit_returns_queued_and_dispatches_without_another_request(slice_, tmp_path):
@@ -77,7 +93,8 @@ def test_submit_returns_queued_and_dispatches_without_another_request(slice_, tm
     with TestClient(app_for(*slice_)) as client:
         response = get_result(client)
         assert response.status_code == 200, response.text
-        assert response.json()["document"] == {"latex": "x^2"}
+        assert_recognized_v2(response.json()["document"])
+        assert response.json()["capability"] == "math.recognize@2"
         assert response.json()["operation_id"] == OPERATION
         for ref in response.json()["artifacts"]:
             assert dispatcher.durable.is_artifact_protected(ref["artifact_id"])
@@ -151,7 +168,7 @@ def test_duplicates_cross_mode_and_scope_do_not_execute_twice(slice_, tmp_path):
             "/v1/capabilities/math.recognize:execute",
             headers={**HEADERS, "X-Acessilia-Operation-Id": OPERATION,
                      "X-Acessilia-Attempt-Id": "different-http-attempt"},
-            data={"provider": PROVIDER, "version": "1", "artifact_id": ref.artifact_id,
+            data={"provider": PROVIDER, "version": "2", "artifact_id": ref.artifact_id,
                   "no_cache": "true"},
         )
         assert replay.status_code == 200, replay.text
@@ -170,7 +187,7 @@ def test_sync_then_async_replay_does_not_reopen_input_or_execute(slice_, tmp_pat
         response = client.post(
             "/v1/capabilities/math.recognize:execute",
             headers={**HEADERS, "X-Acessilia-Operation-Id": OPERATION},
-            data={"provider": PROVIDER, "version": "1", "artifact_id": ref.artifact_id,
+            data={"provider": PROVIDER, "version": "2", "artifact_id": ref.artifact_id,
                   "no_cache": "true"},
         )
         assert response.status_code == 200, response.text
@@ -191,21 +208,82 @@ def test_sync_then_async_replay_does_not_reopen_input_or_execute(slice_, tmp_pat
 
 def test_picker_leaves_unrecoverable_upload_and_other_capability_unclaimed(slice_, tmp_path):
     dispatcher, _, _, artifacts = slice_
-    manifest, provider = dispatcher.runner.operation_binding("math.recognize", 1, PROVIDER)
+    manifest, provider = dispatcher.runner.operation_binding("math.recognize", 2, PROVIDER)
     ref = artifacts.put(PNG, media_type="image/png", filename="crop.png")
-    for operation, capability, binding in (
-        ("raw-upload", "math.recognize", {**manifest.binding_data(), "uploaded_input": {}}),
-        ("other-capability", "document.structure.extract", manifest.binding_data()),
-    ):
+    unclaimed = (
+        ("raw-upload", "math.recognize", 2, {**manifest.binding_data(), "uploaded_input": {}}),
+        ("other-capability", "document.structure.extract", 1, manifest.binding_data()),
+        # A command sealed for the former @1 slice is not this dispatcher's work.
+        ("version-1", "math.recognize", 1, manifest.binding_data()),
+    )
+    for operation, capability, capability_version, binding in unclaimed:
         dispatcher.durable.admit(
-            operation_id=operation, task_id=TASK, capability_id=capability, capability_version=1,
-            contract_binding=binding, provider_id=PROVIDER,
-            provider_binding=provider.model_dump(mode="json"), input_artifact_id=ref.artifact_id,
+            operation_id=operation, task_id=TASK, capability_id=capability,
+            capability_version=capability_version, contract_binding=binding,
+            provider_id=PROVIDER, provider_binding=provider.model_dump(mode="json"),
+            input_artifact_id=ref.artifact_id,
         )
     assert asyncio.run(dispatcher.run_once()) is None
     assert calls(tmp_path) == []
-    assert dispatcher.durable.get_operation("raw-upload", task_id=TASK).state == "queued"
-    assert dispatcher.durable.get_operation("other-capability", task_id=TASK).state == "queued"
+    for operation, *_ in unclaimed:
+        assert dispatcher.durable.get_operation(operation, task_id=TASK).state == "queued"
+
+
+def test_version_2_parameters_are_sealed_and_reach_the_retained_result(slice_, tmp_path):
+    dispatcher, _, _, artifacts = slice_
+    parameters = {"text_layer_hint": "x^2", "separate_equation_number": True}
+    record = asyncio.run(submit(dispatcher, artifacts, parameters=parameters))
+    assert record.state == "queued"
+    assert asyncio.run(dispatcher.run_once()).state == "finished"
+    with TestClient(app_for(*slice_)) as client:
+        document = get_result(client).json()["document"]
+    assert_recognized_v2(document)
+    assert document["candidates"][0]["text_layer_agreement"] is not None
+    assert "target" not in document
+    # Different parameters are a different command, never a silent replay.
+    with pytest.raises(ToolboxError):
+        asyncio.run(submit(dispatcher, artifacts, parameters={"text_layer_hint": "y"}))
+    assert calls(tmp_path) == ["called"]
+
+
+@pytest.mark.parametrize(
+    "parameters",
+    [
+        {"unknown": True},
+        {"separate_equation_number": "yes"},
+        {"region_target": {"page": 0}},
+    ],
+)
+def test_parameters_version_2_refuses_are_never_admitted(slice_, tmp_path, parameters):
+    dispatcher, _, _, artifacts = slice_
+    with pytest.raises(InvalidInputError):
+        asyncio.run(submit(dispatcher, artifacts, parameters=parameters))
+    with pytest.raises(OperationNotFoundError):
+        dispatcher.durable.get_operation(OPERATION, task_id=TASK)
+    assert asyncio.run(dispatcher.run_once()) is None
+    assert dispatcher.durable.count_physical_slots_in_use().total_occupied == 0
+    assert calls(tmp_path) == []
+
+
+def test_explicit_legitimate_absence_is_a_retained_success(tmp_path, monkeypatch):
+    monkeypatch.setattr("acessilia_toolbox.api.auth.TOOLBOX_API_KEY", "durable-test")
+    slice_ = build_slice(tmp_path, absent=True)
+    dispatcher, _, _, artifacts = slice_
+    try:
+        asyncio.run(submit(dispatcher, artifacts))
+        record = asyncio.run(dispatcher.run_once())
+        assert record.state == "finished" and record.physical_execution == "drained"
+        with TestClient(app_for(*slice_)) as client:
+            first, replay = get_result(client), get_result(client)
+        assert first.status_code == replay.status_code == 200
+        assert first.json() == replay.json()
+        document = first.json()["document"]
+        assert document["outcome"] == "legitimate_absence"
+        assert document["candidates"] == []
+        assert asyncio.run(dispatcher.run_once()) is None
+        assert calls(tmp_path) == ["called"]
+    finally:
+        dispatcher.durable.close()
 
 
 def test_result_authentication_precedes_artifact_reads(slice_, monkeypatch):

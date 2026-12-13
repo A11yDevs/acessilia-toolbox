@@ -1,4 +1,9 @@
-"""Local math interface fixture; neither a real model nor a public no-match contract."""
+"""Local ``math.recognize@2`` fixture; neither a real model nor a public no-match contract.
+
+The deterministic provider maps its fixed reading through the published @2
+mapping (``operations.math_recognize``), so the result is a real
+``artifact/math-recognition-result@2`` document checked in ``enforce`` mode.
+"""
 
 from __future__ import annotations
 
@@ -24,6 +29,10 @@ from acessilia_toolbox.core.errors import ToolboxError
 from acessilia_toolbox.core.executor import CapabilityExecutor
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth, ProviderRegistry
+from acessilia_toolbox.operations.math_recognize import (
+    build_math_recognition_document,
+    parse_math_recognize_v2_request,
+)
 from acessilia_toolbox.providers.storage import FilesystemArtifactStore
 
 PNG = b"\x89PNG\r\n\x1a\nlocal-qualification-crop"
@@ -31,6 +40,7 @@ TASK = "async-task"
 OPERATION = "async-operation"
 PROVIDER = "deterministic-math-test"
 HEADERS = {"Authorization": "Bearer durable-test", "X-Acessilia-Task-Id": TASK}
+MANIFEST = Path("capabilities/math.recognize.v2.yaml")
 
 
 class NoRecognitionError(ToolboxError):
@@ -43,9 +53,10 @@ class NoRecognitionError(ToolboxError):
 def build_slice(
     root: Path, *, fail_provider: bool = False, no_match: bool = False,
     provider_barrier: tuple[threading.Event, threading.Event] | None = None,
+    absent: bool = False,
 ):
     manifest = CapabilityManifest.model_validate(
-        yaml.safe_load(Path("capabilities/math.recognize.yaml").read_text())
+        yaml.safe_load(MANIFEST.read_text())
     )
     manifest.providers = []
     capabilities = CapabilityRegistry([manifest])
@@ -66,10 +77,12 @@ def build_slice(
                 provider=PROVIDER, healthy=True, version="1.0.0", checked_at=datetime.now(UTC)
             )
 
-        def execute(self, capability_id, payload, **kwargs):
+        def execute(self, capability_id, payload, *, media_type, parameters=None,
+                    capability_version=1, **kwargs):
             if fail_provider:
                 raise AssertionError("result recovery must never invoke the provider")
             assert capability_id == "math.recognize"
+            assert capability_version == 2
             assert payload == PNG
             with (root / "provider-calls.txt").open("a") as witness:
                 witness.write("called\n")
@@ -81,9 +94,16 @@ def build_slice(
                 assert release.wait(5)
             if no_match:
                 raise NoRecognitionError("no formula recognized by the deterministic test provider")
+            request = parse_math_recognize_v2_request(
+                media_type=media_type, parameters=parameters
+            )
+            reading = {"outcome": "legitimate_absence"} if absent else {"latex": "x^2"}
             stamp = datetime(2026, 12, 7, tzinfo=UTC)
             return ExtractionResult(
-                document={"latex": "x^2"}, backend=PROVIDER,
+                document=build_math_recognition_document(
+                    reading, request, provider=PROVIDER, provider_version="1.0.0"
+                ),
+                backend=PROVIDER,
                 started_at=stamp, completed_at=stamp, duration_ms=1, version="1.0.0",
             )
 

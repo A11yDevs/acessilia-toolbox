@@ -17,6 +17,10 @@ ou dependência de Core/SDK. OpenAPI, schemas legados e `artifact/latex@1` perma
 inalterados; `observe` continua como padrão. O provedor determinístico de teste
 não seleciona um provedor/modelo de produção nem comprova inferência remota real.
 
+> Alvo substituído: esta evidência cobre a fatia `@1` como entregue. O despachante
+> foi depois redirecionado para `math.recognize@2` (#322, passo 1); veja
+> [o armazenamento durável de operações](durable-operations-store.md#73-execution-recovery-and-compatibility).
+
 A submissão verifica a entrada imutável com limite de tamanho antes da admissão
 durável e sela os bindings efetivos de capacidade/provedor do executor. Repetições
 retidas observam o mesmo registro sem reabrir a entrada. Workers adquirem linhas
