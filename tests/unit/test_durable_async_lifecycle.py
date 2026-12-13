@@ -98,8 +98,9 @@ def test_submit_returns_queued_and_dispatches_without_another_request(slice_, tm
         assert response.json()["operation_id"] == OPERATION
         for ref in response.json()["artifacts"]:
             assert dispatcher.durable.is_artifact_protected(ref["artifact_id"])
-        assert client.post("/v1/capabilities/math.recognize:submit").status_code == 405
-        assert not any(":submit" in path for path in client.app.openapi()["paths"])
+        # The public route exists since #322 step 2; it is authenticated and,
+        # without TOOLBOX_DURABLE_ASYNC, refuses admission (integration suite).
+        assert client.post("/v1/capabilities/math.recognize:submit").status_code == 401
 
 
 def test_independent_restart_worker_loss_and_lost_result_reply(tmp_path, monkeypatch):

@@ -13,12 +13,14 @@ from urllib.parse import quote
 import httpx
 from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from acessilia_toolbox import __version__
 from acessilia_toolbox.api import auth
 from acessilia_toolbox.api.auth import require_api_key
 from acessilia_toolbox.api.blocking import run_blocking
+from acessilia_toolbox.api.durable_dispatcher import DurableDispatcher
 from acessilia_toolbox.api.durable_wiring import (
     AUTHORITY_ID_EXPECTED_HEADER,
     AUTHORITY_ID_HEADER,
@@ -68,11 +70,13 @@ from acessilia_toolbox.core.durable_operations_policy import (
 )
 from acessilia_toolbox.core.errors import (
     AuthorizationError,
+    CapabilityNotFoundError,
     DatasetNotFoundError,
     InvalidInputError,
     OperationCancelledError,
     OperationNotFoundError,
     ProviderUnavailableError,
+    UnsupportedMediaTypeError,
     UploadTooLargeError,
 )
 from acessilia_toolbox.core.executor import CapabilityExecutor
@@ -87,6 +91,12 @@ from acessilia_toolbox.core.pddl import (
     predicates_list,
 )
 from acessilia_toolbox.core.provider import ProviderHealth, ProviderRegistry
+from acessilia_toolbox.operations.math_recognize import (
+    CAPABILITY_ID as SUBMIT_CAPABILITY_ID,
+)
+from acessilia_toolbox.operations.math_recognize import (
+    CAPABILITY_VERSION as SUBMIT_CAPABILITY_VERSION,
+)
 from acessilia_toolbox.providers import create_adapter
 
 # Public router: endpoints that do not require authentication.
@@ -289,6 +299,98 @@ def get_operation_result(
             )
         },
     }
+
+
+class SubmitRequest(BaseModel):
+    """ADR-0044 ``OperationSubmitRequest``: closed, immutable artifact reference."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    artifact_id: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    provider: str | None = None
+    version: int | None = Field(default=None, ge=1)
+    parameters: dict[str, Any] | None = None
+    language: str = "pt-BR"
+    no_cache: bool = False
+
+
+SUBMIT_POLL_AFTER_MS = 1000
+
+
+@router.post(
+    "/capabilities/{capability_id}:submit",
+    dependencies=[Depends(operational_authority)],
+    status_code=202,
+    responses=ERROR_RESPONSES,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {"schema": {"$ref": "#/components/schemas/SubmitRequest"}}
+            },
+        }
+    },
+    tags=["operations"],
+)
+async def submit_capability(
+    capability_id: str,
+    request: Request,
+    response: Response,
+    operation_id: Annotated[str | None, Header(alias=OPERATION_ID_HEADER)] = None,
+    task_id: Annotated[str | None, Header(alias=TASK_ID_HEADER)] = None,
+) -> dict[str, Any]:
+    """Admit a durable asynchronous operation without executing it (#322, ADR-0044).
+
+    Fresh admission is ``202``; an identical replay inside the retention window
+    is ``200`` with ``deduplicated: true`` and never re-executes. Only the
+    ``math.recognize@2`` slice of the durable dispatcher is submittable.
+    """
+    durable = durable_store(request)
+    dispatcher: DurableDispatcher | None = getattr(request.app.state, "durable_dispatcher", None)
+    if durable is None or dispatcher is None:
+        raise OperationAuthorityUnavailableError("durable asynchronous submission is not enabled")
+    bound_operation_id = validate_identifier(operation_id, "operation_id")
+    bound_task_id = validate_identifier(task_id, "task_id")
+    media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if media_type != "application/json":
+        raise UnsupportedMediaTypeError("submit requires Content-Type: application/json")
+    expected_authority_id = request.state.expected_authority_id
+    if expected_authority_id is None:
+        expected_authority_id = durable.authority_id
+    try:
+        body = SubmitRequest.model_validate_json(await request.body())
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        field = ".".join(str(part) for part in first["loc"]) or None
+        raise InvalidInputError(
+            f"invalid submit request: {first['msg']}", field=field
+        ) from None
+    manifest = capabilities(request).get(capability_id, body.version)
+    if (manifest.id, manifest.version) != (SUBMIT_CAPABILITY_ID, SUBMIT_CAPABILITY_VERSION):
+        raise CapabilityNotFoundError(
+            f"{capability_id}@{manifest.version} does not support asynchronous submission"
+        )
+    descriptor = providers(request).resolve(manifest.id, body.provider)
+    record = await dispatcher.submit(
+        operation_id=bound_operation_id,
+        task_id=bound_task_id,
+        provider_id=descriptor.id,
+        input_artifact_id=body.artifact_id,
+        expected_authority_id=expected_authority_id,
+        parameters=body.parameters,
+        language=body.language,
+        no_cache=body.no_cache,
+    )
+    response.headers[AUTHORITY_ID_HEADER] = record.authority_id
+    response.headers["Location"] = f"/v1/operations/{quote(record.operation_id, safe='')}"
+    payload = status_payload(record)
+    payload["deduplicated"] = record.deduplicated
+    if not record.terminal:
+        payload["poll_after_ms"] = SUBMIT_POLL_AFTER_MS
+        response.headers["Retry-After"] = str(max(1, SUBMIT_POLL_AFTER_MS // 1000))
+    if record.deduplicated:
+        response.status_code = 200
+    return payload
 
 
 @router.get(
