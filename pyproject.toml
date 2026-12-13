@@ -85,6 +85,7 @@ minversion = "8.0"
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "--strict-markers --strict-config"
+faulthandler_timeout = 120
 markers = [
     "contract: provider contract conformance; requires a live provider",
     "integration: exercises the REST/MCP facade end to end",
