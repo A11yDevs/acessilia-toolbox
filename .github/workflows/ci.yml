@@ -305,3 +305,20 @@ jobs:
       - name: Stdio limit test disabled for diagnosis
         run: echo "test_stdio_limits_return_32602_with_reason disabled on diag/243-stdio-disabled (not merged)"
 
+
+  # DIAGNOSTIC CONTROL (#243): no tests. It only logs the wall clock and uptime
+  # every 30 s for about 5 minutes against a 4-minute job limit. If the runner
+  # stalls or the limit fails to fire here too, the cause is the runner, not the
+  # test code.
+  runner-control:
+    name: runner control (no tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+
+    steps:
+      - name: Log wall clock and uptime
+        run: |
+          for i in $(seq 1 10); do
+            echo "wall=$(date -u +%H:%M:%S) uptime=$(cut -d' ' -f1 /proc/uptime)"
+            sleep 30
+          done
