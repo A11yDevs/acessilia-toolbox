@@ -850,12 +850,22 @@
                         "description": "Gateway Timeout"
                     },
                     "422": {
-                        "description": "Validation Error",
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                    "$ref": "#/components/schemas/ErrorResponse"
                                 }
+                            }
+                        },
+                        "description": "Unprocessable Content"
+                    }
+                },
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/SubmitRequest"
                             }
                         }
                     }
@@ -4443,6 +4453,70 @@
                 ],
                 "title": "VlmHealthResponse",
                 "description": "Health of the OpenAI-compatible VLM providers behind the chat gateway."
+            },
+            "SubmitRequest": {
+                "additionalProperties": false,
+                "description": "ADR-0044 ``OperationSubmitRequest``: closed, immutable artifact reference.",
+                "properties": {
+                    "artifact_id": {
+                        "pattern": "^sha256:[0-9a-f]{64}$",
+                        "title": "Artifact Id",
+                        "type": "string"
+                    },
+                    "provider": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "default": null,
+                        "title": "Provider"
+                    },
+                    "version": {
+                        "anyOf": [
+                            {
+                                "minimum": 1,
+                                "type": "integer"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "default": null,
+                        "title": "Version"
+                    },
+                    "parameters": {
+                        "anyOf": [
+                            {
+                                "additionalProperties": true,
+                                "type": "object"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "default": null,
+                        "title": "Parameters"
+                    },
+                    "language": {
+                        "default": "pt-BR",
+                        "title": "Language",
+                        "type": "string"
+                    },
+                    "no_cache": {
+                        "default": false,
+                        "title": "No Cache",
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "artifact_id"
+                ],
+                "title": "SubmitRequest",
+                "type": "object"
             }
         },
         "securitySchemes": {

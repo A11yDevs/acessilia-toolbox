@@ -17,6 +17,7 @@ import asyncio
 import contextlib
 import logging
 import math
+import re
 import threading
 import uuid
 from collections.abc import Mapping
@@ -29,6 +30,7 @@ from acessilia_toolbox.core.durable_operations import DurableOperationStore, Ope
 from acessilia_toolbox.core.durable_operations_policy import validate_identifier
 from acessilia_toolbox.core.errors import (
     ConfigurationError,
+    InvalidInputError,
     OperationNotFoundError,
     ToolboxError,
 )
@@ -42,6 +44,7 @@ from acessilia_toolbox.operations.math_recognize import (
 
 LOG = logging.getLogger(__name__)
 MAX_INPUT_BYTES = 200 * 1024 * 1024
+_CANONICAL_ARTIFACT_ID = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 class DurableDispatcher:
@@ -95,6 +98,8 @@ class DurableDispatcher:
         Callers must not replay an expired identity, including after its marker
         was deleted: opaque IDs cannot establish that history server-side.
         """
+        if not _CANONICAL_ARTIFACT_ID.fullmatch(input_artifact_id):
+            raise InvalidInputError("artifact_id must be sha256:<64 lowercase hex>")
         await run_blocking(self.durable.operational_identity, expected_authority_id)
         validate_identifier(operation_id, "operation_id")
         validate_identifier(task_id, "task_id")

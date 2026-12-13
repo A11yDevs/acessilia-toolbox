@@ -76,6 +76,8 @@ from acessilia_toolbox.core.errors import (
     OperationCancelledError,
     OperationNotFoundError,
     ProviderUnavailableError,
+    UnprocessableInputError,
+    UnsupportedMediaTypeError,
     UploadTooLargeError,
 )
 from acessilia_toolbox.core.executor import CapabilityExecutor
@@ -219,6 +221,13 @@ def operational_authority(
     authority_id = store.operational_identity()
     request.state.authority_id = authority_id
     response.headers[AUTHORITY_ID_HEADER] = authority_id
+    if request.url.path.endswith(":submit") and expected is not None and expected != authority_id:
+        # Submission validates the caller's authority claim as request content
+        # (empty or divergent), before any body is read or anything is admitted.
+        raise UnprocessableInputError(
+            "expected authority is empty or does not match this store",
+            field="expected_authority_id",
+        )
     store.operational_identity(expected)
 
 
@@ -305,7 +314,7 @@ class SubmitRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    artifact_id: str = Field(pattern=r"^(?:sha256:)?[0-9a-f]{64}$")
+    artifact_id: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
     provider: str | None = None
     version: int | None = Field(default=None, ge=1)
     parameters: dict[str, Any] | None = None
@@ -320,7 +329,15 @@ SUBMIT_POLL_AFTER_MS = 1000
     "/capabilities/{capability_id}:submit",
     dependencies=[Depends(operational_authority)],
     status_code=202,
-    responses=ERROR_RESPONSES,
+    responses={**ERROR_RESPONSES, 422: {"model": ErrorResponse}},
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {"schema": {"$ref": "#/components/schemas/SubmitRequest"}}
+            },
+        }
+    },
     tags=["operations"],
 )
 async def submit_capability(
@@ -339,17 +356,21 @@ async def submit_capability(
     durable = durable_store(request)
     dispatcher: DurableDispatcher | None = getattr(request.app.state, "durable_dispatcher", None)
     if durable is None or dispatcher is None:
-        raise OperationAuthorityUnavailableError(
-            "durable asynchronous submission is not enabled"
-        )
+        raise OperationAuthorityUnavailableError("durable asynchronous submission is not enabled")
     bound_operation_id = validate_identifier(operation_id, "operation_id")
     bound_task_id = validate_identifier(task_id, "task_id")
+    media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if media_type != "application/json":
+        raise UnsupportedMediaTypeError("submit requires Content-Type: application/json")
+    expected_authority_id = request.state.expected_authority_id
+    if expected_authority_id is None:
+        expected_authority_id = durable.authority_id
     try:
         body = SubmitRequest.model_validate_json(await request.body())
     except ValidationError as exc:
         first = exc.errors()[0]
         field = ".".join(str(part) for part in first["loc"]) or None
-        raise InvalidInputError(
+        raise UnprocessableInputError(
             f"invalid submit request: {first['msg']}", field=field
         ) from None
     manifest = capabilities(request).get(capability_id, body.version)
@@ -363,7 +384,7 @@ async def submit_capability(
         task_id=bound_task_id,
         provider_id=descriptor.id,
         input_artifact_id=body.artifact_id,
-        expected_authority_id=request.state.expected_authority_id or durable.authority_id,
+        expected_authority_id=expected_authority_id,
         parameters=body.parameters,
         language=body.language,
         no_cache=body.no_cache,
@@ -371,7 +392,6 @@ async def submit_capability(
     response.headers[AUTHORITY_ID_HEADER] = record.authority_id
     response.headers["Location"] = f"/v1/operations/{quote(record.operation_id, safe='')}"
     payload = status_payload(record)
-    payload.pop("completed_at", None)
     payload["deduplicated"] = record.deduplicated
     if not record.terminal:
         payload["poll_after_ms"] = SUBMIT_POLL_AFTER_MS
