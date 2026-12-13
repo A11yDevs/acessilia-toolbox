@@ -4,6 +4,7 @@ on:
   # Stacked Draft PRs need the same checks before they target develop.
   pull_request:
   push:
+    if: false  # DIAGNOSTIC (#243): only stdio-limits runs on this branch
     branches:
       - main
       - develop
@@ -19,6 +20,7 @@ concurrency:
 
 jobs:
   production-compose-lifecycle:
+    if: false  # DIAGNOSTIC (#243): only stdio-limits runs on this branch
     name: Production lifecycle (Compose v5.3.1)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -41,6 +43,7 @@ jobs:
           python3 scripts/check_production_compose_lifecycle.py
 
   core-storage-outage:
+    if: false  # DIAGNOSTIC (#243): only stdio-limits runs on this branch
     name: Core extraction during artifact storage outage
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -79,6 +82,7 @@ jobs:
         run: python scripts/check_no_skipped_tests.py core-storage-outage-results.xml
 
   sdk-output-contract:
+    if: false  # DIAGNOSTIC (#243): only stdio-limits runs on this branch
     name: Invalid output stops SDK recovery
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -114,6 +118,7 @@ jobs:
         run: python scripts/check_no_skipped_tests.py sdk-output-results.xml
 
   core-durable-boundary:
+    if: false  # DIAGNOSTIC (#243): only stdio-limits runs on this branch
     name: Core durable boundary over real HTTP
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -153,6 +158,7 @@ jobs:
   # During BHS a release branch only takes bug fixes (CONTRIBUTING.md, 5.1);
   # features, improvements and refactorings keep going to develop.
   release-scope:
+    if: false  # DIAGNOSTIC (#243): only stdio-limits runs on this branch
     name: release accepts only fixes
     if: github.event_name == 'pull_request' && startsWith(github.base_ref, 'release/')
     runs-on: ubuntu-latest
@@ -173,6 +179,7 @@ jobs:
           esac
 
   tests:
+    if: false  # DIAGNOSTIC (#243): only stdio-limits runs on this branch
     name: tests (Python 3.12)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -299,22 +306,28 @@ jobs:
       # Diagnostic (#243): sample the pytest process state and the wall clock
       # every 15 s, so a stall shows whether the process runs, waits on I/O
       # (D), is stopped (T), or whether the clock jumps while pytest is idle.
-      - name: Run stdio limit tests with process sampling
+      - name: Record environment
         run: |
-          ( while true; do
-              echo "wall=$(date -u +%H:%M:%S) uptime=$(cut -d' ' -f1 /proc/uptime) load=$(cut -d' ' -f1-3 /proc/loadavg)"
-              ps -eo pid,stat,etime,rss,args | grep "[p]ytest" || echo "no pytest process"
-              sleep 15
-            done ) > "$RUNNER_TEMP/sampler.log" 2>&1 &
-          echo $! > "$RUNNER_TEMP/sampler.pid"
-          timeout --kill-after=30 240 python -m pytest tests/unit/test_parameter_policy_interfaces.py -k stdio_limits \
-            -v --junitxml=stdio-limits-results.xml
+          python -VV
+          python -m pip freeze > "$RUNNER_TEMP/stdio-env.txt"
+          wc -l "$RUNNER_TEMP/stdio-env.txt"
 
-      - name: Show process sampling
+      # DIAGNOSTIC (#243), not for merge. -s keeps faulthandler on the real
+      # stderr; faulthandler_timeout dumps all thread stacks at 45 s. timeout
+      # ends pytest at 150 s, so this step always finishes and the log survives.
+      - name: Run stdio limit tests with stack dump
+        run: |
+          set +e
+          timeout --kill-after=15 150 python -X faulthandler -m pytest \
+            tests/unit/test_parameter_policy_interfaces.py -k stdio_limits \
+            -v -s -o faulthandler_timeout=45 \
+            --junitxml=stdio-limits-results.xml > "$RUNNER_TEMP/stdio-diag.log" 2>&1
+          echo "pytest_or_timeout_exit=$?" | tee -a "$RUNNER_TEMP/stdio-diag.log"
+          exit 0
+
+      - name: Print diagnostic log
         if: always()
         run: |
-          kill "$(cat "$RUNNER_TEMP/sampler.pid")" 2>/dev/null || true
-          tail -n 400 "$RUNNER_TEMP/sampler.log" 2>/dev/null || echo "no sampler log"
-
-      - name: Reject unexpected skipped tests
-        run: python scripts/check_no_skipped_tests.py stdio-limits-results.xml
+          echo "== environment"; head -n 5 "$RUNNER_TEMP/stdio-env.txt" || true
+          echo "== test log (last 300 lines)"
+          tail -n 300 "$RUNNER_TEMP/stdio-diag.log" || echo "no log"
