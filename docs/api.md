@@ -412,9 +412,11 @@ The stdio JSON-RPC envelope and interactive argument JSON also use strict
 decoding. Stdio permits 67 container levels to account for the request,
 `params` and `arguments` wrappers around a 64-level parameter object;
 interactive argument objects allow 65. Tool parameters are still limited to
-64 levels after extraction/merging. The 1 MiB encoded limit applies to the
-entire stdio line, and the 100,000-value traversal budget applies to the
-decoded envelope. Any HTTP MCP ingress must enforce an equivalent request-body
+64 levels after extraction/merging. The stdio loop reads each line
+before decoding, so the 1 MiB encoded limit is enforced on the line's text
+after it is read and before JSON decoding; it does not bound the read itself.
+The 100,000-value traversal budget applies after decoding, to the decoded
+envelope, which is fully materialized first. Any HTTP MCP ingress must enforce an equivalent request-body
 limit before parsing and then use this shared policy; depth alone is not a
 request-size or work bound. Python decoder recursion/number limits are
 converted to controlled errors as well.

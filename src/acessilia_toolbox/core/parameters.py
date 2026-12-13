@@ -58,7 +58,7 @@ def _invalid(
 
 def validate_parameters(
     parsed: object, *, max_depth: int = MAX_PARAMETER_DEPTH,
-    max_nodes: int = MAX_PARAMETER_NODES,
+    max_nodes: int = MAX_PARAMETER_NODES, max_bytes: int = MAX_PARAMETER_BYTES,
 ) -> dict[str, Any]:
     """Validate a decoded JSON object; lost duplicate keys cannot be recovered."""
     try:
@@ -96,7 +96,7 @@ def validate_parameters(
                 raise _ParameterPolicyError("type")
         return parsed
     except (ValueError, RecursionError) as exc:
-        raise _invalid(exc, max_depth, MAX_PARAMETER_BYTES, max_nodes) from exc
+        raise _invalid(exc, max_depth, max_bytes, max_nodes) from exc
 
 
 def decode_json_object(
@@ -110,7 +110,9 @@ def decode_json_object(
         parsed = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
     except (ValueError, RecursionError) as exc:
         raise _invalid(exc, max_depth, max_bytes, max_nodes) from exc
-    return validate_parameters(parsed, max_depth=max_depth, max_nodes=max_nodes)
+    return validate_parameters(
+        parsed, max_depth=max_depth, max_nodes=max_nodes, max_bytes=max_bytes,
+    )
 
 
 def parse_parameters(raw: str | None) -> dict[str, Any]:
