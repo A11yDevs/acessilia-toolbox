@@ -11,10 +11,11 @@ raw-LaTeX passthrough: it never strips delimiters, never rewrites named
 operators and keeps its own cache identity, exactly like the precedent
 ``pdf.render@1``. ``@2`` absorbs in-process docstruct preparation on the
 ``latex-to-mathml`` direction of ``math.convert`` and on ``math.verbalize``:
-``docstruct.text.latex.bare_latex`` strips one outer delimiter pair and
-collapses whitespace (rejecting an expression left empty with
-``InvalidInputError``), and
-``docstruct.text.named_operators.normalize_named_operators`` gives a
+``docstruct.text.latex.bare_latex`` strips one outer delimiter pair
+(``$$...$$``, ``$...$``, ``\\[...\\]``, ``\\(...\\)``, or one
+``\\begin{equation}``/``\\begin{equation*}`` wrapper) and collapses
+whitespace (rejecting an expression left empty with ``InvalidInputError``),
+and ``docstruct.text.named_operators.normalize_named_operators`` gives a
 recognized ``\\operatorname`` name its canonical spelling. ``math.verbalize@2``
 additionally applies ``speak_named_operators`` to the text sent to the
 sidecar when the language is ``pt-BR``, but ``document["latex"]`` in the
