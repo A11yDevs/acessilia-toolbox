@@ -1,4 +1,4 @@
-"""Retention windows are configurable pilot values (#322 step 3), not Core S2/S4 decisions."""
+"""Retention windows are configurable Toolbox-local pilot parameters (#322 step 3)."""
 
 from __future__ import annotations
 

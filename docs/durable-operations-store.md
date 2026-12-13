@@ -125,20 +125,20 @@ compatibility. **`UUIDv7` and retention watermarks are intentionally not impleme
 
 ### Pilot values for the retention windows (#322 step 3)
 
-The shipped defaults are **pilot values**, configurable per deployment:
+The shipped defaults are **Toolbox-local pilot parameters**, configurable per deployment:
 
 | Window | Env var | Pilot default |
 | --- | --- | --- |
-| Result payload (`T_result`, recovery window) | `TOOLBOX_DURABLE_RESULT_TTL_SECONDS` | `86400` (24 h) |
-| Deduplication / outcome marker (`T_marker`) | `TOOLBOX_DURABLE_MARKER_TTL_SECONDS` | `604800` (7 d) |
+| Result payload (`T_result`, 24 h result window) | `TOOLBOX_DURABLE_RESULT_TTL_SECONDS` | `86400` (24 h) |
+| Deduplication / outcome marker (`T_marker`, 7 d dedup-marker window) | `TOOLBOX_DURABLE_MARKER_TTL_SECONDS` | `604800` (7 d) |
+| Artifact grace (`T_artifact`) | `TOOLBOX_DURABLE_ARTIFACT_GRACE_SECONDS` | `300` (300 s) |
 
-They come from a maintainer comment on Toolbox #322 ("S2 retention = 7 days, S4 recovery =
-24 hours, initial, subject to evidence-based adjustment") and have **no canonical source**:
-they are not Core S2/S4 decisions. Core `#1097` (`core640-semantic-spec.md`) and AEP-0003 §6
-keep S1-S5 as Draft proposals, select no numerical windows and ask for "no arbitrary TTLs";
-they must be re-aligned when Core records the decision. `T_marker >= T_result` is enforced
-at startup. Expiry never re-executes: an expired marker is pruned only without active or
-possibly-active physical attempts (see the table above).
+They are not Core S2 or S4 decisions, and Core's S2 and S4 remain open. Core `#1097`
+(`core640-semantic-spec.md`) and AEP-0003 §6 keep the retention policy as a Draft proposal.
+ADR-0041 states "No arbitrary numerical window is established here": the concrete policy and
+windows remain open. Re-align these parameters if Core records a decision.
+`T_marker >= T_result` is enforced at startup. Expiry never re-executes: an expired marker is
+pruned only without active or possibly-active physical attempts (see the table above).
 
 ## 5. Minimum Observability
 
