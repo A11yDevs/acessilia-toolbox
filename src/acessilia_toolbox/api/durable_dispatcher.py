@@ -1,7 +1,9 @@
 """Opt-in internal asynchronous slice on the authoritative operational store.
 
-No REST submit route or application startup hook is installed. A host explicitly
-constructs this dispatcher and owns ``run(stop)`` (including shutdown/drain).
+The REST ``:submit`` route and the application startup hook are opt-in
+(``TOOLBOX_DURABLE_ASYNC=1`` with a durable store): ``create_app`` then builds
+this dispatcher in its lifespan and owns ``run(stop)`` (including shutdown/drain).
+Hosts that embed the dispatcher directly keep constructing it themselves.
 The only supported slice is math.recognize@2 (the call selected for G07,
 A11yDevs/acessilia-toolbox#322) with immutable stored input; this chooses no
 production provider and introduces no logical/Core effect authority. The

@@ -182,7 +182,10 @@ execution, query, result recovery and cancellation. Unidentified calls and legac
 non-durable deployments retain their existing behavior. The Draft depends on the
 SQLite deployment work in [#258](https://github.com/A11yDevs/acessilia-toolbox/pull/258),
 which depends on the store in [#257](https://github.com/A11yDevs/acessilia-toolbox/pull/257).
-It does not implement asynchronous `:submit`, select a production provider, close
+Asynchronous `POST /v1/capabilities/math.recognize:submit` (ADR-0044; #322 step 2)
+is opt-in with `TOOLBOX_DURABLE_ASYNC=1` on a configured durable store: `202` for a
+fresh admission, `200` with `deduplicated: true` for an identical replay, `409` for a
+conflicting command; only `math.recognize@2` is submittable. It does not select a production provider, close
 #255, enable durability by default, or qualify a release gate.
 
 ### 7.1 Store identity and independent restore procedure

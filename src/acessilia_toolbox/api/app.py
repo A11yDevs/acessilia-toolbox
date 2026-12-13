@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import BoundedSemaphore
 
@@ -12,6 +15,7 @@ from fastapi.responses import JSONResponse
 
 from acessilia_toolbox import __version__
 from acessilia_toolbox.api import auth
+from acessilia_toolbox.api.durable_dispatcher import DurableDispatcher
 from acessilia_toolbox.api.rest import MAX_UPLOAD_BYTES, dataset_router, public_router, router
 from acessilia_toolbox.api.upload_limit import UploadLimitMiddleware
 from acessilia_toolbox.api.vlm_gateway import vlm_router
@@ -37,6 +41,8 @@ LOG = logging.getLogger(__name__)
 DEFAULT_CAPABILITIES_DIR = Path("capabilities")
 DEFAULT_PROVIDERS_CONFIG = Path("providers-config.yaml")
 
+DURABLE_ASYNC_ENV = "TOOLBOX_DURABLE_ASYNC"
+
 DESCRIPTION = """
 Deterministic, stateless capability layer for agentic systems.
 
@@ -53,6 +59,7 @@ def create_app(
     cache: ExecutionCache | None = None,
     store: ArtifactStore | None = None,
     durable_store: DurableOperationStore | None = None,
+    durable_async: bool | None = None,
 ) -> FastAPI:
     """Build the full Toolbox FastAPI application.
 
@@ -63,6 +70,7 @@ def create_app(
     auth.ensure_key_configured()
 
     app = FastAPI(
+        lifespan=_durable_dispatcher_lifespan,
         title="Acessilia Toolbox",
         version=__version__,
         description=DESCRIPTION,
@@ -107,6 +115,19 @@ def create_app(
     )
     app.state.operations = OperationRegistry.from_env()
     app.state.durable_operations = _durable_store_from(durable_store)
+    # Opt-in: the dispatcher (and so ``:submit``) exists only while this is on
+    # and the durable store is configured; see ``_durable_dispatcher_lifespan``.
+    enabled = (
+        durable_async
+        if durable_async is not None
+        else os.getenv(DURABLE_ASYNC_ENV, "") == "1"
+    )
+    if enabled and app.state.durable_operations is None:
+        raise ConfigurationError(
+            f"{DURABLE_ASYNC_ENV}=1 requires the durable operational store to be configured"
+        )
+    app.state.durable_async = enabled
+    app.state.durable_dispatcher = None
 
     @app.exception_handler(ToolboxError)
     async def _toolbox_error(request: Request, error: ToolboxError) -> JSONResponse:
@@ -132,6 +153,29 @@ def create_app(
         )
 
     return app
+
+
+@asynccontextmanager
+async def _durable_dispatcher_lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Start the durable dispatcher worker with the app; drain it on shutdown."""
+    if not app.state.durable_async:
+        yield
+        return
+    dispatcher = DurableDispatcher(
+        app.state.durable_operations,
+        app.state.executor,
+        max_physical_concurrency=app.state.max_concurrent_executions,
+        slots=app.state.execution_slots,
+    )
+    stop = asyncio.Event()
+    worker = asyncio.create_task(dispatcher.run(stop))
+    app.state.durable_dispatcher = dispatcher
+    try:
+        yield
+    finally:
+        app.state.durable_dispatcher = None
+        stop.set()
+        await worker
 
 
 def _store_from(providers: ProviderRegistry) -> ArtifactStore | None:
