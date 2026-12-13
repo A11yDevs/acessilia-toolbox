@@ -34,7 +34,7 @@ from acessilia_toolbox.providers.pandoc_sidecar import PandocSidecarProvider
 
 CONTRACT = "canonical-export@1"
 REVISION = "canonical-export/1.0.0"
-DOCSTRUCT_VERSION = "0.6.0"
+DOCSTRUCT_VERSION = "0.6.3"
 MAX_BYTES = 1024 * 1024
 MAX_RECEIPT_BYTES = 4 * MAX_BYTES
 MAX_DEPTH = 64
@@ -223,8 +223,8 @@ def _prepare(request: ExportRequest) -> tuple[dict[str, Any], dict[str, Any]]:
             "toolbox_version": version("acessilia-toolbox"),
             "composition_revision": REVISION,
             "docstruct_version": DOCSTRUCT_VERSION,
-            "normalization": "docstruct.canonical.sanitize_canonical_document@0.6.0",
-            "audit": "docstruct.validation.audit_canonical_document@0.6.0",
+            "normalization": "docstruct.canonical.sanitize_canonical_document@0.6.3",
+            "audit": "docstruct.validation.audit_canonical_document@0.6.3",
             "validation": f"jsonschema@{version('jsonschema')}",
         },
         "format": request.format,
@@ -233,7 +233,7 @@ def _prepare(request: ExportRequest) -> tuple[dict[str, Any], dict[str, Any]]:
         "warnings": [{"message_id": item[0], "parameters": item[1]} for item in audit["WARNING"]],
         "transformations": [
             {
-                "algorithm": "docstruct.export.filters.strip_internal_audit_blocks@0.6.0",
+                "algorithm": "docstruct.export.filters.strip_internal_audit_blocks@0.6.3",
                 "input_digest": normalized_digest,
                 "output_digest": digest(profiled),
             }
@@ -291,7 +291,7 @@ def _render_input(
     encoded = encode(ast)
     evidence["transformations"].append(
         {
-            "algorithm": f"docstruct.export.pandoc_ast.build_pandoc_ast@0.6.0:{request.format}",
+            "algorithm": f"docstruct.export.pandoc_ast.build_pandoc_ast@0.6.3:{request.format}",
             "input_digest": digest(profiled),
             "output_digest": fingerprint_bytes(encoded),
         }
