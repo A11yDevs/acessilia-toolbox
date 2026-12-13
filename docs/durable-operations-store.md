@@ -123,6 +123,23 @@ compatibility. **`UUIDv7` and retention watermarks are intentionally not impleme
 | **(c) Live input/output artifacts** | `operation_artifacts` + `RetentionPolicy.artifact_grace_s` (`T_artifact >= T_result`) | Input artifacts are protected atomically in the admission transaction across all non-terminal states and through `result_expires_at + artifact_grace_s` (or `completed_at + artifact_grace_s` on failure/cancel). Output artifacts are protected atomically at terminal `finished` commit through `result_expires_at + artifact_grace_s`. Shared content is never deleted on cancellation (ADR-0035). |
 | **(d) Operational states** | `queued`, `running`, `reconciling` vs `finished`, `failed`, `cancelled` | Non-terminal operations are never purged by retention. Terminal operations with unconfirmed `POSSIBLY_ACTIVE` physical attempts are retained until physical termination is confirmed so `DO-03` accounting is never lost. |
 
+### Pilot values for the retention windows (#322 step 3)
+
+The shipped defaults are **pilot values**, configurable per deployment:
+
+| Window | Env var | Pilot default |
+| --- | --- | --- |
+| Result payload (`T_result`, recovery window) | `TOOLBOX_DURABLE_RESULT_TTL_SECONDS` | `86400` (24 h) |
+| Deduplication / outcome marker (`T_marker`) | `TOOLBOX_DURABLE_MARKER_TTL_SECONDS` | `604800` (7 d) |
+
+They come from a maintainer comment on Toolbox #322 ("S2 retention = 7 days, S4 recovery =
+24 hours, initial, subject to evidence-based adjustment") and have **no canonical source**:
+they are not Core S2/S4 decisions. Core `#1097` (`core640-semantic-spec.md`) and AEP-0003 §6
+keep S1-S5 as Draft proposals, select no numerical windows and ask for "no arbitrary TTLs";
+they must be re-aligned when Core records the decision. `T_marker >= T_result` is enforced
+at startup. Expiry never re-executes: an expired marker is pruned only without active or
+possibly-active physical attempts (see the table above).
+
 ## 5. Minimum Observability
 
 `DurableOperationStore.observability_snapshot()` returns a payload-free, low-cardinality
