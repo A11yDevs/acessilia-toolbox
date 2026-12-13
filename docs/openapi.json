@@ -850,14 +850,14 @@
                         "description": "Gateway Timeout"
                     },
                     "422": {
+                        "description": "Validation Error",
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/ErrorResponse"
+                                    "$ref": "#/components/schemas/HTTPValidationError"
                                 }
                             }
-                        },
-                        "description": "Unprocessable Content"
+                        }
                     }
                 },
                 "requestBody": {

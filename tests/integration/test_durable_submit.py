@@ -138,21 +138,21 @@ def test_other_task_cannot_observe_or_replay_an_operation(env):
         {},
     ],
 )
-def test_malformed_body_is_a_pre_admission_422(env, body):
+def test_malformed_body_is_a_pre_admission_400(env, body):
     client, _, _ = env
     response = client.post(ENDPOINT, headers=SUBMIT_HEADERS, json=body)
-    assert response.status_code == 422 and response.json()["code"] == "invalid_input"
+    assert response.status_code == 400 and response.json()["code"] == "invalid_input"
     assert client.get(f"/v1/operations/{OPERATION}", headers=HEADERS).status_code == 404
 
 
-def test_invalid_json_body_is_422(env):
+def test_invalid_json_body_is_400(env):
     client, _, _ = env
     response = client.post(
         ENDPOINT,
         headers={**SUBMIT_HEADERS, "Content-Type": "application/json"},
         content=b"not json",
     )
-    assert response.status_code == 422
+    assert response.status_code == 400
 
 
 @pytest.mark.parametrize("content_type", ["text/plain", "application/x-www-form-urlencoded", None])
@@ -180,11 +180,11 @@ def test_json_content_type_with_charset_is_accepted(env):
 
 
 @pytest.mark.parametrize("expected", ["", "0" * 64, "other-authority"])
-def test_divergent_or_empty_expected_authority_is_422(env, expected):
+def test_divergent_or_empty_expected_authority_is_409(env, expected):
     client, artifact_id, _ = env
     headers = {**SUBMIT_HEADERS, "X-Acessilia-Expected-Authority-Id": expected}
     response = submit(client, artifact_id, headers=headers)
-    assert response.status_code == 422
+    assert response.status_code == 409
     assert client.get(f"/v1/operations/{OPERATION}", headers=HEADERS).status_code == 404
 
 

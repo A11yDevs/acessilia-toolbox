@@ -76,7 +76,6 @@ from acessilia_toolbox.core.errors import (
     OperationCancelledError,
     OperationNotFoundError,
     ProviderUnavailableError,
-    UnprocessableInputError,
     UnsupportedMediaTypeError,
     UploadTooLargeError,
 )
@@ -221,13 +220,6 @@ def operational_authority(
     authority_id = store.operational_identity()
     request.state.authority_id = authority_id
     response.headers[AUTHORITY_ID_HEADER] = authority_id
-    if request.url.path.endswith(":submit") and expected is not None and expected != authority_id:
-        # Submission validates the caller's authority claim as request content
-        # (empty or divergent), before any body is read or anything is admitted.
-        raise UnprocessableInputError(
-            "expected authority is empty or does not match this store",
-            field="expected_authority_id",
-        )
     store.operational_identity(expected)
 
 
@@ -329,7 +321,7 @@ SUBMIT_POLL_AFTER_MS = 1000
     "/capabilities/{capability_id}:submit",
     dependencies=[Depends(operational_authority)],
     status_code=202,
-    responses={**ERROR_RESPONSES, 422: {"model": ErrorResponse}},
+    responses=ERROR_RESPONSES,
     openapi_extra={
         "requestBody": {
             "required": True,
@@ -370,7 +362,7 @@ async def submit_capability(
     except ValidationError as exc:
         first = exc.errors()[0]
         field = ".".join(str(part) for part in first["loc"]) or None
-        raise UnprocessableInputError(
+        raise InvalidInputError(
             f"invalid submit request: {first['msg']}", field=field
         ) from None
     manifest = capabilities(request).get(capability_id, body.version)

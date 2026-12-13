@@ -56,12 +56,6 @@ class InvalidInputError(ToolboxError):
     http_status = 400
 
 
-class UnprocessableInputError(InvalidInputError):
-    """Well-formed request whose content violates the contract (HTTP 422)."""
-
-    http_status = 422
-
-
 class UploadTooLargeError(InvalidInputError):
     code = "upload_too_large"
     http_status = 413
