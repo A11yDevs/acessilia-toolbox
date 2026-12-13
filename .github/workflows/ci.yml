@@ -299,22 +299,9 @@ jobs:
       # Diagnostic (#243): sample the pytest process state and the wall clock
       # every 15 s, so a stall shows whether the process runs, waits on I/O
       # (D), is stopped (T), or whether the clock jumps while pytest is idle.
-      - name: Run stdio limit tests with process sampling
-        run: |
-          ( while true; do
-              echo "wall=$(date -u +%H:%M:%S) uptime=$(cut -d' ' -f1 /proc/uptime) load=$(cut -d' ' -f1-3 /proc/loadavg)"
-              ps -eo pid,stat,etime,rss,args | grep "[p]ytest" || echo "no pytest process"
-              sleep 15
-            done ) > "$RUNNER_TEMP/sampler.log" 2>&1 &
-          echo $! > "$RUNNER_TEMP/sampler.pid"
-          timeout --kill-after=30 240 python -m pytest tests/unit/test_parameter_policy_interfaces.py -k stdio_limits \
-            -v --junitxml=stdio-limits-results.xml
+      # DIAGNOSTIC BRANCH (#243): the stdio limit test is disabled here on the
+      # owner's authorization, to see the remaining jobs without it. The test
+      # source is unchanged and this branch is not to be merged.
+      - name: Stdio limit test disabled for diagnosis
+        run: echo "test_stdio_limits_return_32602_with_reason disabled on diag/243-stdio-disabled (not merged)"
 
-      - name: Show process sampling
-        if: always()
-        run: |
-          kill "$(cat "$RUNNER_TEMP/sampler.pid")" 2>/dev/null || true
-          tail -n 400 "$RUNNER_TEMP/sampler.log" 2>/dev/null || echo "no sampler log"
-
-      - name: Reject unexpected skipped tests
-        run: python scripts/check_no_skipped_tests.py stdio-limits-results.xml
