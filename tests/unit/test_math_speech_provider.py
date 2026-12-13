@@ -200,6 +200,18 @@ class TestV1Legacy:
         assert result.document["latex"] == r"$\frac{a}{b}$"
 
     @pytest.mark.parametrize("capability", ["math.convert", "math.verbalize"])
+    @pytest.mark.parametrize("environment", ["equation", "equation*"])
+    def test_equation_environment_reaches_the_sidecar_unstripped(
+        self, capability: str, environment: str
+    ) -> None:
+        wrapped = rf"\begin{{{environment}}}\frac{{a}}{{b}}\end{{{environment}}}"
+        sidecar = Sidecar()
+        result = run(provider_with(sidecar), capability, wrapped, capability_version=1)
+        _, body = sidecar.requests[0]
+        assert body["latex"] == wrapped
+        assert result.document["latex"] == wrapped
+
+    @pytest.mark.parametrize("capability", ["math.convert", "math.verbalize"])
     def test_spaced_named_operator_is_not_rewritten(self, capability: str) -> None:
         sidecar = Sidecar()
         spaced = r"\operatorname{D o m}(x)"
@@ -255,15 +267,53 @@ class TestV2Preparation:
         assert result.document["latex"] == r"\frac{a}{b}"
 
     @pytest.mark.parametrize("capability", ["math.convert", "math.verbalize"])
-    def test_whitespace_only_equation_environment_is_rejected(self, capability: str) -> None:
+    @pytest.mark.parametrize(
+        ("wrapped", "expected"),
+        [
+            (
+                r"\begin{equation}\begin{equation}\frac{a}{b}\end{equation}\end{equation}",
+                r"\begin{equation}\frac{a}{b}\end{equation}",
+            ),
+            (
+                r"\begin{equation*}\begin{equation}\frac{a}{b}\end{equation}\end{equation*}",
+                r"\begin{equation}\frac{a}{b}\end{equation}",
+            ),
+            (
+                r"\begin{equation}$\frac{a}{b}$\end{equation}",
+                r"$\frac{a}{b}$",
+            ),
+            (
+                r"$\begin{equation}\frac{a}{b}\end{equation}$",
+                r"\begin{equation}\frac{a}{b}\end{equation}",
+            ),
+        ],
+    )
+    def test_nested_or_mixed_equation_wrapper_strips_only_one_outer_pair(
+        self, capability: str, wrapped: str, expected: str
+    ) -> None:
         sidecar = Sidecar()
-        with pytest.raises(InvalidInputError):
+        result = run(provider_with(sidecar), capability, wrapped, capability_version=2)
+        _, body = sidecar.requests[0]
+        assert body["latex"] == expected
+        assert result.document["latex"] == expected
+
+    @pytest.mark.parametrize("capability", ["math.convert", "math.verbalize"])
+    @pytest.mark.parametrize("environment", ["equation", "equation*"])
+    def test_whitespace_only_equation_environment_is_rejected(
+        self, capability: str, environment: str
+    ) -> None:
+        wrapped = rf"\begin{{{environment}}}   \end{{{environment}}}"
+        sidecar = Sidecar()
+        with pytest.raises(InvalidInputError) as excinfo:
             run(
                 provider_with(sidecar),
                 capability,
-                r"\begin{equation}   \end{equation}",
+                wrapped,
                 capability_version=2,
             )
+        assert excinfo.value.http_status == 400
+        assert wrapped not in str(excinfo.value)
+        assert environment not in str(excinfo.value)
         assert sidecar.requests == []
 
     @pytest.mark.parametrize("capability", ["math.convert", "math.verbalize"])
