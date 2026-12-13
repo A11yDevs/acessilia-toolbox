@@ -53,7 +53,7 @@ def test_positive_oracles_and_content_preservation(case):
     assert facts["heading_gaps"] == case["expected_gaps"]
     assert facts["structural_identity"] == {
         "ids_normalized": True,
-        "algorithm_version": "docstruct-0.6.0",
+        "algorithm_version": "docstruct-0.6.3",
     }
     if case["refine"] and case["expected_ids"]:
         assert facts["reading_order"]["element_ids"] == case["expected_ids"]

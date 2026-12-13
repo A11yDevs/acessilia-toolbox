@@ -26,7 +26,7 @@ from acessilia_toolbox.operations.text_batch import OperationalDTO
 
 CONTRACT = "bootstrap-facts@1"
 REVISION = "bootstrap-facts/1.0.0"
-DOCSTRUCT_VERSION = "0.6.0"
+DOCSTRUCT_VERSION = "0.6.3"
 MAX_BYTES = 4 * 1024 * 1024
 MAX_RESULT_BYTES = 8 * 1024 * 1024
 MAX_DEPTH = 32

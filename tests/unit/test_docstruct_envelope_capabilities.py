@@ -226,7 +226,7 @@ def test_binding_is_recomputable_from_the_request_as_sent(operation: str) -> Non
             else "table-normalize/1.0.0"
         ),
         "provider": "1.0.0",
-        "docstruct": "0.6.0",
+        "docstruct": "0.6.3",
     }
     content = {k: v for k, v in body.items() if k not in ("contract", "operation")}
     assert binding == {
@@ -454,7 +454,7 @@ def test_cache_is_idempotent_and_invalidated_by_a_new_composition(
     assert (first.provenance.cache_hit, repeated.provenance.cache_hit) == (False, True)
     assert repeated.document == first.document
     assert first.provenance.provider_version == "1.0.0"
-    assert first.provenance.model_versions["docstruct"] == "0.6.0"
+    assert first.provenance.model_versions["docstruct"] == "0.6.3"
 
     provider_class = create_adapter(descriptor(capability)).__class__
     monkeypatch.setattr(provider_class, "composition", "next/2.0.0")
@@ -468,7 +468,7 @@ def test_reported_versions_name_every_component(capability: str) -> None:
     reported = create_adapter(descriptor(capability)).versions()
 
     assert set(reported) == {"provider", "runtime", "docstruct", "composition"}
-    assert reported["docstruct"] == "0.6.0"
+    assert reported["docstruct"] == "0.6.3"
 
 
 @pytest.mark.parametrize(

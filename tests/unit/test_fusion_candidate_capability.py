@@ -721,3 +721,44 @@ def test_docstruct_upgrade_without_composition_bump_bypasses_warm_cache_and_fail
         runtime.execute(
             CAPABILITY, payload, filename="fusion.json", media_type="application/json"
         )
+
+
+def test_publishing_the_992_guard_bumps_pin_and_revision_and_drops_the_old_cache(monkeypatch):
+    """The #992 guard (docstruct 0.6.3) is published under ``@1``: the
+    composition revision and the docstruct pin move, so a cache warmed by the
+    previous guard (docstruct 0.6.0, ``fusion-candidate/1.0.0``) is not reused
+    (#326, in the style of PR #277).
+    """
+    from tests.unit.test_executor import DictCache
+
+    from acessilia_toolbox.providers import docstruct_fusion
+
+    assert fcand.REVISION == "fusion-candidate/1.0.1"
+    assert fcand.DOCSTRUCT_VERSION == "0.6.3"
+    assert DocstructFusionProvider(descriptor()).versions()["docstruct"] == "0.6.3"
+
+    case = next(c for c in POSITIVE if c["name"] == "dual-two-page-auto-pick")
+    payload = payload_for(case)
+    cache = DictCache()
+    runtime = executor(cache=cache)
+
+    with monkeypatch.context() as old:
+        old.setattr(fcand, "REVISION", "fusion-candidate/1.0.0")
+        old.setattr(docstruct_fusion, "REVISION", "fusion-candidate/1.0.0")
+        old.setattr(fcand, "DOCSTRUCT_VERSION", "0.6.0")
+        old.setattr(docstruct_fusion, "DOCSTRUCT_VERSION", "0.6.0")
+        old.setattr(fcand, "version", lambda _: "0.6.0")
+        warmed = runtime.execute(
+            CAPABILITY, payload, filename="fusion.json", media_type="application/json"
+        )
+        assert warmed.provenance.cache_hit is False
+        assert warmed.provenance.model_versions["composition"] == "fusion-candidate/1.0.0"
+        assert warmed.provenance.model_versions["docstruct"] == "0.6.0"
+
+    current = runtime.execute(
+        CAPABILITY, payload, filename="fusion.json", media_type="application/json"
+    )
+    assert current.provenance.cache_hit is False
+    assert current.provenance.cache_key != warmed.provenance.cache_key
+    assert current.provenance.model_versions["composition"] == "fusion-candidate/1.0.1"
+    assert current.provenance.model_versions["docstruct"] == "0.6.3"

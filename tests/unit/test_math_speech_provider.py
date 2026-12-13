@@ -239,20 +239,32 @@ class TestV2Preparation:
         assert result.document["latex"] == r"\frac{a}{b}"
 
     @pytest.mark.parametrize("capability", ["math.convert", "math.verbalize"])
-    def test_equation_environment_is_not_stripped_by_bare_latex(self, capability: str) -> None:
-        """``docstruct.text.latex.bare_latex`` strips ``$``, ``$$``, ``\\(\\)`` and
-        ``\\[\\]``, but not a ``\\begin{equation}...\\end{equation}`` environment
-        (confirmed against the pinned docstruct release and Core's current
-        ``bare_latex``, which has no branch for it, unlike the unrelated,
-        more aggressive ``strip_latex_delimiters``). This locks in the real,
-        verified behavior rather than the delimiter list once assumed for it.
+    @pytest.mark.parametrize("environment", ["equation", "equation*"])
+    def test_equation_environment_is_stripped_by_bare_latex(
+        self, capability: str, environment: str
+    ) -> None:
+        """Since docstruct 0.6.2 ``bare_latex`` strips one outer equation
+        environment wrapper (maintainer decision on #285, option A: accepted
+        in place on ``@2``).
         """
-        wrapped = r"\begin{equation}\frac{a}{b}\end{equation}"
+        wrapped = rf"\begin{{{environment}}}\frac{{a}}{{b}}\end{{{environment}}}"
         sidecar = Sidecar()
         result = run(provider_with(sidecar), capability, wrapped, capability_version=2)
         _, body = sidecar.requests[0]
-        assert body["latex"] == wrapped
-        assert result.document["latex"] == wrapped
+        assert body["latex"] == r"\frac{a}{b}"
+        assert result.document["latex"] == r"\frac{a}{b}"
+
+    @pytest.mark.parametrize("capability", ["math.convert", "math.verbalize"])
+    def test_whitespace_only_equation_environment_is_rejected(self, capability: str) -> None:
+        sidecar = Sidecar()
+        with pytest.raises(InvalidInputError):
+            run(
+                provider_with(sidecar),
+                capability,
+                r"\begin{equation}   \end{equation}",
+                capability_version=2,
+            )
+        assert sidecar.requests == []
 
     @pytest.mark.parametrize("capability", ["math.convert", "math.verbalize"])
     @pytest.mark.parametrize("delimiter_only", ["$ $", "$$ $$", r"\( \)", r"\[ \]", "   "])
