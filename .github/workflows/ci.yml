@@ -4,7 +4,6 @@ on:
   # Stacked Draft PRs need the same checks before they target develop.
   pull_request:
   push:
-    if: false  # DIAGNOSTIC (#243): only stdio-limits runs on this branch
     branches:
       - main
       - develop
@@ -160,7 +159,6 @@ jobs:
   release-scope:
     if: false  # DIAGNOSTIC (#243): only stdio-limits runs on this branch
     name: release accepts only fixes
-    if: github.event_name == 'pull_request' && startsWith(github.base_ref, 'release/')
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
