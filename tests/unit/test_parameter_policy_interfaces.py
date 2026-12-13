@@ -8,11 +8,16 @@ from tests.fixtures.cli import run
 from tests.fixtures.cli import workspace as workspace
 from tests.fixtures.operation_requests import ENDPOINT, HEADERS, PAYLOAD, PDF
 from tests.fixtures.operation_requests import client as client
-from tests.fixtures.parameters import nested, recording_mcp
+from tests.fixtures.parameters import exchange_stdio, nested, recording_mcp
 
 from acessilia_toolbox import cli
 from acessilia_toolbox.core.errors import InvalidInputError
-from acessilia_toolbox.core.parameters import validate_parameters
+from acessilia_toolbox.core.parameters import (
+    MAX_PARAMETER_BYTES,
+    MAX_PARAMETER_NODES,
+    decode_json_object,
+    validate_parameters,
+)
 
 INVALID_TEXT = [
     '{"PRIVATE":1,"PRIVATE":2}',
@@ -116,6 +121,26 @@ def test_decoded_validator_handles_cycles_and_rejects_non_json_values():
     assert caught.value.details["reason"] == "type"
 
 
+def test_encoded_size_and_decoded_node_budgets_are_enforced():
+    with pytest.raises(InvalidInputError) as caught:
+        decode_json_object('{"x":1}', max_bytes=3)
+    assert caught.value.details["reason"] == "bytes"
+
+    oversized = '{"x":"' + "a" * MAX_PARAMETER_BYTES + '"}'
+    with pytest.raises(InvalidInputError) as caught:
+        decode_json_object(oversized)
+    assert caught.value.details["reason"] == "bytes"
+
+    with pytest.raises(InvalidInputError) as caught:
+        validate_parameters({"x": [1, 2, 3]}, max_nodes=2)
+    assert caught.value.details["reason"] == "nodes"
+
+    shared = [0]
+    with pytest.raises(InvalidInputError) as caught:
+        validate_parameters({"a": shared, "b": shared}, max_nodes=3)
+    assert caught.value.details["reason"] == "nodes"
+
+
 @pytest.mark.parametrize("identifier,accepted", [("ação", True), ("PRIVATE\ud800", False)])
 def test_cli_constructed_dataset_parameters_use_the_same_policy(
     workspace, monkeypatch, capsys, identifier, accepted,
@@ -135,3 +160,59 @@ def test_cli_constructed_dataset_parameters_use_the_same_policy(
         assert code == cli.EXIT_ERROR and calls == []
         error = capsys.readouterr().err
         assert "invalid_input" in error and "PRIVATE" not in error
+
+
+def test_validate_parameters_message_reports_effective_byte_limit():
+    with pytest.raises(InvalidInputError) as caught:
+        decode_json_object('{"x":1}', max_bytes=3)
+    assert "3 encoded bytes" in str(caught.value)
+    assert str(MAX_PARAMETER_BYTES) not in str(caught.value)
+    with pytest.raises(InvalidInputError) as caught:
+        decode_json_object('{"x":[1,2,3]}', max_bytes=100, max_nodes=2)
+    assert "100 encoded bytes" in str(caught.value)
+
+
+def test_default_node_budget_is_enforced_without_explicit_max_nodes():
+    at_limit = {"x": [0] * (MAX_PARAMETER_NODES - 2)}
+    assert validate_parameters(at_limit) is at_limit
+    with pytest.raises(InvalidInputError) as caught:
+        validate_parameters({"x": [0] * (MAX_PARAMETER_NODES - 1)})
+    assert caught.value.details["reason"] == "nodes"
+    with pytest.raises(InvalidInputError) as caught:
+        decode_json_object(json.dumps({"x": [0] * MAX_PARAMETER_NODES}))
+    assert caught.value.details["reason"] == "nodes"
+
+
+def test_rest_nodes_limit_returns_400_with_reason(client):
+    raw = json.dumps({"x": [0] * MAX_PARAMETER_NODES})
+    response = client.post(ENDPOINT, headers=HEADERS, data={"parameters": raw},
+                           files={"file": ("doc.pdf", PAYLOAD, PDF)})
+    assert response.status_code == 400
+    assert response.json()["details"]["reason"] == "nodes"
+    assert client.app.state.test_calls == []
+
+
+def test_rest_bytes_limit_returns_400_with_reason(client, monkeypatch):
+    # Starlette's own 1 MiB multipart part limit refuses a default-sized
+    # oversized field first (400 without details), so lower the policy limit.
+    monkeypatch.setattr(
+        "acessilia_toolbox.api.rest._parse_parameters",
+        lambda raw: decode_json_object(raw, max_bytes=8),
+    )
+    response = client.post(ENDPOINT, headers=HEADERS, data={"parameters": '{"x":"abcdef"}'},
+                           files={"file": ("doc.pdf", PAYLOAD, PDF)})
+    assert response.status_code == 400
+    assert response.json()["details"]["reason"] == "bytes"
+    assert client.app.state.test_calls == []
+
+
+@pytest.mark.parametrize("line,reason", [
+    ('{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"x":"'
+     + "a" * MAX_PARAMETER_BYTES + '"}}', "bytes"),
+    (json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list",
+                 "params": {"x": [0] * MAX_PARAMETER_NODES}}), "nodes"),
+])
+def test_stdio_limits_return_32602_with_reason(monkeypatch, line, reason):
+    (response,) = exchange_stdio(monkeypatch, [line])
+    assert response["error"]["code"] == -32602
+    assert response["error"]["data"] == {"reason": reason}
