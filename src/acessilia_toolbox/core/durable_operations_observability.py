@@ -137,6 +137,26 @@ class UncertainStateMetrics:
 
 
 @dataclass(frozen=True)
+class RetentionStorageMetrics:
+    """G07 storage accounting for the explicit retention domains.
+
+    Sized from the live store so a run can measure payloads, markers, and
+    protected artifacts per deployment retention configuration. The real
+    measurement is taken during the qualification run; these fields are the
+    low-cardinality counters it records.
+    """
+
+    result_ttl_s: float
+    marker_ttl_s: float
+    artifact_grace_s: float
+    retained_results: int
+    retained_result_bytes: int
+    expired_result_markers: int
+    retained_markers: int
+    protected_artifacts: int
+
+
+@dataclass(frozen=True)
 class DurableStoreObservabilitySnapshot:
     authority_id: str
     sqlite_version: str

@@ -112,14 +112,21 @@ See [the AR-03 regression evidence](259-ar03-physical-lifetime.md).
 
 ## 4. Explicit Retention and Recovery Policy (`DO-05`)
 
-Deduplication in `0.3.0` is **window-bounded** and preserves opaque `operation_id`
-compatibility. **`UUIDv7` and retention watermarks are intentionally not implemented in
-`0.3.0`.** Four retention domains are managed explicitly and independently:
+Deduplication in `0.3.0` is **window-bounded** and keyed by
+`(authority_id, operation_id)`, aligned with ADR-0044 and Core `#639`/`#640`. The
+`operations` table primary key is already that pair, so the same opaque
+`operation_id` under two independent store authorities names two independent
+operations, while replay within one authority joins the retained outcome only when
+the immutable `task_id` and sealed command fingerprint match. `operation_id` stays
+opaque (UUIDv4 accepted) and the key did not change in this release, so existing
+schema-v2 stores need no migration. **`UUIDv7` and retention watermarks are
+intentionally not implemented in `0.3.0`.** Four retention domains are managed
+explicitly and independently:
 
 | Domain | Configuration / Boundary | Retention and Recovery Behavior |
 | --- | --- | --- |
-| **(a) Result payloads** | `RetentionPolicy.result_ttl_s` (`T_result`) | Retained for terminal `finished` operations until `result_expires_at`. Phase 1 pruning clears `result_inline_json` and `result_artifact_id`, sets `result_availability='expired'`, and **preserves `state='finished'`**. `get_result()` raises `OperationResultExpiredError` (HTTP `410`); identical replays observe the expired marker without re-execution or payload resurrection. |
-| **(b) Deduplication / outcome markers** | `RetentionPolicy.marker_ttl_s` (`T_marker >= T_result`) | Retains `(authority_id, operation_id)`, immutable `task_id`, `command_fingerprint`, terminal `state`, `cancel_requested`, and sanitized failure/cancel disposition through `marker_expires_at`. Phase 2 pruning deletes expired terminal markers ONLY when no `ACTIVE` or `POSSIBLY_ACTIVE` physical attempts remain, advancing `earliest_retained_at`. Post-expiry automatic re-execution remains forbidden by contract. |
+| **(a) Result payloads** | `RetentionPolicy.result_ttl_s` (`T_result`, default `604800` s = 7 days) | Retained for terminal `finished` operations until `result_expires_at`. Phase 1 pruning clears `result_inline_json` and `result_artifact_id`, sets `result_availability='expired'`, and **preserves `state='finished'`**. `get_result()` raises `OperationResultExpiredError` (HTTP `410`); identical replays observe the expired marker without re-execution or payload resurrection. |
+| **(b) Deduplication / outcome markers** | `RetentionPolicy.marker_ttl_s` (`T_marker >= T_result`, default `604800` s) | Retains `(authority_id, operation_id)`, immutable `task_id`, `command_fingerprint`, terminal `state`, `cancel_requested`, and sanitized failure/cancel disposition through `marker_expires_at`. Phase 2 pruning deletes expired terminal markers ONLY when no `ACTIVE` or `POSSIBLY_ACTIVE` physical attempts remain, advancing `earliest_retained_at`. Post-expiry automatic re-execution remains forbidden by contract. |
 | **(c) Live input/output artifacts** | `operation_artifacts` + `RetentionPolicy.artifact_grace_s` (`T_artifact >= T_result`) | Input artifacts are protected atomically in the admission transaction across all non-terminal states and through `result_expires_at + artifact_grace_s` (or `completed_at + artifact_grace_s` on failure/cancel). Output artifacts are protected atomically at terminal `finished` commit through `result_expires_at + artifact_grace_s`. Shared content is never deleted on cancellation (ADR-0035). |
 | **(d) Operational states** | `queued`, `running`, `reconciling` vs `finished`, `failed`, `cancelled` | Non-terminal operations are never purged by retention. Terminal operations with unconfirmed `POSSIBLY_ACTIVE` physical attempts are retained until physical termination is confirmed so `DO-03` accounting is never lost. |
 
@@ -127,10 +134,10 @@ compatibility. **`UUIDv7` and retention watermarks are intentionally not impleme
 
 The shipped defaults are **Toolbox-local pilot parameters**, configurable per deployment:
 
-| Window | Env var | Pilot default |
+| Window | Env var | Default |
 | --- | --- | --- |
-| Result payload (`T_result`, 24 h result window) | `TOOLBOX_DURABLE_RESULT_TTL_SECONDS` | `86400` (24 h) |
-| Deduplication / outcome marker (`T_marker`, 7 d dedup-marker window) | `TOOLBOX_DURABLE_MARKER_TTL_SECONDS` | `604800` (7 d) |
+| Result payload (`T_result`) | `TOOLBOX_DURABLE_RESULT_TTL_SECONDS` | `604800` (7 d) |
+| Deduplication / outcome marker (`T_marker`) | `TOOLBOX_DURABLE_MARKER_TTL_SECONDS` | `604800` (7 d) |
 | Artifact grace (`T_artifact`) | `TOOLBOX_DURABLE_ARTIFACT_GRACE_SECONDS` | `300` (300 s) |
 
 They are not Core S2 or S4 decisions, and Core's S2 and S4 remain open. Core `#1097`
@@ -139,6 +146,27 @@ ADR-0041 states "No arbitrary numerical window is established here": the concret
 windows remain open. Re-align these parameters if Core records a decision.
 `T_marker >= T_result` is enforced at startup. Expiry never re-executes: an expired marker is
 pruned only without active or possibly-active physical attempts (see the table above).
+
+### Core retention dependency
+
+The default result retention equals the Core journal resume retention
+(`EXPIRY_SECONDS` = 7 days, `CORE_JOURNAL_RESUME_RETENTION_S`). A Toolbox
+deployment MUST configure `TOOLBOX_DURABLE_RESULT_TTL_SECONDS` greater than or
+equal to the Core deployment's journal retention: if the Core increases it, the
+Toolbox deployment must follow, otherwise a Core operation could resume after its
+Toolbox result was already purged. The marker window must remain `>= T_result`;
+with the default equality the marker is pruned together with the result, so a
+deployment that needs the HTTP `410` expired-marker window sets
+`TOOLBOX_DURABLE_MARKER_TTL_SECONDS` strictly greater than the result TTL.
+
+### G07 storage measurement
+
+G07 is measured from `DurableOperationStore.retention_storage_snapshot()` together
+with the WAL/disk dimensions of `observability_snapshot()`: configured result,
+marker and grace windows; retained result payload bytes; retained and expired
+markers; and protected artifacts. The counters are low cardinality (no
+`operation_id` or `worker_id`) and are recorded during the qualification run; this
+document does not claim a production storage figure.
 
 ## 5. Minimum Observability
 

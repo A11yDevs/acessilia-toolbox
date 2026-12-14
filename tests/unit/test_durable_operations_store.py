@@ -840,3 +840,139 @@ def test_disk_headroom_guard_refuses_new_admission_but_allows_replay(
         assert exc_info.value.details["reason"] == "disk_headroom_exhausted"
     finally:
         tight.close()
+
+
+def test_retention_defaults_cover_core_resume_retention_and_env_overrides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Retention stays deployment-configurable with defaults tied to Core's 7 days."""
+    core_resume = durable_operations_policy.CORE_JOURNAL_RESUME_RETENTION_S
+    assert core_resume == 604_800.0
+    defaults = RetentionPolicy()
+    assert defaults.result_ttl_s == core_resume
+    assert defaults.marker_ttl_s >= defaults.result_ttl_s
+    assert defaults.artifact_grace_s == 300.0
+    assert (
+        float(
+            durable_operations_policy.DURABLE_STORE_ENV_DEFAULTS[
+                "TOOLBOX_DURABLE_RESULT_TTL_SECONDS"
+            ]
+        )
+        == core_resume
+    )
+
+    monkeypatch.setenv("TOOLBOX_DURABLE_OPERATIONS_DB", str(tmp_path / "env.db"))
+    monkeypatch.setenv("TOOLBOX_DURABLE_RESULT_TTL_SECONDS", "1209600")
+    monkeypatch.setenv("TOOLBOX_DURABLE_MARKER_TTL_SECONDS", "1209600")
+    monkeypatch.setenv("TOOLBOX_DURABLE_ARTIFACT_GRACE_SECONDS", "600")
+    cfg = DurableStoreConfig.from_env()
+    assert cfg is not None
+    assert cfg.retention.result_ttl_s == 1_209_600.0
+    assert cfg.retention.marker_ttl_s == 1_209_600.0
+    assert cfg.retention.artifact_grace_s == 600.0
+
+    # A deployment may never retain results for less than the marker window.
+    monkeypatch.setenv("TOOLBOX_DURABLE_RESULT_TTL_SECONDS", "1209600")
+    monkeypatch.setenv("TOOLBOX_DURABLE_MARKER_TTL_SECONDS", "60")
+    with pytest.raises(ConfigurationError):
+        DurableStoreConfig.from_env()
+
+
+def test_dedup_key_is_authority_and_operation_id(tmp_path: Path) -> None:
+    """ADR-0044 / #639-#640: the same opaque operation_id is independent per authority."""
+    store_a = _make_store(tmp_path, name="authority-a.db")
+    store_b = _make_store(tmp_path, name="authority-b.db")
+    try:
+        assert store_a.authority_id != store_b.authority_id
+        t0 = 1_700_700_000.0
+        op_id = "550e8400-e29b-41d4-a716-446655440000"  # opaque UUIDv4
+
+        adm_a = store_a.admit(operation_id=op_id, task_id="task-a", now=t0, **_cmd(1))
+        adm_b = store_b.admit(operation_id=op_id, task_id="task-a", now=t0, **_cmd(1))
+        assert adm_a.created is True and adm_b.created is True
+        assert adm_a.authority_id == store_a.authority_id
+        assert adm_b.authority_id == store_b.authority_id
+
+        replay_a = store_a.admit(operation_id=op_id, task_id="task-a", now=t0 + 1.0, **_cmd(1))
+        assert replay_a.created is False and replay_a.deduplicated is True
+        assert store_b.get_operation(op_id, task_id="task-a").state == "queued"
+
+        with pytest.raises(OperationConflictError):
+            store_a.admit(
+                operation_id=op_id,
+                task_id="task-a",
+                now=t0 + 2.0,
+                **_cmd(1, parameters={"dpi": 150, "mode": "formula"}),
+            )
+
+        # The schema primary key is exactly (authority_id, operation_id).
+        conn = sqlite3.connect(str(tmp_path / "authority-a.db"))
+        try:
+            pk_columns = [
+                row[1]
+                for row in sorted(
+                    (row for row in conn.execute("PRAGMA table_info(operations);") if row[5]),
+                    key=lambda row: row[5],
+                )
+            ]
+        finally:
+            conn.close()
+        assert pk_columns == ["authority_id", "operation_id"]
+    finally:
+        store_a.close()
+        store_b.close()
+
+
+def test_retention_storage_metrics_for_g07(tmp_path: Path) -> None:
+    """G07: storage counters follow result expiry (410) and marker pruning."""
+    store = _make_store(tmp_path, result_ttl_s=60.0, marker_ttl_s=300.0, artifact_grace_s=20.0)
+    try:
+        t0 = 1_700_800_000.0
+        out_art = f"sha256:{77:064x}"
+        store.admit(operation_id="op-g07", task_id="t1", now=t0, **_cmd(7))
+        work = store.acquire_next(worker_id="w1", now=t0 + 1.0)
+        assert work is not None
+        store.complete_attempt(
+            operation_id=work.operation_id,
+            ownership_generation=work.ownership_generation,
+            worker_id="w1",
+            outcome="finished",
+            result_inline={"latex": "x^2"},
+            result_artifact_id=out_art,
+            now=t0 + 2.0,
+        )
+        store.confirm_attempt_terminated(
+            attempt_id=work.attempt_id,
+            evidence_kind="provider_termination_confirmed",
+            evidence_detail="fixture publication complete",
+            now=t0 + 2.0,
+        )
+
+        live = store.retention_storage_snapshot(now=t0 + 3.0)
+        assert live.result_ttl_s == 60.0
+        assert live.marker_ttl_s == 300.0
+        assert live.artifact_grace_s == 20.0
+        assert live.retained_results == 1
+        assert live.retained_result_bytes > 0
+        assert live.expired_result_markers == 0
+        assert live.retained_markers == 1
+        assert live.protected_artifacts >= 1
+
+        # Phase 1: result payload purged, marker retained, HTTP 410 remains reachable.
+        store.prune_retention(now=t0 + 70.0)
+        expired = store.retention_storage_snapshot(now=t0 + 70.0)
+        assert expired.retained_results == 0
+        assert expired.retained_result_bytes == 0
+        assert expired.expired_result_markers == 1
+        assert expired.retained_markers == 1
+        with pytest.raises(OperationResultExpiredError) as exc_info:
+            store.get_result("op-g07", task_id="t1")
+        assert exc_info.value.http_status == 410
+
+        # Phase 2: marker removed once its window elapses.
+        store.prune_retention(now=t0 + 400.0)
+        pruned = store.retention_storage_snapshot(now=t0 + 400.0)
+        assert pruned.retained_markers == 0
+        assert pruned.expired_result_markers == 0
+    finally:
+        store.close()

@@ -36,6 +36,7 @@ from acessilia_toolbox.core.durable_operations_observability import (
     DurableStoreObservabilitySnapshot,
     DurableStoreReadiness,
     LeaseMetrics,
+    RetentionStorageMetrics,
     StoreMetricsTracker,
     UncertainStateMetrics,
     WalMetrics,
@@ -2679,6 +2680,72 @@ class DurableOperationStore:
             ),
         )
 
+    def retention_storage_snapshot(self, *, now: float | None = None) -> RetentionStorageMetrics:
+        """G07: account storage held by each explicit retention domain.
+
+        Reports the configured windows plus live low-cardinality counters: retained
+        result payload bytes, deduplication/outcome markers, expired result markers,
+        and still-protected artifacts. The qualification run records this snapshot
+        together with the WAL/disk metrics of :meth:`observability_snapshot`.
+        """
+        authority_id = self._ensure_initialized()
+        ts = time.time() if now is None else now
+        with self._lock:
+            cur = self._conn.cursor()
+            try:
+                results = cur.execute(
+                    """
+                    SELECT COUNT(*) AS cnt,
+                           COALESCE(SUM(
+                               LENGTH(COALESCE(result_inline_json, ''))
+                               + LENGTH(COALESCE(result_artifact_id, ''))
+                           ), 0) AS bytes
+                    FROM operations
+                    WHERE authority_id = ?
+                      AND state = 'finished'
+                      AND result_availability = 'available'
+                    """,
+                    (authority_id,),
+                ).fetchone()
+                expired = cur.execute(
+                    """
+                    SELECT COUNT(*) AS cnt FROM operations
+                    WHERE authority_id = ?
+                      AND state = 'finished'
+                      AND result_availability = 'expired'
+                    """,
+                    (authority_id,),
+                ).fetchone()
+                markers = cur.execute(
+                    """
+                    SELECT COUNT(*) AS cnt FROM operations
+                    WHERE authority_id = ?
+                      AND state IN ('finished', 'failed', 'cancelled')
+                      AND marker_expires_at IS NOT NULL
+                      AND marker_expires_at > ?
+                    """,
+                    (authority_id, ts),
+                ).fetchone()
+                artifacts = cur.execute(
+                    """
+                    SELECT COUNT(*) AS cnt FROM operation_artifacts
+                    WHERE authority_id = ? AND protected_until > ?
+                    """,
+                    (authority_id, ts),
+                ).fetchone()
+            finally:
+                cur.close()
+        return RetentionStorageMetrics(
+            result_ttl_s=self.config.retention.result_ttl_s,
+            marker_ttl_s=self.config.retention.marker_ttl_s,
+            artifact_grace_s=self.config.retention.artifact_grace_s,
+            retained_results=int(results["cnt"]),
+            retained_result_bytes=int(results["bytes"]),
+            expired_result_markers=int(expired["cnt"]),
+            retained_markers=int(markers["cnt"]),
+            protected_artifacts=int(artifacts["cnt"]),
+        )
+
     def integrity_check(self) -> list[str]:
         self._ensure_open()
         with self._lock:
@@ -2835,6 +2902,7 @@ __all__ = [
     "ReconcileStats",
     "RetentionPolicy",
     "RetentionPruneResult",
+    "RetentionStorageMetrics",
     "SqliteRuntimeInfo",
     "SqliteVersionUnsupportedError",
     "StaleOwnershipError",
