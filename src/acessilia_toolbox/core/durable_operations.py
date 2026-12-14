@@ -36,6 +36,7 @@ from acessilia_toolbox.core.durable_operations_observability import (
     DurableStoreObservabilitySnapshot,
     DurableStoreReadiness,
     LeaseMetrics,
+    RetentionStorageMetrics,
     StoreMetricsTracker,
     UncertainStateMetrics,
     WalMetrics,
@@ -322,6 +323,7 @@ class RetentionPruneResult:
     purged_results: int
     deleted_markers: int
     skipped_markers_with_active_attempts: int
+    skipped_markers_with_protected_artifacts: int
     earliest_retained_at: float
     checkpoint: CheckpointRecord | None
     tx_ms: float
@@ -2428,8 +2430,10 @@ class DurableOperationStore:
           ``state = 'finished'`` and keeping deduplication markers intact.
         - Phase 2 (``T_marker``): deletes expired terminal markers ONLY when no
           ``ACTIVE`` or ``POSSIBLY_ACTIVE`` physical attempts remain (preserving DO-03)
-          and advances ``store_metadata.earliest_retained_at`` as an advisory horizon
-          (window-bounded deduplication; no UUIDv7/watermark rejection).
+          and no ``operation_artifacts`` row is still protected (preserving domain (c)'s
+          ``result_expires_at + artifact_grace_s`` window despite the ``ON DELETE CASCADE``
+          foreign key), and advances ``store_metadata.earliest_retained_at`` as an advisory
+          horizon (window-bounded deduplication; no UUIDv7/watermark rejection).
         - Non-terminal operational states (``queued``, ``running``, ``reconciling``) are
           never pruned.
         """
@@ -2465,7 +2469,13 @@ class DurableOperationStore:
                            WHERE ea.authority_id = o.authority_id
                              AND ea.operation_id = o.operation_id
                              AND ea.physical_state IN ('ACTIVE', 'POSSIBLY_ACTIVE')
-                       ) AS has_active_attempt
+                       ) AS has_active_attempt,
+                       EXISTS (
+                           SELECT 1 FROM operation_artifacts oa
+                           WHERE oa.authority_id = o.authority_id
+                             AND oa.operation_id = o.operation_id
+                             AND oa.protected_until > ?
+                       ) AS has_protected_artifact
                 FROM operations o
                 WHERE o.authority_id = ?
                   AND o.state IN ('finished', 'failed', 'cancelled')
@@ -2473,15 +2483,19 @@ class DurableOperationStore:
                   AND o.marker_expires_at IS NOT NULL
                   AND o.marker_expires_at <= ?
                 """,
-                (authority_id, ts),
+                (ts, authority_id, ts),
             ).fetchall()
 
             deletable_ids: list[str] = []
             max_deleted_admitted = 0.0
             skipped_active = 0
+            skipped_protected_artifacts = 0
             for row in expired_markers:
                 if int(row["has_active_attempt"]) != 0:
                     skipped_active += 1
+                    continue
+                if int(row["has_protected_artifact"]) != 0:
+                    skipped_protected_artifacts += 1
                     continue
                 deletable_ids.append(str(row["operation_id"]))
                 admitted_ts = float(row["admitted_at"])
@@ -2519,6 +2533,7 @@ class DurableOperationStore:
             purged_results=purged_results,
             deleted_markers=len(deletable_ids),
             skipped_markers_with_active_attempts=skipped_active,
+            skipped_markers_with_protected_artifacts=skipped_protected_artifacts,
             earliest_retained_at=earliest_retained_at,
             checkpoint=checkpoint_record,
             tx_ms=tx_ms,
@@ -2679,6 +2694,75 @@ class DurableOperationStore:
             ),
         )
 
+    def retention_storage_snapshot(self, *, now: float | None = None) -> RetentionStorageMetrics:
+        """G07: account storage held by each explicit retention domain.
+
+        Reports the configured windows plus live low-cardinality counters: retained
+        result payload bytes, deduplication/outcome markers, expired result markers,
+        and still-protected artifacts. The qualification run records this snapshot
+        together with the WAL/disk metrics of :meth:`observability_snapshot`.
+        """
+        authority_id = self._ensure_initialized()
+        ts = time.time() if now is None else now
+        with self._lock:
+            cur = self._conn.cursor()
+            try:
+                results = cur.execute(
+                    """
+                    SELECT COUNT(*) AS cnt,
+                           COALESCE(SUM(
+                               LENGTH(CAST(COALESCE(result_inline_json, '') AS BLOB))
+                           ), 0) AS bytes,
+                           COALESCE(SUM(
+                               CASE WHEN result_artifact_id IS NOT NULL THEN 1 ELSE 0 END
+                           ), 0) AS artifact_refs
+                    FROM operations
+                    WHERE authority_id = ?
+                      AND state = 'finished'
+                      AND result_availability = 'available'
+                    """,
+                    (authority_id,),
+                ).fetchone()
+                expired = cur.execute(
+                    """
+                    SELECT COUNT(*) AS cnt FROM operations
+                    WHERE authority_id = ?
+                      AND state = 'finished'
+                      AND result_availability = 'expired'
+                    """,
+                    (authority_id,),
+                ).fetchone()
+                markers = cur.execute(
+                    """
+                    SELECT COUNT(*) AS cnt FROM operations
+                    WHERE authority_id = ?
+                      AND state IN ('finished', 'failed', 'cancelled')
+                      AND marker_expires_at IS NOT NULL
+                      AND marker_expires_at > ?
+                    """,
+                    (authority_id, ts),
+                ).fetchone()
+                artifacts = cur.execute(
+                    """
+                    SELECT COUNT(DISTINCT artifact_id) AS cnt FROM operation_artifacts
+                    WHERE authority_id = ? AND protected_until > ?
+                    """,
+                    (authority_id, ts),
+                ).fetchone()
+            finally:
+                cur.close()
+        return RetentionStorageMetrics(
+            result_ttl_s=self.config.retention.result_ttl_s,
+            marker_ttl_s=self.config.retention.marker_ttl_s,
+            artifact_grace_s=self.config.retention.artifact_grace_s,
+            retained_results=int(results["cnt"]),
+            retained_result_bytes=int(results["bytes"]),
+            retained_result_artifact_references=int(results["artifact_refs"]),
+            expired_result_markers=int(expired["cnt"]),
+            retained_markers=int(markers["cnt"]),
+            protected_artifacts=int(artifacts["cnt"]),
+        )
+
     def integrity_check(self) -> list[str]:
         self._ensure_open()
         with self._lock:
@@ -2835,6 +2919,7 @@ __all__ = [
     "ReconcileStats",
     "RetentionPolicy",
     "RetentionPruneResult",
+    "RetentionStorageMetrics",
     "SqliteRuntimeInfo",
     "SqliteVersionUnsupportedError",
     "StaleOwnershipError",

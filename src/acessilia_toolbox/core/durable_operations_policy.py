@@ -87,6 +87,12 @@ VALID_TERMINATION_EVIDENCE_KINDS: frozenset[str] = frozenset(
     }
 )
 
+#: Core journal resume retention (``EXPIRY_SECONDS`` = 7 days) that the Toolbox
+#: result retention must cover. ADR-0044 and Core #639/#640 define the journal
+#: expiry; a Toolbox deployment must never retain results for less than the Core
+#: can still resume, otherwise a resumed Core operation would find no result.
+CORE_JOURNAL_RESUME_RETENTION_S: float = 604_800.0
+
 #: Environment variables read by ``DurableStoreConfig.from_env`` (all declared in ``.env.example``).
 DURABLE_STORE_ENV_DEFAULTS: dict[str, str] = {
     "TOOLBOX_DURABLE_OPERATIONS_DB": "",
@@ -95,7 +101,7 @@ DURABLE_STORE_ENV_DEFAULTS: dict[str, str] = {
     "TOOLBOX_DURABLE_BUSY_TIMEOUT_MS": "5000",
     "TOOLBOX_DURABLE_JOURNAL_SIZE_LIMIT_BYTES": str(64 * 1024 * 1024),
     "TOOLBOX_DURABLE_MAX_PENDING_OPERATIONS": "1000",
-    "TOOLBOX_DURABLE_RESULT_TTL_SECONDS": "86400",
+    "TOOLBOX_DURABLE_RESULT_TTL_SECONDS": str(int(CORE_JOURNAL_RESUME_RETENTION_S)),
     "TOOLBOX_DURABLE_MARKER_TTL_SECONDS": "604800",
     "TOOLBOX_DURABLE_ARTIFACT_GRACE_SECONDS": "300",
     "TOOLBOX_DURABLE_MIN_FREE_DISK_BYTES": str(64 * 1024 * 1024),
@@ -357,9 +363,17 @@ class RetentionPolicy:
     4. Operational states: non-terminal operations (``queued``, ``running``,
        ``reconciling``) and operations with ``ACTIVE`` or ``POSSIBLY_ACTIVE`` physical
        attempts are never purged by retention.
+
+    ``result_ttl_s`` defaults to :data:`CORE_JOURNAL_RESUME_RETENTION_S` (7 days),
+    matching the Core journal ``EXPIRY_SECONDS``. Result retention MUST be greater
+    than or equal to the Core resume retention for the deployment: when the Core
+    journal retention increases, the Toolbox deployment must raise
+    ``TOOLBOX_DURABLE_RESULT_TTL_SECONDS`` accordingly. ``marker_ttl_s`` is the
+    deduplication window and must remain ``>= result_ttl_s``; configure
+    ``marker_ttl_s > result_ttl_s`` to keep the HTTP ``410`` expired-marker window.
     """
 
-    result_ttl_s: float = 86_400.0
+    result_ttl_s: float = CORE_JOURNAL_RESUME_RETENTION_S
     marker_ttl_s: float = 604_800.0
     artifact_grace_s: float = 300.0
 

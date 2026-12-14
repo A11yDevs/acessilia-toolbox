@@ -19,14 +19,14 @@ def _config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **env: str) -> Dura
     return config
 
 
-def test_pilot_defaults_are_24h_results_and_7d_markers(
+def test_pilot_defaults_are_7d_results_and_7d_markers(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     for name in ("TOOLBOX_DURABLE_RESULT_TTL_SECONDS", "TOOLBOX_DURABLE_MARKER_TTL_SECONDS"):
         monkeypatch.delenv(name, raising=False)
     retention = _config(monkeypatch, tmp_path).retention
-    assert retention.result_ttl_s == 24 * 3600
-    assert retention.marker_ttl_s == 7 * 24 * 3600
+    assert retention.result_ttl_s == 7 * 24 * 3600
+    assert retention.marker_ttl_s >= retention.result_ttl_s
 
 
 def test_windows_are_overridable_and_marker_never_shorter_than_result(

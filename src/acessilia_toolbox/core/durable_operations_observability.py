@@ -137,6 +137,34 @@ class UncertainStateMetrics:
 
 
 @dataclass(frozen=True)
+class RetentionStorageMetrics:
+    """G07 storage accounting for the explicit retention domains.
+
+    Sized from the live store so a run can measure payloads, markers, and
+    protected artifacts per deployment retention configuration. The real
+    measurement is taken during the qualification run; these fields are the
+    low-cardinality counters it records.
+
+    ``retained_result_bytes`` counts only the inline result payload as UTF-8
+    bytes. Results whose payload lives in the artifact store are counted by
+    ``retained_result_artifact_references``; their payload bytes are held by the
+    external artifact store and are outside this DB-side snapshot.
+    ``protected_artifacts`` counts distinct artifact ids, not the input/output
+    references that protect them.
+    """
+
+    result_ttl_s: float
+    marker_ttl_s: float
+    artifact_grace_s: float
+    retained_results: int
+    retained_result_bytes: int
+    retained_result_artifact_references: int
+    expired_result_markers: int
+    retained_markers: int
+    protected_artifacts: int
+
+
+@dataclass(frozen=True)
 class DurableStoreObservabilitySnapshot:
     authority_id: str
     sqlite_version: str
