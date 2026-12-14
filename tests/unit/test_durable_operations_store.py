@@ -46,6 +46,7 @@ from acessilia_toolbox.core.errors import (
     OperationCancelledError,
     OperationNotFoundError,
 )
+from acessilia_toolbox.core.fingerprint import canonical_json
 
 
 @pytest.fixture(autouse=True)
@@ -974,5 +975,123 @@ def test_retention_storage_metrics_for_g07(tmp_path: Path) -> None:
         pruned = store.retention_storage_snapshot(now=t0 + 400.0)
         assert pruned.retained_markers == 0
         assert pruned.expired_result_markers == 0
+    finally:
+        store.close()
+
+
+def test_marker_equal_result_never_truncates_artifact_grace(tmp_path: Path) -> None:
+    """RV-01: marker expiry must not cascade away still-protected artifacts."""
+    store = _make_store(tmp_path, result_ttl_s=60.0, marker_ttl_s=60.0, artifact_grace_s=20.0)
+    try:
+        t0 = 1_700_900_000.0
+        in_art = f"sha256:{11:064x}"
+        out_art = f"sha256:{22:064x}"
+        store.admit(
+            operation_id="op-equal-windows",
+            task_id="t1",
+            now=t0,
+            **_cmd(11, input_artifact_id=in_art),
+        )
+        work = store.acquire_next(worker_id="w1", now=t0 + 1.0)
+        assert work is not None
+        store.complete_attempt(
+            operation_id=work.operation_id,
+            ownership_generation=work.ownership_generation,
+            worker_id="w1",
+            outcome="finished",
+            result_inline={"latex": "x^2"},
+            result_artifact_id=out_art,
+            now=t0 + 2.0,
+        )
+        store.confirm_attempt_terminated(
+            attempt_id=work.attempt_id,
+            evidence_kind="provider_termination_confirmed",
+            evidence_detail="fixture publication complete",
+            now=t0 + 2.0,
+        )
+
+        result_expires_at = t0 + 2.0 + 60.0
+        protected_until = result_expires_at + 20.0
+        assert store.is_artifact_protected(in_art, now=result_expires_at) is True
+        assert store.is_artifact_protected(out_art, now=result_expires_at) is True
+
+        pruned = store.prune_retention(now=result_expires_at)
+        assert pruned.purged_results == 1
+        assert pruned.deleted_markers == 0
+        assert pruned.skipped_markers_with_active_attempts == 0
+        assert pruned.skipped_markers_with_protected_artifacts == 1
+
+        # The operation row (and therefore the 410 marker) survives the cascade while the
+        # artifacts are protected, until result_expires_at + artifact_grace_s.
+        assert store.is_artifact_protected(in_art, now=result_expires_at) is True
+        assert store.is_artifact_protected(out_art, now=result_expires_at) is True
+        with pytest.raises(OperationResultExpiredError) as exc_info:
+            store.get_result("op-equal-windows", task_id="t1")
+        assert exc_info.value.http_status == 410
+        assert store.is_artifact_protected(out_art, now=protected_until - 0.1) is True
+
+        after_grace = store.prune_retention(now=protected_until + 1.0)
+        assert after_grace.deleted_markers == 1
+        assert after_grace.skipped_markers_with_protected_artifacts == 0
+        assert store.is_artifact_protected(out_art, now=protected_until + 1.0) is False
+    finally:
+        store.close()
+
+
+def test_retained_result_bytes_counts_utf8_bytes(tmp_path: Path) -> None:
+    """RV-02: SQLite LENGTH() on TEXT counts characters, so cast the payload to BLOB."""
+    store = _make_store(tmp_path, result_ttl_s=60.0, marker_ttl_s=300.0)
+    try:
+        t0 = 1_700_910_000.0
+        inline = {"latex": "\\int_0^1 \u00e9 dx"}
+        serialized = canonical_json(inline, allow_nan=False)
+        assert len(serialized.encode("utf-8")) > len(serialized)
+        store.admit(operation_id="op-utf8", task_id="t1", now=t0, **_cmd(12))
+        work = store.acquire_next(worker_id="w1", now=t0 + 1.0)
+        assert work is not None
+        store.complete_attempt(
+            operation_id=work.operation_id,
+            ownership_generation=work.ownership_generation,
+            worker_id="w1",
+            outcome="finished",
+            result_inline=inline,
+            now=t0 + 2.0,
+        )
+
+        snapshot = store.retention_storage_snapshot(now=t0 + 3.0)
+        assert snapshot.retained_result_bytes == len(serialized.encode("utf-8"))
+    finally:
+        store.close()
+
+
+def test_retention_storage_counts_distinct_artifacts_and_references(tmp_path: Path) -> None:
+    """RV-03: input/output roles of one artifact are one artifact; artifact bytes are not inline."""
+    store = _make_store(tmp_path, result_ttl_s=60.0, marker_ttl_s=300.0)
+    try:
+        t0 = 1_700_920_000.0
+        shared = f"sha256:{55:064x}"
+        store.admit(
+            operation_id="op-shared-artifact",
+            task_id="t1",
+            now=t0,
+            **_cmd(15, input_artifact_id=shared),
+        )
+        work = store.acquire_next(worker_id="w1", now=t0 + 1.0)
+        assert work is not None
+        store.complete_attempt(
+            operation_id=work.operation_id,
+            ownership_generation=work.ownership_generation,
+            worker_id="w1",
+            outcome="finished",
+            result_artifact_id=shared,
+            now=t0 + 2.0,
+        )
+
+        snapshot = store.retention_storage_snapshot(now=t0 + 3.0)
+        # Two protected rows (input and output) reference the same distinct artifact.
+        assert snapshot.protected_artifacts == 1
+        # The artifact payload is not in SQLite: only the reference is counted.
+        assert snapshot.retained_result_bytes == 0
+        assert snapshot.retained_result_artifact_references == 1
     finally:
         store.close()
