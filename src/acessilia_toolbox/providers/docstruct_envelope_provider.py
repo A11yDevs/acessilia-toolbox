@@ -88,10 +88,12 @@ class DocstructEnvelopeProvider:
         parameters: Mapping[str, Any] | None = None,
         capability_version: int = 1,
     ) -> ExtractionResult:
-        # Kept ahead of the body, as before the split: an unpinned release serves
-        # no request, valid or not. ``execute_validated`` repeats it for the
-        # executor, which calls it without passing through here.
-        self._require_pinned()
+        # PR 304 ruling (#308): a client error ``validate_request`` can reach
+        # from the request and the Toolbox contract alone wins over the
+        # unsupported-Docstruct runtime fault below, so the pin is not checked
+        # here. ``execute_validated`` checks it right after, for this direct
+        # call on a valid body and for the executor path that calls it
+        # without passing through here.
         return self.execute_validated(
             self.validate_request(
                 capability_id,
