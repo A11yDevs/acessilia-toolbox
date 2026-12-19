@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from botocore import exceptions as sdk
 from tests.fixtures.storage import s3_store
 
 from acessilia_toolbox.core.errors import ConfigurationError, ProviderUnavailableError
@@ -87,6 +88,37 @@ def test_permanent_primary_failure_is_not_masked_by_a_writable_fallback(mode, ca
     copied = BytesIO()
     store.copy_to(existing.artifact_id, copied, max_bytes=100)
     assert copied.getvalue() == b"already in backup"
+
+
+@pytest.mark.parametrize("mode", ["disabled", "local", "shared"])
+def test_generic_404_from_head_bucket_is_a_configuration_failure_without_failover(
+    mode, caplog,
+):
+    """A bucket-level 404 means the bucket is missing/misconfigured, not a
+    missing object: it must stay a permanent configuration failure and must
+    never let a healthy fallback serve readiness, even though the same
+    generic code means "missing object" for HeadObject/GetObject.
+    """
+    primary, fallback = s3_store(), s3_store()
+    error = sdk.ClientError(
+        {
+            "Error": {"Code": "404", "Message": "Not Found"},
+            "ResponseMetadata": {"HTTPStatusCode": 404},
+        },
+        "HeadBucket",
+    )
+    primary._client.head_bucket = Mock(side_effect=error)
+    store = FailoverArtifactStore(primary, fallback, fallback_mode=mode)
+
+    result = storage_readiness(store)
+
+    assert result.ready is False
+    assert result.write_backend is None
+    assert result.fallback_mode == mode
+    assert result.unavailability_code == "write_unavailable"
+    assert fallback._client.head_calls == 0
+    assert "readiness is served by fallback" not in caplog.text
+    assert "kind=configuration" in caplog.text
 
 
 @pytest.mark.parametrize("mode", ["disabled", "local", "shared"])

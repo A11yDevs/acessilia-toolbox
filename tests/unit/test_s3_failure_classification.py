@@ -240,6 +240,29 @@ def test_conditional_codes_and_statuses_share_one_interpretation(
     assert (failure.kind, failure.error_type) == (kind, expected)
 
 
+@pytest.mark.parametrize(
+    "code,status",
+    [
+        ("404", 404),
+        ("NotFound", 404),
+        ("NoSuchKey", 404),
+        ("UnknownNotFound", 404),
+    ],
+)
+def test_generic_404_is_a_bucket_configuration_problem_only_for_bucket_checks(
+    code: str, status: int,
+) -> None:
+    error = service_error(code, status)
+    object_lookup = classify(error)
+    bucket_check = classify(error, bucket_check=True)
+    assert (object_lookup.kind, object_lookup.error_type) == (
+        "service_rejected", ProviderExecutionError,
+    )
+    assert (bucket_check.kind, bucket_check.error_type) == (
+        "configuration", ConfigurationError,
+    )
+
+
 def test_stubber_generated_service_exception_and_actual_missing_subclass() -> None:
     store = s3_store()
     store._client = boto3.client(
