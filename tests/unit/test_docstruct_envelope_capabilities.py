@@ -336,6 +336,8 @@ def test_unexpected_failure_and_invalid_result_are_typed(
 def test_docstruct_off_the_pin_makes_the_provider_unavailable(
     capability: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    operation = next(op for op, cap in OPERATIONS.items() if cap == capability)
+    valid = payload(sample(operation))
     adapter = create_adapter(descriptor(capability))
     assert adapter.health().healthy is True
 
@@ -343,7 +345,51 @@ def test_docstruct_off_the_pin_makes_the_provider_unavailable(
 
     assert adapter.health().healthy is False
     with pytest.raises(ProviderUnavailableError):
+        execute_bytes(capability, valid)
+
+
+@pytest.mark.parametrize("capability", BOTH)
+def test_unpinned_docstruct_still_reports_an_invalid_request_as_the_request_error(
+    capability: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A request defect wins over the pin refusal (#308, the PR 304 ruling).
+
+    ``validate_request`` decodes and validates the body with Toolbox code and
+    never touches the Docstruct runtime, so the direct caller's ``execute``
+    judges the request before it checks the deployment: an invalid body is
+    400 ``invalid_input`` or 415 ``unsupported_media_type`` even when the
+    installed Docstruct is outside the pin, and only a request that passes
+    validation reports 503, both for the direct call and through the
+    executor's ``validate_before_cache`` / ``execute_validated`` path.
+    """
+    monkeypatch.setattr(docstruct_envelope, "DOCSTRUCT_VERSION", "9.9.9")
+
+    with pytest.raises(InvalidInputError) as malformed:
         execute_bytes(capability, b"{}")
+    assert malformed.value.code == "invalid_input"
+    assert malformed.value.http_status == 400
+
+    with pytest.raises(UnsupportedMediaTypeError) as wrong_media:
+        execute_bytes(capability, b"{}", media_type="text/plain")
+    assert wrong_media.value.http_status == 415
+
+    # The same deployment still refuses a valid request with the pin error,
+    # for the direct caller and through the executor.
+    operation = next(op for op, cap in OPERATIONS.items() if cap == capability)
+    valid = payload(sample(operation))
+    with pytest.raises(ProviderUnavailableError) as pinned:
+        execute_bytes(capability, valid)
+    assert pinned.value.http_status == 503
+
+    with pytest.raises(ProviderUnavailableError) as pinned_via_executor:
+        executor(capability).execute(
+            capability,
+            valid,
+            filename="request.json",
+            media_type="application/json",
+            capability_version=1,
+        )
+    assert pinned_via_executor.value.http_status == 503
 
 
 def test_the_pin_matches_the_declared_dependency() -> None:
