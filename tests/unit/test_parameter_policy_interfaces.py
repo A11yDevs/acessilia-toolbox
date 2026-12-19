@@ -2,8 +2,10 @@
 
 import json
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
+from scripts import mcp_server
 from tests.fixtures.cli import run
 from tests.fixtures.cli import workspace as workspace
 from tests.fixtures.operation_requests import ENDPOINT, HEADERS, PAYLOAD, PDF
@@ -206,13 +208,40 @@ def test_rest_bytes_limit_returns_400_with_reason(client, monkeypatch):
     assert client.app.state.test_calls == []
 
 
-@pytest.mark.parametrize("line,reason", [
+@pytest.mark.parametrize("line,reason,expected_id", [
     ('{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"x":"'
-     + "a" * MAX_PARAMETER_BYTES + '"}}', "bytes"),
+     + "a" * MAX_PARAMETER_BYTES + '"}}', "bytes", None),
     (json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list",
-                 "params": {"x": [0] * MAX_PARAMETER_NODES}}), "nodes"),
+                 "params": {"x": [0] * MAX_PARAMETER_NODES}}), "nodes", 1),
 ])
-def test_stdio_limits_return_32602_with_reason(monkeypatch, line, reason):
+def test_stdio_limits_return_32001_with_reason_and_preserve_id(
+    monkeypatch, line, reason, expected_id
+):
+    """A bytes refusal never gets a recovered id: the line was too large to
+    parse even once, and must stay that way. A bounded refusal like nodes
+    still had the whole envelope parsed once already, so its id is
+    recoverable."""
     (response,) = exchange_stdio(monkeypatch, [line])
-    assert response["error"]["code"] == -32602
+    assert response["error"]["code"] == -32001
     assert response["error"]["data"] == {"reason": reason}
+    assert response["id"] == expected_id
+
+
+def test_oversized_bytes_envelope_is_never_reparsed_and_stdio_continues(monkeypatch):
+    """The bytes guard exists so an oversized line is never handed to a JSON
+    parser; _decode_error_response must not call _recover_request_id (and so
+    must not call json.loads) for that reason, no matter how expensive or
+    adversarial the line's content is."""
+    recover = Mock(side_effect=AssertionError("must not re-parse a bytes-refused line"))
+    monkeypatch.setattr(mcp_server, "_recover_request_id", recover)
+    oversized = ('{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"x":"'
+                 + "a" * MAX_PARAMETER_BYTES + '"}}')
+    follow_up = json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+
+    bad, good = exchange_stdio(monkeypatch, [oversized, follow_up])
+
+    recover.assert_not_called()
+    assert bad == {"jsonrpc": "2.0", "id": None,
+                   "error": {"code": -32001, "message": "Envelope rejected by parameter policy",
+                             "data": {"reason": "bytes"}}}
+    assert good["id"] == 2

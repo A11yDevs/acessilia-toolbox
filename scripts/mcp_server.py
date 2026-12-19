@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -187,14 +188,66 @@ def _valid_request_id(request: dict[str, Any]) -> Any:
     return req_id
 
 
-def _decode_error_response(exc: InvalidInputError) -> dict[str, Any]:
-    """Separate syntax failures from policy refusals of a parseable envelope."""
+def _recover_request_id(line: str) -> Any:
+    """Best-effort id recovery for an envelope the strict policy alone refused.
+
+    The strict decoder discards its partially built object on any policy
+    rejection, so a shallow, valid id sitting next to a deeply nested or
+    duplicated field would otherwise be lost. A lenient standard-library parse
+    of the same text recovers it when the JSON itself was never ambiguous.
+    The id itself still has to be a value this server could legitimately echo
+    back: a non-finite number or unencodable string id is exactly the kind of
+    value this policy refuses elsewhere, so it becomes null here too, even if
+    recoverable from the lenient parse.
+    """
+    try:
+        parsed = json.loads(line)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    req_id = _valid_request_id(parsed)
+    if isinstance(req_id, float) and not math.isfinite(req_id):
+        return None
+    if isinstance(req_id, str):
+        try:
+            req_id.encode("utf-8")
+        except UnicodeEncodeError:
+            return None
+    return req_id
+
+
+def _decode_error_response(exc: InvalidInputError, line: str) -> dict[str, Any]:
+    """Classify a stdio envelope decode failure into a stable JSON-RPC error.
+
+    Three disjoint categories: a JSON syntax failure (-32700, never parsed,
+    id always null), an invalid request shape (-32600, decoded to something
+    other than an object, id always null) and a policy refusal of an envelope
+    that otherwise decodes as plain JSON (-32001, this server's own reserved
+    range) -- duplicate keys, non-finite numbers, invalid Unicode, excessive
+    nesting/traversal, an oversized encoded payload or a decoder limit. The
+    last category is distinct from -32602 "Invalid params", which stays
+    reserved for a successfully decoded envelope dispatched to a known method
+    with badly shaped RPC parameters.
+
+    Only reasons other than "bytes" attempt id recovery, since the envelope
+    text itself was never ambiguous JSON for them. "bytes" means the line
+    already failed ``decode_json_object``'s own encoded-length check, which
+    exists precisely so an oversized line is never handed to a JSON parser;
+    re-parsing it here to recover an id would defeat that guard for the one
+    input this server cannot afford to parse twice.
+    """
     reason = exc.details.get("reason")
     if reason == "syntax":
         return _rpc_error(-32700, "Parse error")
     if reason == "object":
         return _rpc_error(-32600, "Invalid Request")
-    return _rpc_error(-32602, "Invalid params", data={"reason": reason})
+    if reason == "bytes":
+        return _rpc_error(-32001, "Envelope rejected by parameter policy", data={"reason": reason})
+    return _rpc_error(
+        -32001, "Envelope rejected by parameter policy",
+        _recover_request_id(line), data={"reason": reason},
+    )
 
 
 def _decode_request(line: str) -> dict[str, Any]:
@@ -210,24 +263,27 @@ def main_stdio() -> None:
         line = line.strip()
         if not line:
             continue
+        request: dict[str, Any] | None = None
         try:
-            request = _decode_request(line)
-        except InvalidInputError as exc:
-            serialized = json.dumps(_decode_error_response(exc))
-        else:
             try:
+                request = _decode_request(line)
+            except InvalidInputError as exc:
+                response = _decode_error_response(exc, line)
+            else:
                 response = _handle_request(server, request)
-                serialized = json.dumps(response)
-            except Exception:
-                # Per-request containment at the stdio transport boundary: log
-                # the unexpected traceback (stderr) and return sanitized -32603
-                # instead of killing the server process, including non-JSON
-                # response serialization failures. Direct Python callers of
-                # ToolboxMCPServer still receive the raw exception.
-                LOG.exception("unexpected error handling MCP stdio request")
-                serialized = json.dumps(
-                    _rpc_error(-32603, "Internal error", _valid_request_id(request))
-                )
+            serialized = json.dumps(response)
+        except Exception:
+            # Per-request containment at the stdio transport boundary: log
+            # the unexpected traceback (stderr) and return sanitized -32603
+            # instead of killing the server process. Covers non-JSON response
+            # serialization failures, unexpected errors from _handle_request,
+            # and an unexpected failure while classifying an InvalidInputError
+            # (for example id recovery raising something other than the
+            # ValueError/RecursionError it already handles). Direct Python
+            # callers of ToolboxMCPServer still receive the raw exception.
+            LOG.exception("unexpected error handling MCP stdio request")
+            req_id = _valid_request_id(request) if request is not None else None
+            serialized = json.dumps(_rpc_error(-32603, "Internal error", req_id))
         sys.stdout.write(serialized + "\n")
         sys.stdout.flush()
 
