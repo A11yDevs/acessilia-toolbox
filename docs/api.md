@@ -431,7 +431,11 @@ was dispatched with a badly shaped RPC parameter (a non-string tool name,
 non-object `arguments`, and the like). `-32001` and `-32600` shape refusals
 both preserve a valid decoded request id when one is present; an id that is
 itself malformed, non-finite or not UTF-8 encodable becomes null, as does an
-id next to envelope text too ambiguous to recover one from at all. Unsupported
+id next to envelope text too ambiguous to recover one from at all. The one
+exception is the `bytes` reason (the encoded line exceeds the policy's byte
+limit): the whole point of that check is to refuse the line before it is ever
+handed to a JSON parser, so `-32001` always returns a null id for it rather
+than re-parsing an oversized line just to look for one. Unsupported
 RPC parameter shapes return `-32602` without reflecting values. Stdio
 continues with subsequent lines after every one of these parsing/policy/shape
 refusals. Compatibility: an envelope that parsed but was rejected by this

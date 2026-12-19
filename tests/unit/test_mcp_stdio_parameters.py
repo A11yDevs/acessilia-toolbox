@@ -57,6 +57,25 @@ def test_policy_invalid_envelope_with_invalid_id_itself_becomes_null(monkeypatch
     assert response["id"] is None
 
 
+def test_unexpected_error_building_the_decode_error_response_is_contained(monkeypatch):
+    """An unexpected failure while classifying/serializing an InvalidInputError
+    response (for example a bug in id recovery raising something other than
+    ValueError/RecursionError) must not crash main_stdio: it is contained to
+    the offending line, exactly like an unexpected failure from
+    _handle_request already is."""
+    def boom(exc, line):
+        raise RuntimeError("unexpected failure building the error response")
+
+    monkeypatch.setattr(mcp_server, "_decode_error_response", boom)
+    bad_line = '{"PRIVATE":'  # malformed JSON: reaches the InvalidInputError branch
+
+    first, second = exchange(monkeypatch, [bad_line, LIST])
+
+    assert first == {"jsonrpc": "2.0", "id": None,
+                      "error": {"code": -32603, "message": "Internal error"}}
+    assert second == {"jsonrpc": "2.0", "id": 42, "result": {"tools": []}}
+
+
 @pytest.mark.parametrize("params", [
     [], None, 1, {"name": []}, {"name": "tool", "arguments": []},
     {"name": "tool", "arguments": None},

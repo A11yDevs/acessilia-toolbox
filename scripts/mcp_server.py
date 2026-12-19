@@ -225,17 +225,25 @@ def _decode_error_response(exc: InvalidInputError, line: str) -> dict[str, Any]:
     other than an object, id always null) and a policy refusal of an envelope
     that otherwise decodes as plain JSON (-32001, this server's own reserved
     range) -- duplicate keys, non-finite numbers, invalid Unicode, excessive
-    nesting/traversal or a decoder limit. The last category is distinct from
-    -32602 "Invalid params", which stays reserved for a successfully decoded
-    envelope dispatched to a known method with badly shaped RPC parameters.
-    Only the policy-refusal category attempts id recovery, since the envelope
-    text itself was never ambiguous JSON.
+    nesting/traversal, an oversized encoded payload or a decoder limit. The
+    last category is distinct from -32602 "Invalid params", which stays
+    reserved for a successfully decoded envelope dispatched to a known method
+    with badly shaped RPC parameters.
+
+    Only reasons other than "bytes" attempt id recovery, since the envelope
+    text itself was never ambiguous JSON for them. "bytes" means the line
+    already failed ``decode_json_object``'s own encoded-length check, which
+    exists precisely so an oversized line is never handed to a JSON parser;
+    re-parsing it here to recover an id would defeat that guard for the one
+    input this server cannot afford to parse twice.
     """
     reason = exc.details.get("reason")
     if reason == "syntax":
         return _rpc_error(-32700, "Parse error")
     if reason == "object":
         return _rpc_error(-32600, "Invalid Request")
+    if reason == "bytes":
+        return _rpc_error(-32001, "Envelope rejected by parameter policy", data={"reason": reason})
     return _rpc_error(
         -32001, "Envelope rejected by parameter policy",
         _recover_request_id(line), data={"reason": reason},
@@ -255,24 +263,27 @@ def main_stdio() -> None:
         line = line.strip()
         if not line:
             continue
+        request: dict[str, Any] | None = None
         try:
-            request = _decode_request(line)
-        except InvalidInputError as exc:
-            serialized = json.dumps(_decode_error_response(exc, line))
-        else:
             try:
+                request = _decode_request(line)
+            except InvalidInputError as exc:
+                response = _decode_error_response(exc, line)
+            else:
                 response = _handle_request(server, request)
-                serialized = json.dumps(response)
-            except Exception:
-                # Per-request containment at the stdio transport boundary: log
-                # the unexpected traceback (stderr) and return sanitized -32603
-                # instead of killing the server process, including non-JSON
-                # response serialization failures. Direct Python callers of
-                # ToolboxMCPServer still receive the raw exception.
-                LOG.exception("unexpected error handling MCP stdio request")
-                serialized = json.dumps(
-                    _rpc_error(-32603, "Internal error", _valid_request_id(request))
-                )
+            serialized = json.dumps(response)
+        except Exception:
+            # Per-request containment at the stdio transport boundary: log
+            # the unexpected traceback (stderr) and return sanitized -32603
+            # instead of killing the server process. Covers non-JSON response
+            # serialization failures, unexpected errors from _handle_request,
+            # and an unexpected failure while classifying an InvalidInputError
+            # (for example id recovery raising something other than the
+            # ValueError/RecursionError it already handles). Direct Python
+            # callers of ToolboxMCPServer still receive the raw exception.
+            LOG.exception("unexpected error handling MCP stdio request")
+            req_id = _valid_request_id(request) if request is not None else None
+            serialized = json.dumps(_rpc_error(-32603, "Internal error", req_id))
         sys.stdout.write(serialized + "\n")
         sys.stdout.flush()
 
