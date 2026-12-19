@@ -119,7 +119,16 @@ class S3Failure:
     error_type: type[ToolboxError]
 
 
-def classify(exc: Exception) -> S3Failure:
+def classify(exc: Exception, *, bucket_check: bool = False) -> S3Failure:
+    """Classify a driver failure.
+
+    ``bucket_check`` marks a bucket-level probe (readiness's ``HeadBucket``),
+    not an object read/lookup. A generic/unrecognized 404 there means the
+    bucket itself is missing or misconfigured, so it is a configuration
+    failure; the same generic 404 on an object operation keeps its
+    missing-object meaning, handled by the caller via ``MISSING_CODES``
+    before ``classify`` is ever reached.
+    """
     from botocore import exceptions as sdk
 
     if isinstance(exc, sdk.ClientError):
@@ -155,6 +164,8 @@ def classify(exc: Exception) -> S3Failure:
             return S3Failure("precondition", ProviderUnavailableError)
         if status is not None and 500 <= status <= 599:
             return S3Failure("service_unavailable", ProviderUnavailableError)
+        if bucket_check and (status == 404 or code in MISSING_CODES):
+            return S3Failure("configuration", ConfigurationError)
         return S3Failure("service_rejected", ProviderExecutionError)
     if isinstance(
         exc,
