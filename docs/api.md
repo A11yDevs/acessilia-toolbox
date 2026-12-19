@@ -423,14 +423,23 @@ converted to controlled errors as well.
 Malformed envelope JSON returns a sanitized `-32700` parse error with null id;
 a non-object or invalid request envelope returns `-32600`. A syntactically
 valid envelope refused by the shared parameter policy (duplicate keys,
-non-finite numbers or overflow, invalid decoded Unicode, excessive nesting or a
-decoder number limit) returns `-32602` Invalid params with a whitelisted
-`data.reason` and null id. Shape refusals preserve a valid decoded request id
-when available; an invalid id becomes null. Unsupported RPC parameter shapes
-return `-32602` without reflecting values. Stdio continues with subsequent
-lines after these parsing/policy/shape refusals. Compatibility: an envelope
-that parsed but was rejected by this policy previously returned `-32700`; it
-now returns `-32602`. Malformed JSON remains `-32700`.
+non-finite numbers or overflow, invalid decoded Unicode, excessive nesting, an
+oversized encoded payload or a decoder number/traversal limit) returns its own
+`-32001` error with a whitelisted `data.reason`, distinct from `-32602`
+Invalid params, which stays reserved for an envelope that decoded cleanly but
+was dispatched with a badly shaped RPC parameter (a non-string tool name,
+non-object `arguments`, and the like). `-32001` and `-32600` shape refusals
+both preserve a valid decoded request id when one is present; an id that is
+itself malformed, non-finite or not UTF-8 encodable becomes null, as does an
+id next to envelope text too ambiguous to recover one from at all. Unsupported
+RPC parameter shapes return `-32602` without reflecting values. Stdio
+continues with subsequent lines after every one of these parsing/policy/shape
+refusals. Compatibility: an envelope that parsed but was rejected by this
+policy returned `-32700` originally, then `-32602` once #229 told it apart
+from a true syntax failure; it now returns its own `-32001` with the request
+id preserved where recoverable
+([#241](https://github.com/A11yDevs/acessilia-toolbox/issues/241)). Malformed
+JSON remains `-32700`.
 Parameter failures inside tools keep the existing `Error:` text result; CLI
 uses `invalid_input` and exit code 1. REST keeps its `400 invalid_input` response
 and operation cleanup.
@@ -460,9 +469,7 @@ continue to be served. Direct Python callers of `ToolboxMCPServer.call_tool` and
 `read_resource` still receive `CapabilityNotFoundError` for unknown tools or
 capability resources, receive unexpected programming exceptions unswallowed, and
 must pass declared JSON argument types (`str` for `file`/`media_type`/`provider`,
-`bool` for `no_cache`). Policy-invalid envelope taxonomy,
-[#241](https://github.com/A11yDevs/acessilia-toolbox/issues/241), and
-request-size/work limits for future HTTP MCP ingress,
+`bool` for `no_cache`). Request-size/work limits for future HTTP MCP ingress,
 [#243](https://github.com/A11yDevs/acessilia-toolbox/issues/243), remain
 tracked separately.
 

@@ -11,26 +11,29 @@ from tests.fixtures.parameters import nested, recording_mcp
 LIST = '{"jsonrpc":"2.0","id":42,"method":"tools/list"}'
 
 
-@pytest.mark.parametrize("line,code,reason", [
+@pytest.mark.parametrize("line,code,reason,expected_id", [
     ('{"jsonrpc":"2.0","id":1,"method":"tools/list","method":"PRIVATE"}',
-     -32602, "duplicate_keys"),
+     -32001, "duplicate_keys", 1),
     ('{"jsonrpc":"2.0","method":"tools/call","params":{"arguments":'
-     '{"parameters":{"PRIVATE":1,"PRIVATE":2}}}}', -32602, "duplicate_keys"),
-    ('{"jsonrpc":"2.0","method":"tools/call","params":{"arguments":NaN}}',
-     -32602, "non_finite"),
+     '{"parameters":{"PRIVATE":1,"PRIVATE":2}}}}', -32001, "duplicate_keys", None),
+    ('{"jsonrpc":"2.0","id":"abc","method":"tools/call","params":{"arguments":NaN}}',
+     -32001, "non_finite", "abc"),
     ('{"jsonrpc":"2.0","method":"tools/call","params":{"arguments":{"x":1e999}}}',
-     -32602, "non_finite"),
+     -32001, "non_finite", None),
     ('{"jsonrpc":"2.0","method":"tools/list","PRIVATE":"\\ud800"}',
-     -32602, "unicode"),
-    ('{"PRIVATE":', -32700, None),
-    ('[]', -32600, None), ('null', -32600, None), ('{"method":"tools/list"}', -32600, None),
-    ('{"jsonrpc":"2.0","method":[]}', -32600, None),
-    ('{"jsonrpc":"2.0","id":{},"method":"tools/list"}', -32600, None),
+     -32001, "unicode", None),
+    ('{"PRIVATE":', -32700, None, None),
+    ('[]', -32600, None, None), ('null', -32600, None, None),
+    ('{"method":"tools/list"}', -32600, None, None),
+    ('{"jsonrpc":"2.0","method":[]}', -32600, None, None),
+    ('{"jsonrpc":"2.0","id":{},"method":"tools/list"}', -32600, None, None),
 ])
-def test_invalid_envelope_is_private_and_does_not_stop_stdio(monkeypatch, line, code, reason):
+def test_invalid_envelope_is_private_and_does_not_stop_stdio(
+    monkeypatch, line, code, reason, expected_id
+):
     server = Mock(list_tools=Mock(return_value=[]))
     bad, good = exchange(monkeypatch, [line, LIST], server)
-    assert bad["error"]["code"] == code and bad["id"] is None
+    assert bad["error"]["code"] == code and bad["id"] == expected_id
     if reason is None:
         assert "data" not in bad["error"]
     else:
@@ -38,6 +41,20 @@ def test_invalid_envelope_is_private_and_does_not_stop_stdio(monkeypatch, line, 
     assert "PRIVATE" not in json.dumps(bad)
     assert good == {"jsonrpc": "2.0", "id": 42, "result": {"tools": []}}
     server.call_tool.assert_not_called()
+
+
+@pytest.mark.parametrize("line,reason", [
+    ('{"jsonrpc":"2.0","id":NaN,"method":"tools/list"}', "non_finite"),
+    ('{"jsonrpc":"2.0","id":"\\ud800","method":"tools/list"}', "unicode"),
+])
+def test_policy_invalid_envelope_with_invalid_id_itself_becomes_null(monkeypatch, line, reason):
+    """The recovered id must pass the same finite/UTF-8 leaf checks as any
+    other value: echoing back the very id that made the envelope invalid
+    would be a sanitized-looking response carrying the unsanitized value."""
+    [response] = exchange(monkeypatch, [line])
+    assert response["error"]["code"] == -32001
+    assert response["error"]["data"] == {"reason": reason}
+    assert response["id"] is None
 
 
 @pytest.mark.parametrize("params", [
@@ -78,8 +95,9 @@ def test_rpc_wrappers_do_not_reduce_the_parameter_depth_budget(monkeypatch, dept
         if encoded:
             assert response["result"]["content"][0]["text"].startswith("Error:")
         else:
-            assert response["error"]["code"] == -32602
+            assert response["error"]["code"] == -32001
             assert response["error"]["data"] == {"reason": "depth"}
+            assert response["id"] == 7
 
 
 def test_legacy_string_duplicate_keys_are_refused_inside_the_tool(monkeypatch):

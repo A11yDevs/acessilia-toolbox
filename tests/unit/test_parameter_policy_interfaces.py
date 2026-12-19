@@ -212,7 +212,8 @@ def test_rest_bytes_limit_returns_400_with_reason(client, monkeypatch):
     (json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list",
                  "params": {"x": [0] * MAX_PARAMETER_NODES}}), "nodes"),
 ])
-def test_stdio_limits_return_32602_with_reason(monkeypatch, line, reason):
+def test_stdio_limits_return_32001_with_reason_and_preserve_id(monkeypatch, line, reason):
     (response,) = exchange_stdio(monkeypatch, [line])
-    assert response["error"]["code"] == -32602
+    assert response["error"]["code"] == -32001
     assert response["error"]["data"] == {"reason": reason}
+    assert response["id"] == 1
