@@ -423,10 +423,11 @@ class S3ArtifactStore:
     @classmethod
     def _log_failure(
         cls, exc: Exception, operation: str, classified: S3Failure | None = None,
+        *, bucket_check: bool = False,
     ) -> None:
         # Never copy driver text/tracebacks, even when the cause remains chained.
         if classified is None:
-            classified = classify(exc)
+            classified = classify(exc, bucket_check=bucket_check)
         code, status = error_fields(exc) if is_service_error(exc) else (None, None)
         safe_code = code if code in DIAGNOSTIC_CODES else "unclassified"
         LOG.warning(
@@ -438,9 +439,10 @@ class S3ArtifactStore:
     @classmethod
     def _failure(
         cls, exc: Exception, operation: str, classified: S3Failure | None = None,
+        *, bucket_check: bool = False,
     ) -> ToolboxError:
         if classified is None:
-            classified = classify(exc)
+            classified = classify(exc, bucket_check=bucket_check)
         cls._log_failure(exc, operation, classified)
         return classified.error_type(f"object storage {operation} failed")
 
@@ -695,7 +697,9 @@ def _storage_readiness_uncached(store: ArtifactStore) -> StorageReadiness:
         try:
             store._client.head_bucket(Bucket=store.bucket)
         except Exception as exc:
-            raise store._failure(exc, "readiness") from exc
+            # HeadBucket has no object to be missing: a generic/unknown 404
+            # here means the bucket itself is absent or misconfigured.
+            raise store._failure(exc, "readiness", bucket_check=True) from exc
         # A fixed, immutable probe checks write permission on a cache miss
         # without accumulating objects or requiring DeleteObject permission.
         store.put(b"acessilia-toolbox readiness probe\n")

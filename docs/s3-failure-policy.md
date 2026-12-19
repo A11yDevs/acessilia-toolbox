@@ -23,6 +23,7 @@ conflict or successful filesystem failover.
 | Service rejects an invalid request, or an otherwise unclassified service rejection | `502 provider_execution_failed` | Stops; no automatic backup or inline success. |
 | Python bugs, malformed responses, generic local `OSError`, unclassified SDK failures | `500 internal_error` | Stops; no automatic backup or inline success. |
 | Known missing-object response during a read/lookup | `404 artifact_not_found`; `exists` returns false | Existing missing-object backup search applies. |
+| Generic/unrecognized 404 from a bucket-level check (readiness's `HeadBucket`) | `500 configuration_error` | Stops; no automatic backup or inline success. |
 | Locally invalid artifact id or exceeded bounded-copy limit | Existing `400 invalid_input` | No fallback. |
 | Control exception (`KeyboardInterrupt`, `SystemExit`, cancellation) | Propagates to its owning runtime | No normalization or fallback; owned bodies still close. |
 
@@ -33,7 +34,15 @@ credentials/permissions, not the caller's Toolbox API-key authentication. Known
 permanent service codes take precedence over a
 contradictory generic status: `AccessDenied` remains configuration failure even
 if a response reports 503. `NoSuchBucket` is configuration failure, not a missing
-artifact. Invalid S3 requests are service rejections rather than automatically
+artifact. Classification is operation-aware for this one ambiguity: `HeadBucket`
+has no object that can be missing, so a generic/unrecognized 404 there (a code
+or status botocore cannot map to a more specific failure) means the bucket
+itself is absent or misconfigured and is reported as `500 configuration_error`.
+The same generic 404 on `HeadObject`/`GetObject` keeps its missing-object
+meaning; `exists` still returns false and reads still raise
+`artifact_not_found` only for recognized missing-object codes.
+
+Invalid S3 requests are service rejections rather than automatically
 blaming the public caller; local input validation still uses `invalid_input`.
 REST callers already received `400 invalid_input` for an invalid artifact id;
 embedded `ArtifactStore` callers that bypass that validation now also get the
