@@ -1457,7 +1457,25 @@ def sync_dataset(
     return result  # type: ignore[no-any-return]
 
 
-@router.get("/planning/domain", tags=["planning"])
+#: The planning routes answer PDDL text, or fail closed with an ``ErrorResponse``
+#: (``planning_not_representable``, 422) when a manifest has no planning meaning.
+PDDL_TEXT: dict[str, Any] = {"content": {"text/plain": {"schema": {"type": "string"}}}}
+PLANNING_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {**PDDL_TEXT, "description": "PDDL text"},
+    422: {
+        "model": ErrorResponse,
+        "description": "A capability has no PDDL representation; details.capabilities "
+        "lists each one with its reason",
+    },
+}
+
+
+@router.get(
+    "/planning/domain",
+    tags=["planning"],
+    response_class=Response,
+    responses=PLANNING_ERROR_RESPONSES,
+)
 def planning_domain(
     registry: Annotated[CapabilityRegistry, Depends(capabilities)],
 ) -> Response:
@@ -1467,7 +1485,30 @@ def planning_domain(
     )
 
 
-@router.get("/planning/capabilities/{capability_id}", tags=["planning"])
+@router.get(
+    "/planning/capabilities/{capability_id}",
+    tags=["planning"],
+    response_class=Response,
+    responses={
+        **PLANNING_ERROR_RESPONSES,
+        404: {"model": ErrorResponse},
+        # ``?version=`` that is not an integer still gets FastAPI's validation error.
+        422: {
+            "description": PLANNING_ERROR_RESPONSES[422]["description"]
+            + ", or the query is invalid (HTTPValidationError)",
+            "content": {
+                "application/json": {
+                    "schema": {
+                        "anyOf": [
+                            {"$ref": "#/components/schemas/ErrorResponse"},
+                            {"$ref": "#/components/schemas/HTTPValidationError"},
+                        ]
+                    }
+                }
+            },
+        },
+    },
+)
 def planning_capability_action(
     capability_id: str,
     registry: Annotated[CapabilityRegistry, Depends(capabilities)],
@@ -1479,7 +1520,11 @@ def planning_capability_action(
     )
 
 
-@router.get("/planning/predicates", tags=["planning"])
+@router.get(
+    "/planning/predicates",
+    tags=["planning"],
+    responses={422: PLANNING_ERROR_RESPONSES[422]},
+)
 def planning_predicates(
     registry: Annotated[CapabilityRegistry, Depends(capabilities)],
 ) -> list[str]:

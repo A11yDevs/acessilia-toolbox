@@ -2257,10 +2257,22 @@
                 "operationId": "planning_domain_v1_planning_domain_get",
                 "responses": {
                     "200": {
-                        "description": "Successful Response",
+                        "description": "PDDL text",
+                        "content": {
+                            "text/plain": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "A capability has no PDDL representation; details.capabilities lists each one with its reason",
                         "content": {
                             "application/json": {
-                                "schema": {}
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
                             }
                         }
                     }
@@ -2313,22 +2325,41 @@
                 ],
                 "responses": {
                     "200": {
-                        "description": "Successful Response",
+                        "description": "PDDL text",
                         "content": {
-                            "application/json": {
-                                "schema": {}
+                            "text/plain": {
+                                "schema": {
+                                    "type": "string"
+                                }
                             }
                         }
                     },
                     "422": {
-                        "description": "Validation Error",
+                        "description": "A capability has no PDDL representation; details.capabilities lists each one with its reason, or the query is invalid (HTTPValidationError)",
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                    "anyOf": [
+                                        {
+                                            "$ref": "#/components/schemas/ErrorResponse"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/HTTPValidationError"
+                                        }
+                                    ]
                                 }
                             }
                         }
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Not Found"
                     }
                 }
             }
@@ -2351,6 +2382,16 @@
                                     },
                                     "type": "array",
                                     "title": "Response Planning Predicates V1 Planning Predicates Get"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "A capability has no PDDL representation; details.capabilities lists each one with its reason",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
                                 }
                             }
                         }
