@@ -430,6 +430,53 @@ def test_catalogue_flags_the_latest_version_and_planning_lists_it_once(
     assert domain.count("(:action document-structure-extract") == 1
 
 
+def test_planning_routes_answer_pddl_text(client: TestClient) -> None:
+    domain = client.get("/v1/planning/domain")
+    action = client.get(f"/v1/planning/capabilities/{CAPABILITY}?version=1")
+
+    for response in (domain, action):
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/plain")
+        assert "?" not in response.text and ":types" not in response.text
+    assert f"; capability {CAPABILITY}@1" in action.text
+    assert client.get("/v1/planning/predicates").json() == ["document_available", "structured"]
+
+
+def test_planning_routes_fail_closed_on_a_manifest_without_semantics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No partial domain and no invented predicates: the whole answer is a 422."""
+    monkeypatch.setattr("acessilia_toolbox.api.auth.TOOLBOX_API_KEY", "")
+    without = {k: v for k, v in MANIFEST.items() if k != "semantics"}
+    capabilities = CapabilityRegistry(
+        [
+            CapabilityManifest.model_validate(MANIFEST),
+            CapabilityManifest.model_validate({**without, "id": "document.render"}),
+        ]
+    )
+    _, providers = _bare_registries()
+    client = TestClient(create_app(capabilities, providers))
+    expected = {
+        "code": "planning_not_representable",
+        "message": "capabilities without a PDDL representation: "
+        "document.render@1 (semantics_missing)",
+        "details": {
+            "capabilities": [{"capability": "document.render@1", "reason": "semantics_missing"}]
+        },
+    }
+
+    for path in (
+        "/v1/planning/domain",
+        "/v1/planning/predicates",
+        "/v1/planning/capabilities/document.render",
+    ):
+        response = client.get(path)
+        assert response.status_code == 422, path
+        assert response.json() == expected, path
+        assert "document-available" not in response.text
+    assert client.get(f"/v1/planning/capabilities/{CAPABILITY}").status_code == 200
+
+
 @pytest.mark.parametrize(
     "path", ["/v1/artifacts", "/v1/capabilities/document.structure.extract:execute"]
 )

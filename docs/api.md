@@ -144,7 +144,10 @@ A capability can be published in more than one version (for example
   A non-cacheable capability neither reads nor writes the execution cache.
 - **Planning:** `GET /v1/planning/domain` and
   `GET /v1/planning/capabilities/{capability_id}` (which also accepts
-  `?version=`) describe the latest version unless asked otherwise.
+  `?version=`) describe the latest version unless asked otherwise, in the
+  propositional dialect of [PDDL Integration](pddl.md#dialect). They answer
+  `422` `planning_not_representable` instead of a partial domain when a
+  manifest omits `semantics` or declares no effect.
 - **MCP** exposes one tool per capability, which runs the latest version; MCP
   tools take no version (see [MCP](#mcp)).
 - **CLI:** `acessilia-toolbox execute` takes `--capability-version N`. Binary

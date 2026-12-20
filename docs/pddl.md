@@ -3,8 +3,8 @@
 ## Why publish PDDL?
 
 OpenAPI and MCP describe invocation and discovery. PDDL adds formal
-composition semantics: preconditions, effects, state transitions, costs,
-and goal reachability.
+composition semantics: preconditions, effects, state transitions and goal
+reachability. The Toolbox publishes no costs.
 
 A useful mental model is:
 
@@ -32,43 +32,89 @@ The Toolbox does **not** own planning.
 
 ## Toolbox publication
 
-The Toolbox may expose:
+The Toolbox exposes, behind the API key:
+
+| Route | Answer |
+|-------|--------|
+| `GET /v1/planning/domain` | `text/plain`: one domain with an action for the latest version of each capability (`registry.latest()`) |
+| `GET /v1/planning/capabilities/{id}?version=N` | `text/plain`: the action of one capability; without `version`, its latest version |
+| `GET /v1/planning/predicates` | JSON list of the predicates of every registered version (`registry.manifests()`) |
+
+The same content is available as MCP resources:
 
 ``` text
-/planning/predicates
-/planning/capabilities/{id}
-/planning/domain-fragments
-/planning/domain.pddl
-```
-
-The monolithic domain endpoint is optional. Modular fragments are
-preferred for composition.
-
-Equivalent MCP resources may use URIs such as:
-
-``` text
-acessilia://capabilities
 acessilia://planning/domain
-acessilia://planning/capabilities/document.ocr
+acessilia://planning/predicates
+acessilia://planning/capabilities/{id}
 ```
+
+### Dialect
+
+The domain is **propositional**:
+
+- every predicate has arity zero, such as `(text_available)`;
+- every action has `:parameters ()`, and the domain declares no `:types`
+  and only `:requirements :strips`;
+- `semantics.requires` are the preconditions and `semantics.produces` the
+  positive effects, exactly as the manifest declares them;
+- a comment before each action names the capability and version it comes
+  from (`; capability document.ocr.page@1`).
+
+A predicate says that something holds in the one world the planner reasons
+about. It does not bind a document or any other object, so this domain
+cannot describe two documents, pages or artifacts independently, and it
+does not record that a run happened or what it produced. Tying predicates
+to objects would need a typed contract and a new version of these routes.
+
+`execution.deterministic: false` changes nothing in the domain. A
+non-deterministic capability is rendered with the effects it declares,
+which say what it may produce, not that a run produced them.
+
+### Manifests without planning meaning
+
+`semantics: {requires: [], produces: [...]}` is an action without
+preconditions (`dataset.list@1` is one). A manifest that **omits**
+`semantics`, or declares no effect in `produces`, has no planning meaning.
+The Toolbox does not invent predicates for it: the planning routes fail
+closed instead of publishing a partial domain.
+
+| Situation | Domain and predicates | Single action |
+|-----------|-----------------------|---------------|
+| Every manifest representable | `200` with the PDDL text or the list | `200` with the action |
+| Some manifest without planning meaning | `422` for the whole answer | `422` for that capability |
+| Unknown capability or version | — | `404` `capability_not_found` |
+
+The `422` body is the usual `ErrorResponse`:
+
+``` json
+{
+  "code": "planning_not_representable",
+  "message": "capabilities without a PDDL representation: example.capability@1 (semantics_missing)",
+  "details": {
+    "capabilities": [
+      {"capability": "example.capability@1", "reason": "semantics_missing"}
+    ]
+  }
+}
+```
+
+The reasons are `semantics_missing` (the field is absent) and `no_effects`
+(`produces` is empty). Over MCP, reading the resource raises the same error;
+its message names the capabilities, since MCP does not carry `details`.
 
 ## Example action
 
 ``` lisp
-(:action ocr
-  :parameters (?d - document)
-  :precondition
-    (and
-      (image-readable ?d)
-      (scanned ?d))
-  :effect
-    (and
-      (text-available ?d)
-      (ocr-processed ?d)))
+  ; capability document.ocr.page@1
+  (:action document-ocr-page
+    :parameters ()
+    :precondition (and (image_readable))
+    :effect (and (page_transcribed)))
 ```
 
 The action states what the capability requires and produces. It does not
-decide whether OCR should be used.
+decide whether OCR should be used, nor promise that a run transcribes the
+page.
 
 ## Effective domain
 
@@ -91,21 +137,17 @@ they are themselves external deterministic tools.
 ## Problem generation
 
 The Agentic Core builds `problem.pddl` from observed facts and the
-desired goal.
+desired goal. Against the Toolbox domain it uses the same arity-zero
+predicates and no objects:
 
 ``` lisp
-(define (problem accessible-doc)
-  (:domain acessilia)
-  (:objects doc1 - document)
+(define (problem transcribe-page)
+  (:domain acessilia-toolbox-fragment)
   (:init
-    (pdf doc1)
-    (scanned doc1)
-    (image-readable doc1))
+    (image_readable))
   (:goal
     (and
-      (accessible doc1)
-      (html-available doc1)
-      (validated doc1))))
+      (page_transcribed))))
 ```
 
 Facts may originate from Toolbox inspection capabilities, but the
@@ -117,10 +159,13 @@ Each PDDL action must map unambiguously to a capability identifier.
 
 ``` yaml
 planning:
-  action: extract-structure
+  action: document-structure-extract
 execution:
   capability: document.structure.extract
 ```
+
+The action name is the capability ID with dots replaced by hyphens; the
+comment before the action keeps the version.
 
 The Agent Executor translates a plan step into a Toolbox invocation.
 

@@ -240,6 +240,20 @@ def test_a_capability_in_two_versions_is_one_planning_action() -> None:
     assert planning == [f"acessilia://planning/capabilities/{CAPABILITY}"]
 
 
+def test_reading_planning_without_semantics_raises_the_same_error() -> None:
+    from acessilia_toolbox.core.pddl import PlanningNotRepresentableError
+
+    without = {k: v for k, v in MANIFEST.items() if k != "semantics"}
+    caps = CapabilityRegistry([CapabilityManifest.model_validate(without)])
+    providers = ProviderRegistry([])
+    mcp = create_mcp_app(caps, providers, CapabilityExecutor(caps, providers, StubProvider))
+
+    for uri in ("acessilia://planning/domain", "acessilia://planning/predicates",
+                f"acessilia://planning/capabilities/{CAPABILITY}"):
+        with pytest.raises(PlanningNotRepresentableError, match=f"{CAPABILITY}@1"):
+            mcp.read_resource(uri)
+
+
 def test_the_catalogue_lists_every_version_and_flags_the_latest() -> None:
     content = _mcp_with_two_versions([]).read_resource("acessilia://capabilities")
 
