@@ -1,6 +1,6 @@
 # Dual-source fusion comparison (`document.fusion.compare@1`)
 
-Provider `docstruct-fusion` (`1.1.0`, `transport: in_process`) executes four
+Provider `docstruct-fusion` (`1.1.1`, `transport: in_process`) executes four
 deterministic dual-source fusion-comparison operations under a single contract
 discriminated by `operation`:
 
@@ -150,6 +150,30 @@ reading order, and its `page_number` disambiguates the index (A2).
   insertions follow donor order, and `source_element_id` equals
   `secondary_elements[secondary_source_index].id`. Core generates the rescued
   element's own id; the capability never invents one.
+
+### `rescue_omitted` deduplication
+
+Before returning insertions, the operation deduplicates eligible secondary
+donors by normalized text: Unicode text is case-folded and whitespace is
+collapsed. Only donors with the same normalized text can be duplicates.
+
+- When both donors have usable normalized bounding boxes, they are duplicates
+  when their intersection over union (IoU) is greater than or equal to
+  `params.min_iou` (currently calibrated to `0.3`). Donors in distinct regions
+  remain separate insertions even when their text is identical.
+- When both donors have no bbox, they are duplicates only when they are
+  adjacent in the secondary array and both were selected for insertion.
+  Deduplication records only selected donors. For three consecutive unboxed
+  donors with the same normalized text, `d1` is retained, `d2` is suppressed,
+  and `d3` is retained because `d2` was not recorded as selected. The result
+  therefore contains `d1` and `d3`.
+- If either donor has geometry and the other does not, geometry is treated
+  conservatively: missing geometry alone never establishes a duplicate.
+  Non-adjacent unboxed donors with the same text also remain separate.
+
+The operation preserves donor reading order among retained insertions. The
+anchor of a later donor continues to follow the most recent matched primary
+element, and deduplication does not reorder surviving donors.
 
 ## `judge_prefilter` reasons (A3)
 
