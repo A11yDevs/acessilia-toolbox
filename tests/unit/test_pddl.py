@@ -195,6 +195,16 @@ def test_one_unrepresentable_manifest_fails_the_whole_domain() -> None:
     ]
 
 
+def test_domain_fragment_refuses_two_versions_of_one_capability() -> None:
+    """Action names carry no version; the routes pass ``latest()``."""
+    versions = [_manifest(MINIMAL), _manifest({**MINIMAL, "version": 2})]
+
+    with pytest.raises(ValueError, match=r"document\.ocr"):
+        domain_fragment(versions)
+    latest = domain_fragment(CapabilityRegistry(versions).latest())
+    assert latest.count("(:action document-ocr\n") == 1
+
+
 def test_empty_registry_is_an_empty_domain(tmp_path: Path) -> None:
     registry = CapabilityRegistry()
     fragment = domain_fragment(registry.latest())

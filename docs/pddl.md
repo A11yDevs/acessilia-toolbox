@@ -68,7 +68,10 @@ to objects would need a typed contract and a new version of these routes.
 
 `execution.deterministic: false` changes nothing in the domain. A
 non-deterministic capability is rendered with the effects it declares,
-which say what it may produce, not that a run produced them.
+which say what it may produce, not that a run produced them. Every effect is
+unconditional in the domain, so for such a capability the effect is a
+projection for planning: a plan that relies on it says nothing about whether
+an execution achieved it, which only an observation of the result can tell.
 
 ### Manifests without planning meaning
 
@@ -78,11 +81,17 @@ preconditions (`dataset.list@1` is one). A manifest that **omits**
 The Toolbox does not invent predicates for it: the planning routes fail
 closed instead of publishing a partial domain.
 
-| Situation | Domain and predicates | Single action |
-|-----------|-----------------------|---------------|
-| Every manifest representable | `200` with the PDDL text or the list | `200` with the action |
-| Some manifest without planning meaning | `422` for the whole answer | `422` for that capability |
-| Unknown capability or version | — | `404` `capability_not_found` |
+Each route checks only the manifests it renders. The domain reads the
+latest version of each capability (`registry.latest()`); the predicate list
+reads every registered version (`registry.manifests()`); the single action
+reads the one version asked for.
+
+| Situation | Domain | Predicates | Single action |
+|-----------|--------|------------|---------------|
+| Every registered version representable | `200` | `200` | `200` |
+| A **latest** version without planning meaning | `422` | `422` | `422` for that version; `200` for the others |
+| Only an **older** version without planning meaning | `200` | `422` | `422` for that version (`?version=`); `200` for the others |
+| Unknown capability or version | — | — | `404` `capability_not_found` |
 
 The `422` body is the usual `ErrorResponse`:
 
@@ -116,7 +125,14 @@ The action states what the capability requires and produces. It does not
 decide whether OCR should be used, nor promise that a run transcribes the
 page.
 
-## Effective domain
+## Intended use by the Agentic Core (future design)
+
+The rest of this page describes how a planner **could** use these routes.
+It is design, not an existing integration: the Agentic Core does not call
+the planning routes today; it plans over its own domain and reads
+`/v1/capabilities` and `/v1/providers`.
+
+### Effective domain
 
 The Agentic Core may combine Toolbox fragments with an agent domain:
 
@@ -134,10 +150,10 @@ Agent actions may include review, reflection, approval, escalation, or
 human review. These do not belong in the Toolbox capability model unless
 they are themselves external deterministic tools.
 
-## Problem generation
+### Problem generation
 
-The Agentic Core builds `problem.pddl` from observed facts and the
-desired goal. Against the Toolbox domain it uses the same arity-zero
+A planner would build `problem.pddl` from observed facts and the
+desired goal. Against the Toolbox domain it would use the same arity-zero
 predicates and no objects:
 
 ``` lisp
@@ -153,9 +169,10 @@ predicates and no objects:
 Facts may originate from Toolbox inspection capabilities, but the
 Agentic Core decides which facts enter its semantic state.
 
-## Plan binding
+### Plan binding
 
-Each PDDL action must map unambiguously to a capability identifier.
+Each PDDL action would map unambiguously to a capability identifier, as
+in this sketch (no such binding file exists):
 
 ``` yaml
 planning:
@@ -167,7 +184,8 @@ execution:
 The action name is the capability ID with dots replaced by hyphens; the
 comment before the action keeps the version.
 
-The Agent Executor translates a plan step into a Toolbox invocation.
+An executor would translate a plan step into a Toolbox invocation, and
+would still have to observe the result before treating an effect as true.
 
 ## What must not enter PDDL
 

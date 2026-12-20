@@ -93,7 +93,15 @@ def domain_fragment(manifests: Sequence[CapabilityManifest]) -> str:
     the manifests, every predicate used being declared. It is all or nothing:
     one manifest that cannot be rendered fails the whole fragment, so a
     partial domain is never published.
+
+    Action names carry no version, so ``manifests`` must hold one version per
+    capability ID, as ``registry.latest()`` does; two versions of the same ID
+    raise ``ValueError`` instead of rendering two actions with one name.
     """
+    ids = [manifest.id for manifest in manifests]
+    repeated = sorted({capability_id for capability_id in ids if ids.count(capability_id) > 1})
+    if repeated:
+        raise ValueError(f"one version per capability is required, got several of {repeated}")
     _require_representable(manifests)
     predicates: set[str] = set()
     for manifest in manifests:
