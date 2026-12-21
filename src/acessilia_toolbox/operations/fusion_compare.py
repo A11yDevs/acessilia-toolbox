@@ -887,10 +887,10 @@ def _run_rescue_omitted(
 ) -> RescueOmittedResult:
     """Return eligible secondary-only text insertions in donor reading order.
 
-    Repeated normalized text is suppressed when its boxes overlap at least
-    ``params.min_iou``. Without usable geometry, only immediately adjacent
-    unboxed donors with the same normalized text are treated as duplicates;
-    missing geometry never suppresses a boxed donor or a non-adjacent donor.
+    Repeated normalized text is suppressed when its normalized boxes overlap
+    at least ``params.min_iou``. If page size is unavailable, identical valid
+    boxes with the same known coordinate origin are also duplicates. Donors
+    without usable geometry are preserved, including adjacent repetitions.
     """
     pages: list[RescuePageResult] = []
     for page in request.pages:
@@ -901,7 +901,7 @@ def _run_rescue_omitted(
         matches = _match_positions(donors, page.secondary_size, current, page.primary_size, params)
 
         insertions: list[RescueInsertion] = []
-        scheduled: dict[str, list[tuple[int, Box | None]]] = {}
+        scheduled: dict[str, list[tuple[Box | None, BoundingBox | None]]] = {}
         #: index in ``current`` after which the next insertion goes (-1: page start)
         anchor = -1
         for index, donor in enumerate(donors):
@@ -917,6 +917,21 @@ def _run_rescue_omitted(
 
             previous = scheduled.get(text, [])
 
+            original_box = donor.bbox
+            valid_original_box = False
+            if original_box is not None and original_box.coord_origin in (
+                "TOPLEFT",
+                "BOTTOMLEFT",
+            ):
+                left, top, right, bottom = OrientedBox(
+                    original_box.left,
+                    original_box.top,
+                    original_box.right,
+                    original_box.bottom,
+                    original_box.coord_origin,
+                ).top_down()
+                valid_original_box = left < right and top < bottom
+
             duplicate = any(
                 (
                     box is not None
@@ -924,17 +939,20 @@ def _run_rescue_omitted(
                     and iou(box, previous_box) >= params.min_iou
                 )
                 or (
-                    donor.bbox is None
-                    and donors[previous_index].bbox is None
-                    and index == previous_index + 1
+                    page.secondary_size is None
+                    and valid_original_box
+                    and previous_original_box is not None
+                    and previous_original_box == original_box
                 )
-                for previous_index, previous_box in previous
+                for previous_box, previous_original_box in previous
             )
 
             if duplicate:
                 continue
 
-            scheduled.setdefault(text, []).append((index, box))
+            scheduled.setdefault(text, []).append(
+                (box, original_box if valid_original_box else None)
+            )
 
             insertions.append(
                 RescueInsertion(

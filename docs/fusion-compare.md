@@ -153,23 +153,24 @@ reading order, and its `page_number` disambiguates the index (A2).
 
 ### `rescue_omitted` deduplication
 
-Before returning insertions, the operation deduplicates eligible secondary
-donors by normalized text: Unicode text is case-folded and whitespace is
-collapsed. Only donors with the same normalized text can be duplicates.
+Before returning insertions, the operation groups eligible secondary donors
+by normalized text using a dictionary. Unicode text is case-folded and
+whitespace is collapsed. Only donors with the same normalized text can be
+duplicates.
 
 - When both donors have usable normalized bounding boxes, they are duplicates
   when their intersection over union (IoU) is greater than or equal to
   `params.min_iou` (currently calibrated to `0.3`). Donors in distinct regions
   remain separate insertions even when their text is identical.
-- When both donors have no bbox, they are duplicates only when they are
-  adjacent in the secondary array and both were selected for insertion.
-  Deduplication records only selected donors. For three consecutive unboxed
-  donors with the same normalized text, `d1` is retained, `d2` is suppressed,
-  and `d3` is retained because `d2` was not recorded as selected. The result
-  therefore contains `d1` and `d3`.
-- If either donor has geometry and the other does not, geometry is treated
-  conservatively: missing geometry alone never establishes a duplicate.
-  Non-adjacent unboxed donors with the same text also remain separate.
+- When `secondary_size` is absent, donors are duplicates only if their original
+  bounding boxes are valid, exactly equal, and share the same known coordinate
+  origin (`TOPLEFT` or `BOTTOMLEFT`).
+- Without sufficient geometric evidence, donors are preserved. Identical text
+  without bounding boxes is not sufficient to establish duplication, even
+  when donors are consecutive.
+
+Deduplication records only selected donors and operates independently on each
+page.
 
 The operation preserves donor reading order among retained insertions. The
 anchor of a later donor continues to follow the most recent matched primary
