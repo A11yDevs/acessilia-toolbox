@@ -1,0 +1,54 @@
+{
+  "report": {
+    "jobs": [
+      {
+        "itemDetails": {
+          "name": "/tmp/verapdf-x/document.pdf",
+          "size": 3271
+        },
+        "validationResult": [
+          {
+            "details": {
+              "passedRules": 0,
+              "failedRules": 1,
+              "passedChecks": 0,
+              "failedChecks": 5,
+              "ruleSummaries": [
+                {
+                  "ruleStatus": "FAILED",
+                  "specification": "ISO_14289_1",
+                  "clause": "7.6",
+                  "testNumber": 101,
+                  "status": "failed",
+                  "failedChecks": 5,
+                  "tags": ["structure", "list"],
+                  "description": "The ListNumbering attribute of an L structure element shall have a PDF 1.7 value (ISO 32000-1, 14.8.5.5): None, Disc, Circle, Square, Decimal, UpperRoman, LowerRoman, UpperAlpha or LowerAlpha. Ordered, Unordered and Description are PDF 2.0 values.",
+                  "object": "SEL",
+                  "test": "ListNumbering == null || ['None', 'Disc', 'Circle', 'Square', 'Decimal', 'UpperRoman', 'LowerRoman', 'UpperAlpha', 'LowerAlpha'].indexOf(ListNumbering + '') >= 0",
+                  "checks": [
+                    {
+                      "status": "failed",
+                      "context": "root/document[0]/L[0]",
+                      "errorMessage": "ListNumbering Ordered is not a PDF 1.7 value",
+                      "errorArguments": ["Ordered"]
+                    }
+                  ]
+                }
+              ]
+            },
+            "jobEndStatus": "normal",
+            "profileName": "Acessilia PDF/UA-1 supplement",
+            "statement": "PDF file is not compliant with Validation Profile requirements.",
+            "compliant": false
+          }
+        ],
+        "processingTime": {
+          "start": 1792278406981,
+          "finish": 1792278407120,
+          "duration": "00:00:00.139",
+          "difference": 139
+        }
+      }
+    ]
+  }
+}

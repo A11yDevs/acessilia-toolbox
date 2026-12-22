@@ -107,6 +107,7 @@ VERSIONED: tuple[Callable[[ProviderDescriptor], VersionedProviderAdapter], ...] 
     PPFormulaNetProvider,
     PyMuPDFProvider,
     RapidLatexOcrProvider,
+    VeraPdfProvider,
 )
 VERSIONED_STREAMING: tuple[
     Callable[[ProviderDescriptor], VersionedStreamingProviderAdapter], ...
@@ -115,6 +116,7 @@ VERSIONED_STREAMING: tuple[
     PPFormulaNetProvider,
     PyMuPDFProvider,
     RapidLatexOcrProvider,
+    VeraPdfProvider,
 )
 PRE_CACHE_VALIDATING: tuple[Callable[[ProviderDescriptor], PreCacheValidatingAdapter], ...] = (
     DocstructFusionProvider,

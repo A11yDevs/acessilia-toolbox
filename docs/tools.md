@@ -22,7 +22,7 @@ release removes (issue #N).
 | Vision-language | `document.ocr.page`, `document.adjudicate.page`, `document.adjudicate.region`, `table.recognize` | OpenAI-compatible VLM server (llama.cpp, vLLM) | [implemented] |
 | Chemistry     | `chem.recognize`, `chem.convert`                        | docling-serve VLM (Granite Vision), pure-python mhchem | [implemented] |
 | Accessibility | `accessibility.mark`                                    | pure-python (in-process)                   | [implemented] |
-| PDF/UA        | `document.export.pdf_ua`, `pdf.validate.pdf_ua`         | Pandoc + TeX Live, veraPDF (sidecars)      | [implemented] |
+| PDF/UA        | `document.export.pdf_ua`, `pdf.validate.pdf_ua` (v2: Acessilia PDF/UA-1 supplement; [pdf-ua-validation.md](pdf-ua-validation.md)) | Pandoc + TeX Live, veraPDF (sidecars) | [implemented] |
 | DOCX          | `document.export.docx`                                  | Pandoc (PDF/UA sidecar)                    | [implemented] |
 | Code          | `code.normalize`                                        | pure-python (in-process)                   | [implemented] |
 | Text          | `text.postprocess`                                      | pure-python (in-process)                   | [implemented] |
@@ -285,7 +285,10 @@ pdf.validate.pdf_ua : PDF -> PDF/UA-1 (or PDF/UA-2) validation report
 A single provider, `verapdf`, calls the `verapdf-validate` sidecar
 (`docker/verapdf-validate.Dockerfile`), which pins the veraPDF CLI. Configure
 the endpoint with `VERAPDF_VALIDATE_URL`. A non-compliant PDF is a successful
-result whose report lists the failed rules. See
+result whose report lists the failed rules. Version 2 (the default; version 1
+stays published) additionally reports the Acessilia PDF/UA-1 supplement, a
+second veraPDF profile covering Matterhorn Protocol checks the published
+PDF/UA-1 profile does not run (A11yDevs/acessilia-toolbox#124). See
 [pdf-ua-validation.md](pdf-ua-validation.md).
 
 ## Vision-language model

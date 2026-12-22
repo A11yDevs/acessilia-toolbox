@@ -1386,6 +1386,34 @@
       }
     },
     {
+      "id": "pdf.validate.pdf_ua",
+      "version": 2,
+      "providers": [
+        "verapdf"
+      ],
+      "input": {
+        "schema": "artifact/document@1",
+        "media_types": [
+          "application/pdf"
+        ],
+        "by_reference": false
+      },
+      "output": {
+        "schema": "artifact/pdf-validation-report@2",
+        "media_types": [
+          "application/json"
+        ],
+        "by_reference": false
+      },
+      "execution": {
+        "deterministic": true,
+        "idempotent": true,
+        "cacheable": true,
+        "timeout_hint_seconds": 300,
+        "pre_cache_validation": false
+      }
+    },
+    {
       "id": "table.recognize",
       "version": 1,
       "providers": [
@@ -1989,6 +2017,12 @@
       "ref": "artifact/pdf-validation-report@1",
       "status": "published",
       "file": "schemas/pdf-validation-report@1.json",
+      "note": null
+    },
+    {
+      "ref": "artifact/pdf-validation-report@2",
+      "status": "published",
+      "file": "schemas/pdf-validation-report@2.json",
       "note": null
     },
     {

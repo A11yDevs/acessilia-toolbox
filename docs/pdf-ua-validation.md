@@ -6,12 +6,76 @@ pdf.validate.pdf_ua : PDF -> PDF/UA-1 (or PDF/UA-2) validation report
 
 The `verapdf` provider calls the `verapdf-validate` sidecar
 (`docker/verapdf-validate.Dockerfile`), which runs a pinned veraPDF CLI on a JRE
-and reduces its report to `artifact/pdf-validation-report@1`. Configure the
-endpoint with `VERAPDF_VALIDATE_URL`.
+and reduces its report to `artifact/pdf-validation-report@1` (`@2` on
+request). Configure the endpoint with `VERAPDF_VALIDATE_URL`.
 
 It complements [PDF/UA export](pdf-ua-export.md): `document.export.pdf_ua`
 produces a tagged PDF, this capability checks it. Any PDF can be validated,
 whatever produced it.
+
+Two versions of the contract are published side by side.
+
+| | Version 1 | Version 2 (latest) |
+|---|---|---|
+| Result | `artifact/pdf-validation-report@1`: the standard profile's verdict | `artifact/pdf-validation-report@2`: every version 1 field, unchanged, plus `supplement` |
+| Selection | explicit `version=1` only | default when no version is given |
+
+Version 1 stays executable through REST (`version=1`) and the CLI
+(`--capability-version 1`) while clients migrate, and is not changed by
+version 2. MCP tools, which take no version, expose only version 2. The
+catalogue flags version 2 with `latest: true` (see
+[api.md](api.md#capability-versions)).
+
+## Version 2: the Acessilia PDF/UA-1 supplement
+
+On the `ua1` profile, version 2 additionally runs a second, Acessilia-authored
+veraPDF profile next to the standard one
+(`docker/verapdf-validate/profiles/acessilia-ua1-supplement.xml`,
+A11yDevs/acessilia-toolbox#124): Matterhorn Protocol 1.1 checks the published
+PDF/UA-1 profile does not run. `ListNumbering` is the first one: the PDF/UA-1
+profile has no rule for it, so a list tagged with a PDF 2.0 value such as
+`Ordered` or `Unordered` passes PDF/UA-1 even though ISO 32000-1, 14.8.5.5 (the
+PDF 1.7 base PDF/UA-1 builds on) does not define that value.
+
+`compliant` stays the standard profile's own verdict in both versions, never
+affected by the supplement; its result is reported next to it, in its own
+`supplement` object:
+
+``` json
+"supplement": {
+  "name": "Acessilia PDF/UA-1 supplement",
+  "hash": "sha256:…",
+  "applicable": true,
+  "ran": true,
+  "error": null,
+  "summary": {"passed_rules": 0, "failed_rules": 1, "passed_checks": 0, "failed_checks": 1},
+  "failures": [
+    {
+      "specification": "ISO_14289_1",
+      "clause": "7.6",
+      "test_number": 101,
+      "description": "The ListNumbering attribute of an L structure element shall have a PDF 1.7 value …",
+      "object": "SEL",
+      "test": "ListNumbering == null || […]",
+      "tags": ["structure", "list"],
+      "failed_checks": 1,
+      "checks": [{"context": "root/document[0]/L[0]", "message": "ListNumbering Ordered is not a PDF 1.7 value"}]
+    }
+  ]
+}
+```
+
+On the `ua2` profile the supplement does not apply, and the report says so
+explicitly instead of omitting the section: `applicable` is `false`, `ran` is
+`false`, `error` is `null`, `summary` is `null` and `failures` is empty. A
+supplement that could not run on `ua1` (for example it ran out of its share of
+the shared validation budget, see Caching below) is reported the same way
+except `applicable` stays `true` and `error` names why — `ran: false` must
+never be read as "no failures" in either case.
+
+A `verapdf-validate` sidecar from before #124 never reports `supplement` at
+all: version 1 against it is unaffected, version 2 fails explicitly instead of
+silently serving an incomplete contract.
 
 ## Request
 
@@ -82,8 +146,17 @@ for the split.
 ## Caching
 
 The cache key covers the PDF bytes, the profile, the sidecar version and the
-veraPDF release reported by `/version`. Validating the same PDF again returns
-the stored report; upgrading veraPDF re-validates.
+veraPDF release reported by `/version`. On version 2 it additionally covers
+the supplement profile's content hash, also reported by `/version`, so editing
+`acessilia-ua1-supplement.xml` invalidates only version 2 cache entries, never
+version 1's. Validating the same PDF again returns the stored report;
+upgrading veraPDF, or editing the supplement, re-validates.
+
+The sidecar's `VERAPDF_TIMEOUT_SECONDS` budget (240 s by default, see Build
+below) covers both veraPDF runs on `ua1`: the supplement starts only if time
+is left after the standard run, inside what remains of that single budget, so
+the two executions never add up to more than the provider's own timeout
+(300 s) assumes.
 
 ## Build
 
@@ -93,21 +166,29 @@ docker build -f docker/verapdf-validate.Dockerfile -t verapdf-validate:latest .
 
 The installer is checked against `VERAPDF_SHA256`, and the build validates an
 untagged smoke-test PDF through the server's own code, so a broken JRE or
-veraPDF install fails the build rather than the first request. Upgrade by
-changing `VERAPDF_VERSION` and `VERAPDF_SHA256` together.
+veraPDF install fails the build rather than the first request; the smoke also
+exercises the supplement with a minimal tagged `Ordered`/`Decimal` pair of
+PDFs (A11yDevs/acessilia-toolbox#124). Upgrade veraPDF by changing
+`VERAPDF_VERSION` and `VERAPDF_SHA256` together; upgrade the supplement by
+editing `docker/verapdf-validate/profiles/acessilia-ua1-supplement.xml`, whose
+content hash changes the version 2 cache key on its own.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `VERAPDF_TIMEOUT_SECONDS` | `240` | Per-file validation limit; the sidecar answers `504` past it |
+| `VERAPDF_TIMEOUT_SECONDS` | `240` | Per-file validation limit, shared by the standard and supplement runs on `ua1`; the sidecar answers `504` past it |
 | `VERAPDF_MAX_PDF_BYTES` | 200 MiB | Largest accepted PDF |
 | `VERAPDF_MAX_CHECKS_PER_RULE` | `5` | Failing contexts listed per rule |
+| `VERAPDF_UA1_SUPPLEMENT_PATH` | `profiles/acessilia-ua1-supplement.xml` | Supplement profile XML; overridable for local testing |
 | `JAVA_OPTS` | `-Xmx1g` | JVM options; raise the heap for very large PDFs |
 
 ## Tests
 
 `tests/unit/test_pdf_ua_validation.py` covers the adapter, the executor and the
 report normalization against real veraPDF 1.30.2 reports in
-`tests/fixtures/verapdf/`. `tests/integration/test_verapdf_toolchain.py` runs
-the real CLI (set `VERAPDF_BIN` when it is not on PATH) and, when pandoc and
-lualatex are installed, checks that a PDF rendered by `pdf-ua-render` passes
-PDF/UA-1.
+`tests/fixtures/verapdf/`, including the supplement section
+(`supplement-ordered.json`, `supplement-decimal.json`) and version 2's
+explicit failure against a sidecar too old to report it.
+`tests/integration/test_verapdf_toolchain.py` runs the real CLI (set
+`VERAPDF_BIN` when it is not on PATH), including the supplement against a
+minimal tagged `Ordered`/`Decimal` pair, and, when pandoc and lualatex are
+installed, checks that a PDF rendered by `pdf-ua-render` passes PDF/UA-1.

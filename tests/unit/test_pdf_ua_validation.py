@@ -30,9 +30,42 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SERVER_PATH = PROJECT_ROOT / "docker" / "verapdf-validate" / "server.py"
 FIXTURES = PROJECT_ROOT / "tests" / "fixtures" / "verapdf"
 SCHEMA_PATH = PROJECT_ROOT / "schemas" / "pdf-validation-report@1.json"
+SCHEMA_PATH_V2 = PROJECT_ROOT / "schemas" / "pdf-validation-report@2.json"
 CAPABILITY = "pdf.validate.pdf_ua"
 PDF_BYTES = b"%PDF-1.7\n% fake\n%%EOF\n"
-VERSIONS = {"version": "1.0.0", "verapdf": "1.30.2", "capability": CAPABILITY}
+SUPPLEMENT_NAME = "Acessilia PDF/UA-1 supplement"
+VERSIONS = {
+    "version": "1.0.0",
+    "verapdf": "1.30.2",
+    "supplement": "sha256:" + "a" * 64,
+    "capability": CAPABILITY,
+}
+SUPPLEMENT = {
+    "name": SUPPLEMENT_NAME,
+    "hash": "sha256:" + "a" * 64,
+    "applicable": True,
+    "ran": True,
+    "error": None,
+    "summary": {"passed_rules": 0, "failed_rules": 1, "passed_checks": 0, "failed_checks": 1},
+    "failures": [
+        {
+            "specification": "ISO_14289_1",
+            "clause": "7.6",
+            "test_number": 101,
+            "description": "ListNumbering must be a PDF 1.7 value",
+            "object": "SEL",
+            "test": "ListNumbering == null || [...]",
+            "tags": ["structure", "list"],
+            "failed_checks": 1,
+            "checks": [
+                {
+                    "context": "root/document[0]/L[0]",
+                    "message": "ListNumbering Ordered is not a PDF 1.7 value",
+                }
+            ],
+        }
+    ],
+}
 REPORT = {
     "compliant": False,
     "profile": "ua1",
@@ -52,6 +85,7 @@ REPORT = {
             "checks": [{"context": "root/document[0]", "message": "missing"}],
         }
     ],
+    "supplement": SUPPLEMENT,
 }
 
 
@@ -109,13 +143,16 @@ def provider_with(handler: Callable[[httpx.Request], httpx.Response]) -> VeraPdf
     return adapter
 
 
-def validate_pdf(adapter: VeraPdfProvider, **parameters: Any) -> Any:
+def validate_pdf(
+    adapter: VeraPdfProvider, *, capability_version: int = 1, **parameters: Any
+) -> Any:
     return adapter.execute(
         CAPABILITY,
         PDF_BYTES,
         filename="relatorio.pdf",
         media_type="application/pdf",
         parameters=parameters,
+        capability_version=capability_version,
     )
 
 
@@ -128,9 +165,14 @@ def executor_with(adapter: VeraPdfProvider, cache: MemoryCache) -> CapabilityExe
     )
 
 
-def run(executor: CapabilityExecutor) -> Any:
+def run(executor: CapabilityExecutor, *, capability_version: int | None = None) -> Any:
+    """Execute through the full stack; the default, like REST and MCP, is the latest version."""
     return executor.execute(
-        CAPABILITY, PDF_BYTES, filename="relatorio.pdf", media_type="application/pdf"
+        CAPABILITY,
+        PDF_BYTES,
+        filename="relatorio.pdf",
+        media_type="application/pdf",
+        capability_version=capability_version,
     )
 
 
@@ -162,6 +204,58 @@ def test_report_matches_the_published_schema() -> None:
     handler, _ = sidecar()
     document = validate_pdf(provider_with(handler)).document
     jsonschema.validate(document, json.loads(SCHEMA_PATH.read_text()))
+
+
+def test_v1_drops_the_supplement_even_though_the_sidecar_reports_it() -> None:
+    """Version 1 keeps its published schema and result (#124)."""
+    handler, _ = sidecar()
+    result = validate_pdf(provider_with(handler))
+    assert "supplement" not in result.document
+
+
+def test_v2_reports_the_supplement_next_to_the_standard_verdict() -> None:
+    handler, _ = sidecar()
+    result = validate_pdf(provider_with(handler), capability_version=2)
+
+    assert result.document["compliant"] is False
+    assert result.document["supplement"] == SUPPLEMENT
+
+
+def test_v2_report_matches_its_published_schema() -> None:
+    jsonschema = pytest.importorskip("jsonschema")
+    handler, _ = sidecar()
+    document = validate_pdf(provider_with(handler), capability_version=2).document
+    jsonschema.validate(document, json.loads(SCHEMA_PATH_V2.read_text()))
+
+
+def test_old_sidecar_fails_v2_explicitly_but_leaves_v1_working() -> None:
+    """A sidecar that predates #124 never reports ``supplement`` at all."""
+    old_report = {key: value for key, value in REPORT.items() if key != "supplement"}
+    handler, _ = sidecar(lambda _: httpx.Response(200, json=old_report))
+
+    with pytest.raises(ProviderExecutionError, match=r"lacks \['supplement'\]"):
+        validate_pdf(provider_with(handler), capability_version=2)
+
+    result = validate_pdf(provider_with(handler))
+    assert result.document["compliant"] is False
+
+
+def test_unknown_capability_version_is_rejected() -> None:
+    handler, calls = sidecar()
+    with pytest.raises(ProviderExecutionError, match=r"pdf\.validate\.pdf_ua@3"):
+        validate_pdf(provider_with(handler), capability_version=3)
+    assert not calls
+
+
+def test_version_probe_reports_the_supplement_hash_only_for_v2() -> None:
+    handler, _ = sidecar()
+    adapter = provider_with(handler)
+
+    v1 = adapter.reported_versions(capability_id=CAPABILITY, capability_version=1)
+    v2 = adapter.reported_versions(capability_id=CAPABILITY, capability_version=2)
+
+    assert v1 is not None and "supplement" not in v1
+    assert v2 is not None and v2["supplement"] == VERSIONS["supplement"]
 
 
 def test_unknown_profile_is_rejected_before_calling_the_sidecar() -> None:
@@ -239,6 +333,35 @@ def test_verapdf_upgrade_changes_the_cache_key() -> None:
     assert before.provenance.cache_key != after.provenance.cache_key
     assert not after.provenance.cache_hit
     assert any(call.url.path == "/validate" for call in calls)
+
+
+def test_version_1_still_works_against_the_same_report() -> None:
+    """Pinning ``version=1`` through the executor keeps the published @1 result."""
+    handler, _ = sidecar()
+    cache = MemoryCache()
+    result = run(executor_with(provider_with(handler), cache), capability_version=1)
+
+    assert result.document["compliant"] is False
+    assert "supplement" not in result.document
+    assert result.provenance.capability_version == 1
+
+
+def test_supplement_hash_change_is_a_new_v2_cache_key_only() -> None:
+    """Editing the supplement profile invalidates @2 cache entries, not @1 (#124)."""
+    cache = MemoryCache()
+    handler, _ = sidecar()
+    before_v1 = run(executor_with(provider_with(handler), cache), capability_version=1)
+    before_v2 = run(executor_with(provider_with(handler), cache), capability_version=2)
+
+    edited, calls = sidecar(versions={**VERSIONS, "supplement": "sha256:" + "b" * 64})
+    after_v1 = run(executor_with(provider_with(edited), cache), capability_version=1)
+    after_v2 = run(executor_with(provider_with(edited), cache), capability_version=2)
+
+    assert before_v2.provenance.cache_key != after_v2.provenance.cache_key
+    assert not after_v2.provenance.cache_hit
+    assert before_v1.provenance.cache_key == after_v1.provenance.cache_key
+    assert after_v1.provenance.cache_hit
+    assert sum(call.url.path == "/validate" for call in calls) == 1
 
 
 # ── Sidecar server ──────────────────────────────────────────────────────
@@ -319,6 +442,133 @@ def test_report_without_jobs_is_a_server_error(server: Any) -> None:
     assert not excinfo.value.caller_error
 
 
+# ── Acessilia PDF/UA-1 supplement (#124) ─────────────────────────────────
+
+
+def test_normalizes_a_failing_supplement_report(server: Any) -> None:
+    section = server.normalize_supplement_report(fixture("supplement-ordered"))
+    assert section["applicable"] is True
+    assert section["ran"] is True
+    assert section["error"] is None
+    assert section["summary"]["failed_rules"] == len(section["failures"]) == 1
+    assert section["failures"][0]["clause"] == "7.6"
+    assert "Ordered" in section["failures"][0]["checks"][0]["message"]
+
+
+def test_normalizes_a_passing_supplement_report(server: Any) -> None:
+    section = server.normalize_supplement_report(fixture("supplement-decimal"))
+    assert section["applicable"] is True
+    assert section["ran"] is True
+    assert section["error"] is None
+    assert section["summary"]["failed_rules"] == 0
+    assert section["failures"] == []
+
+
+def test_supplement_with_the_wrong_profile_name_is_a_report_error(server: Any) -> None:
+    with pytest.raises(server.ReportError, match="expected one"):
+        server.normalize_supplement_report(fixture("non-compliant"))
+
+
+def test_run_verapdf_attaches_the_supplement_for_ua1(
+    server: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    reports = iter(["non-compliant", "supplement-ordered"])
+    commands: list[list[str]] = []
+
+    def fake_run(command: list[str], **_: Any) -> subprocess.CompletedProcess[bytes]:
+        commands.append(command)
+        stdout = (FIXTURES / f"{next(reports)}.json").read_bytes()
+        return subprocess.CompletedProcess(command, 1, stdout=stdout, stderr=b"")
+
+    monkeypatch.setattr(server.subprocess, "run", fake_run)
+    pdf = tmp_path / "document.pdf"
+    pdf.write_bytes(PDF_BYTES)
+
+    report = server.run_verapdf(pdf, "ua1")
+
+    assert len(commands) == 2
+    assert commands[0][1:5] == ["--format", "json", "--flavour", "ua1"]
+    assert commands[1][1:3] == ["--format", "json"]
+    assert commands[1][3] == "--profile"
+    assert report["supplement"]["applicable"] is True
+    assert report["supplement"]["ran"] is True
+    assert report["supplement"]["failures"]
+
+
+def test_run_verapdf_marks_the_supplement_not_applicable_for_ua2(
+    server: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    commands: list[list[str]] = []
+
+    def fake_run(command: list[str], **_: Any) -> subprocess.CompletedProcess[bytes]:
+        commands.append(command)
+        stdout = (FIXTURES / "non-compliant-ua2.json").read_bytes()
+        return subprocess.CompletedProcess(command, 1, stdout=stdout, stderr=b"")
+
+    monkeypatch.setattr(server.subprocess, "run", fake_run)
+    pdf = tmp_path / "document.pdf"
+    pdf.write_bytes(PDF_BYTES)
+
+    report = server.run_verapdf(pdf, "ua2")
+
+    assert len(commands) == 1
+    assert report["supplement"] == {
+        "name": server.SUPPLEMENT_NAME,
+        "hash": server.supplement_hash(),
+        "applicable": False,
+        "ran": False,
+        "error": None,
+        "summary": None,
+        "failures": [],
+    }
+
+
+def test_supplement_failure_does_not_lose_the_standard_result(
+    server: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A supplement that errors out must not be mistaken for zero failures."""
+    reports = iter(["compliant", "parse-error"])
+
+    def fake_run(command: list[str], **_: Any) -> subprocess.CompletedProcess[bytes]:
+        stdout = (FIXTURES / f"{next(reports)}.json").read_bytes()
+        return subprocess.CompletedProcess(command, 1, stdout=stdout, stderr=b"")
+
+    monkeypatch.setattr(server.subprocess, "run", fake_run)
+    pdf = tmp_path / "document.pdf"
+    pdf.write_bytes(PDF_BYTES)
+
+    report = server.run_verapdf(pdf, "ua1")
+
+    assert report["compliant"] is True
+    supplement = report["supplement"]
+    assert supplement["ran"] is False
+    assert supplement["error"] is not None
+    assert supplement["summary"] is None
+    assert supplement["failures"] == []
+
+
+def test_supplement_does_not_start_once_the_shared_budget_is_spent(
+    server: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    section = server._run_supplement(Path("/nonexistent.pdf"), 0.1)
+    assert section["ran"] is False
+    assert section["applicable"] is True
+    assert "budget" in section["error"]
+
+
+def test_supplement_timeout_is_reported_without_raising(
+    server: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def fake_run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        raise subprocess.TimeoutExpired(cmd=command, timeout=kwargs.get("timeout", 0))
+
+    monkeypatch.setattr(server.subprocess, "run", fake_run)
+    section = server._run_supplement(tmp_path / "document.pdf", 30.0)
+    assert section["ran"] is False
+    assert section["applicable"] is True
+    assert "exceeded" in section["error"]
+
+
 @pytest.fixture
 def client(server: Any) -> TestClient:
     return TestClient(server.app)
@@ -342,13 +592,29 @@ def test_server_rejects_bad_requests(client: TestClient, body: bytes, data: dict
 
 
 def fake_verapdf(
-    monkeypatch: pytest.MonkeyPatch, server: Any, report: str, *, flavour: str = "ua1"
+    monkeypatch: pytest.MonkeyPatch,
+    server: Any,
+    report: str,
+    *,
+    flavour: str = "ua1",
+    supplement_report: str | None = None,
 ) -> list[list[str]]:
-    """Replace the CLI with one that returns a stored veraPDF report."""
+    """Replace the CLI with one that returns stored veraPDF reports.
+
+    ``supplement_report`` names the fixture served for the second,
+    ``--profile`` call that a ``ua1`` validation also makes; ``report`` always
+    serves the first, ``--flavour`` call. When ``supplement_report`` is
+    omitted, the supplement call reuses ``report``, whose ``profileName`` does
+    not match the supplement's, so it surfaces as a non-fatal "did not run".
+    """
     commands: list[list[str]] = []
 
     def fake_run(command: list[str], **_: Any) -> subprocess.CompletedProcess[bytes]:
         commands.append(command)
+        if "--profile" in command:
+            name = supplement_report or report
+            stdout = (FIXTURES / f"{name}.json").read_bytes()
+            return subprocess.CompletedProcess(command, 1, stdout=stdout, stderr=b"")
         assert command[1:5] == ["--format", "json", "--flavour", flavour]
         stdout = (FIXTURES / f"{report}.json").read_bytes()
         return subprocess.CompletedProcess(command, 1, stdout=stdout, stderr=b"")
@@ -359,10 +625,10 @@ def fake_verapdf(
 
 
 @pytest.mark.parametrize(
-    ("profile", "report", "profile_name"),
+    ("profile", "report", "profile_name", "expected_commands"),
     [
-        ("ua1", "non-compliant", "PDF/UA-1 validation profile"),
-        ("ua2", "non-compliant-ua2", "PDF/UA-2 + Tagged PDF validation profile"),
+        ("ua1", "non-compliant", "PDF/UA-1 validation profile", 2),
+        ("ua2", "non-compliant-ua2", "PDF/UA-2 + Tagged PDF validation profile", 1),
     ],
 )
 def test_server_passes_each_profile_to_verapdf(
@@ -372,16 +638,29 @@ def test_server_passes_each_profile_to_verapdf(
     profile: str,
     report: str,
     profile_name: str,
+    expected_commands: int,
 ) -> None:
     commands = fake_verapdf(monkeypatch, server, report, flavour=profile)
     response = post_pdf(client, PDF_BYTES, profile=profile)
 
     assert response.status_code == 200, response.text
-    assert len(commands) == 1
+    assert len(commands) == expected_commands
     body = response.json()
     assert body["profile"] == profile
     assert body["profile_name"] == profile_name
     assert body["compliant"] is False
+    assert body["supplement"]["applicable"] is (profile == "ua1")
+
+
+def test_server_includes_the_supplement_result_for_ua1(
+    client: TestClient, server: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_verapdf(monkeypatch, server, "non-compliant", supplement_report="supplement-ordered")
+    response = post_pdf(client, PDF_BYTES, profile="ua1")
+    assert response.status_code == 200, response.text
+    supplement = response.json()["supplement"]
+    assert supplement["ran"] is True
+    assert supplement["failures"]
 
 
 def test_server_rejects_a_report_for_another_profile(

@@ -2,7 +2,9 @@
 #
 # veraPDF is pinned by version and installer digest. Its rules decide the
 # verdict, so /version reports the release and it enters the cache key: bump
-# VERAPDF_VERSION (and VERAPDF_SHA256) deliberately.
+# VERAPDF_VERSION (and VERAPDF_SHA256) deliberately. On the ua1 profile the
+# sidecar also runs profiles/acessilia-ua1-supplement.xml
+# (A11yDevs/acessilia-toolbox#124); its content hash reports the same way.
 
 FROM python:3.12-slim
 
@@ -41,6 +43,7 @@ RUN pip install --no-cache-dir \
 
 RUN useradd --create-home --shell /bin/bash appuser
 COPY docker/verapdf-validate/server.py docker/verapdf-validate/smoke.py /app/
+COPY docker/verapdf-validate/profiles /app/profiles
 RUN chown -R appuser:appuser /app
 
 USER appuser

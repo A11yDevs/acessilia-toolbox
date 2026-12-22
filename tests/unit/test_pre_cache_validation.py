@@ -392,6 +392,7 @@ NOT_VALIDATED_BEFORE_THE_CACHE = {
     "pdf.render@2",
     "pdf.split@1",
     "pdf.validate.pdf_ua@1",
+    "pdf.validate.pdf_ua@2",
     "table.recognize@1",
     "text.postprocess@1",
 }
