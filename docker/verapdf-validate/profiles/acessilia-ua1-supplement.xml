@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Acessilia PDF/UA-1 supplement (A11yDevs/acessilia-toolbox#124).
+
+  Matterhorn Protocol 1.1 checks that the published veraPDF PDF/UA-1 profile
+  (106 rules, keyed to ISO 14289-1) does not run. The sidecar runs this
+  profile a second time, passed to veraPDF as a custom profile, next to the
+  standard ua1 run; its content hash is the supplement's identity, reported
+  in /version, the validation report and the execution cache key, so an edit
+  to this file is a new cache entry.
+
+  ListNumbering (ISO 14289-2, 8.2.5.25) is the first rule: the PDF/UA-1
+  profile has none, so a PDF 2.0 value such as Ordered or Unordered on an L
+  structure element passes it as PDF/UA-1 compliant even though ISO 32000-1,
+  14.8.5.5 (the PDF 1.7 base PDF/UA-1 builds on) does not define that value.
+-->
+<profile xmlns="http://www.verapdf.org/ValidationProfile" flavour="PDFUA_1">
+  <details creator="Acessilia" created="2026-10-30T00:00:00Z">
+    <name>Acessilia PDF/UA-1 supplement</name>
+    <description>Checks of the Matterhorn Protocol that the veraPDF PDF/UA-1 profile does not run</description>
+  </details>
+  <hash></hash>
+  <rules>
+    <rule object="SEL" tags="structure,list">
+      <id specification="ISO_14289_1" clause="7.6" testNumber="101"/>
+      <description>The ListNumbering attribute of an L structure element shall have a PDF 1.7 value (ISO 32000-1, 14.8.5.5): None, Disc, Circle, Square, Decimal, UpperRoman, LowerRoman, UpperAlpha or LowerAlpha. Ordered, Unordered and Description are PDF 2.0 values.</description>
+      <test>ListNumbering == null || ['None', 'Disc', 'Circle', 'Square', 'Decimal', 'UpperRoman', 'LowerRoman', 'UpperAlpha', 'LowerAlpha'].indexOf(ListNumbering + '') &gt;= 0</test>
+      <error>
+        <message>ListNumbering %1 is not a PDF 1.7 value</message>
+        <arguments><argument>ListNumbering</argument></arguments>
+      </error>
+      <references/>
+    </rule>
+  </rules>
+</profile>

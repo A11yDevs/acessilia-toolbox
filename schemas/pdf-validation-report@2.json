@@ -1,0 +1,295 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:a11y-devs:schema:pdf-validation-report:2.0.0",
+  "title": "PDF validation report",
+  "description": "Verdict of a PDF/UA validation profile on one PDF, reduced from the veraPDF report. An additive revision of pdf-validation-report@1 (A11yDevs/acessilia-toolbox#124): every version 1 field keeps its published meaning, compliant included, which stays the standard profile's own verdict. supplement additionally reports the Acessilia PDF/UA-1 supplement, a narrower veraPDF profile covering Matterhorn Protocol checks the published PDF/UA-1 profile does not run; it is reported next to the standard verdict, never merged into it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "compliant",
+    "profile",
+    "profile_name",
+    "statement",
+    "summary",
+    "failures",
+    "validator",
+    "supplement"
+  ],
+  "properties": {
+    "compliant": {
+      "type": "boolean",
+      "description": "True when no rule of the standard profile failed. Never affected by the supplement."
+    },
+    "profile": {
+      "type": "string",
+      "enum": [
+        "ua1",
+        "ua2"
+      ],
+      "description": "Requested validation profile."
+    },
+    "profile_name": {
+      "type": "string",
+      "description": "Profile name as veraPDF reports it."
+    },
+    "statement": {
+      "type": "string",
+      "description": "veraPDF's one-line verdict."
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "passed_rules",
+        "failed_rules",
+        "passed_checks",
+        "failed_checks"
+      ],
+      "properties": {
+        "passed_rules": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed_rules": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "passed_checks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed_checks": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "failures": {
+      "type": "array",
+      "description": "One entry per failed rule of the standard profile.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "specification",
+          "clause",
+          "test_number",
+          "description",
+          "object",
+          "test",
+          "tags",
+          "failed_checks",
+          "checks"
+        ],
+        "properties": {
+          "specification": {
+            "type": "string",
+            "description": "Standard the rule comes from, such as ISO 14289-1:2014."
+          },
+          "clause": {
+            "type": "string",
+            "description": "Clause of that standard, such as 7.1."
+          },
+          "test_number": {
+            "type": "integer"
+          },
+          "description": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "description": "PDF object type the rule applies to."
+          },
+          "test": {
+            "type": "string",
+            "description": "Rule expression that failed."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "failed_checks": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Total failing objects; may exceed the listed checks."
+          },
+          "checks": {
+            "type": "array",
+            "description": "First failing contexts, capped per rule.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "context",
+                "message"
+              ],
+              "properties": {
+                "context": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "validator": {
+      "type": "object",
+      "description": "Validator identity; its versions are part of the cache key.",
+      "required": [
+        "name"
+      ],
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "supplement": {
+      "type": "object",
+      "description": "The Acessilia PDF/UA-1 supplement result, reported next to the standard profile's verdict and never folded into compliant. Only applicable to the ua1 profile.",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "hash",
+        "applicable",
+        "ran",
+        "error",
+        "summary",
+        "failures"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Supplement profile name, as veraPDF reports it."
+        },
+        "hash": {
+          "type": "string",
+          "description": "Content identity of the supplement profile XML; part of the execution cache key."
+        },
+        "applicable": {
+          "type": "boolean",
+          "description": "False on the ua2 profile, which the supplement does not cover."
+        },
+        "ran": {
+          "type": "boolean",
+          "description": "False when the supplement did not run, whether because it does not apply or because it could not be executed (for example it ran out of its share of the shared validation budget). The standard verdict above is unaffected either way, but false here must never be read as zero failures."
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the supplement did not run on the ua1 profile; null when it ran, or when it does not apply (ua2)."
+        },
+        "summary": {
+          "description": "null unless the supplement ran.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "passed_rules",
+                "failed_rules",
+                "passed_checks",
+                "failed_checks"
+              ],
+              "properties": {
+                "passed_rules": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "failed_rules": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "passed_checks": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "failed_checks": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          ]
+        },
+        "failures": {
+          "type": "array",
+          "description": "One entry per failed rule of the supplement; empty unless it ran. Same shape as the standard failures.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "specification",
+              "clause",
+              "test_number",
+              "description",
+              "object",
+              "test",
+              "tags",
+              "failed_checks",
+              "checks"
+            ],
+            "properties": {
+              "specification": {
+                "type": "string"
+              },
+              "clause": {
+                "type": "string"
+              },
+              "test_number": {
+                "type": "integer"
+              },
+              "description": {
+                "type": "string"
+              },
+              "object": {
+                "type": "string"
+              },
+              "test": {
+                "type": "string"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "failed_checks": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "checks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "context",
+                    "message"
+                  ],
+                  "properties": {
+                    "context": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

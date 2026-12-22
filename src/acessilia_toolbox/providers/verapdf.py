@@ -2,8 +2,22 @@
 
 Thin client of the out-of-process ``verapdf-validate`` sidecar, which owns the
 pinned veraPDF release and reduces its report to the
-``artifact/pdf-validation-report@1`` contract. A non-compliant PDF is a
-successful result whose report lists the failed rules.
+``artifact/pdf-validation-report@1`` contract (``@2`` on request). A
+non-compliant PDF is a successful result whose report lists the failed rules.
+
+Two contract versions coexist (A11yDevs/acessilia-toolbox#124). ``@1`` is
+unchanged: ``REPORT_KEYS``/``VERSION_KEYS`` keep the sidecar's extra
+``supplement`` fields out of its document and cache key, so its schema and
+result stay exactly as published. ``@2`` additionally reports the Acessilia
+PDF/UA-1 supplement the sidecar runs next to the standard profile on ``ua1``:
+a Matterhorn Protocol check the published PDF/UA-1 profile does not run
+(``ListNumbering`` first). ``compliant`` stays the standard profile's own
+verdict in both versions; the supplement is reported next to it, never merged
+in. ``REPORT_KEYS_V2``/``VERSION_KEYS_V2`` add the sidecar's ``supplement``
+field and its content hash, so a veraPDF-validate sidecar too old to report it
+fails ``@2`` explicitly (``ProviderExecutionError``, "report lacks
+['supplement']") instead of silently serving an incomplete contract; ``@1``
+against the same old sidecar is unaffected.
 """
 
 from __future__ import annotations
@@ -33,9 +47,15 @@ VERSION_PATH = "/version"
 # Everything the sidecar reports that shapes the verdict; all of it enters the
 # cache key, so a veraPDF upgrade never reuses a report made by older rules.
 VERSION_KEYS = ("version", "verapdf")
+# @2 additionally binds the cache key to the supplement profile's content
+# hash, so editing it invalidates only @2 cache entries.
+VERSION_KEYS_V2 = (*VERSION_KEYS, "supplement")
 
+CAPABILITY_VERSIONS = (1, 2)
 PROFILES = ("ua1", "ua2")
 REPORT_KEYS = ("compliant", "profile", "profile_name", "statement", "summary", "failures")
+# @2 additionally publishes the sidecar's supplement section.
+REPORT_KEYS_V2 = (*REPORT_KEYS, "supplement")
 
 
 class VeraPdfProvider:
@@ -62,6 +82,7 @@ class VeraPdfProvider:
         filename: str,
         media_type: str,
         parameters: Mapping[str, Any] | None = None,
+        capability_version: int = 1,
     ) -> ExtractionResult:
         params = dict(parameters or {})
         profile = params.get("profile", "ua1")
@@ -69,16 +90,24 @@ class VeraPdfProvider:
             raise InvalidInputError(
                 f"parameter 'profile' must be one of {list(PROFILES)}, got {profile!r}"
             )
+        if capability_version not in CAPABILITY_VERSIONS:
+            raise ProviderExecutionError(
+                f"{capability_id}@{capability_version} is not implemented by the veraPDF "
+                "provider",
+                provider=self.descriptor.id,
+            )
+        report_keys = REPORT_KEYS_V2 if capability_version == 2 else REPORT_KEYS
+        version_keys = VERSION_KEYS_V2 if capability_version == 2 else VERSION_KEYS
 
         started_at = datetime.now(UTC)
         started_clock = perf_counter()
         with self._client() as client:
-            report = self._validate(client, payload, filename, profile)
-            toolchain = self._server_versions(client)
+            report = self._validate(client, payload, filename, profile, report_keys)
+            toolchain = self._server_versions(client, version_keys)
         completed_at = datetime.now(UTC)
         duration_ms = int((perf_counter() - started_clock) * 1000)
 
-        document = {key: report[key] for key in REPORT_KEYS}
+        document = {key: report[key] for key in report_keys}
         document["validator"] = {"name": "veraPDF", **toolchain}
         reported_version = toolchain.get("version")
         return ExtractionResult(
@@ -94,7 +123,12 @@ class VeraPdfProvider:
         )
 
     def _validate(
-        self, client: httpx.Client, payload: bytes | BinaryIO, filename: str, profile: str
+        self,
+        client: httpx.Client,
+        payload: bytes | BinaryIO,
+        filename: str,
+        profile: str,
+        report_keys: tuple[str, ...] = REPORT_KEYS,
     ) -> dict[str, Any]:
         try:
             response = client.post(
@@ -144,7 +178,7 @@ class VeraPdfProvider:
             ) from exc
         if not isinstance(report, dict):
             report = {}
-        missing = [key for key in REPORT_KEYS if key not in report]
+        missing = [key for key in report_keys if key not in report]
         if missing:
             raise ProviderExecutionError(
                 f"veraPDF validator report lacks {missing}",
@@ -152,10 +186,17 @@ class VeraPdfProvider:
             )
         return dict(report)
 
-    def reported_versions(self) -> dict[str, str] | None:
+    def reported_versions(
+        self,
+        *,
+        capability_id: str | None = None,
+        parameters: Mapping[str, Any] | None = None,
+        capability_version: int = 1,
+    ) -> dict[str, str] | None:
+        version_keys = VERSION_KEYS_V2 if capability_version == 2 else VERSION_KEYS
         try:
             with self._client(timeout=5.0) as client:
-                reported = self._server_versions(client)
+                reported = self._server_versions(client, version_keys)
         except Exception:
             LOG.debug("verapdf-validate version probe failed", exc_info=True)
             return None
@@ -168,7 +209,9 @@ class VeraPdfProvider:
         reported = self.reported_versions()
         return reported if reported is not None else {"provider": self.descriptor.version}
 
-    def _server_versions(self, client: httpx.Client) -> dict[str, str]:
+    def _server_versions(
+        self, client: httpx.Client, version_keys: tuple[str, ...] = VERSION_KEYS
+    ) -> dict[str, str]:
         """Version fields the sidecar reports, filtered to verdict identity."""
         response = client.get(VERSION_PATH)
         if response.status_code != 200:
@@ -179,7 +222,7 @@ class VeraPdfProvider:
         return {
             k: v.strip()
             for k, v in data.items()
-            if k in VERSION_KEYS and isinstance(v, str) and v.strip()
+            if k in version_keys and isinstance(v, str) and v.strip()
         }
 
     def health(self) -> ProviderHealth:

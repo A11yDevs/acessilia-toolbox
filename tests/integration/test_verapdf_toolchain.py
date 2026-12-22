@@ -44,8 +44,12 @@ def validator() -> TestClient:
     )
 
 
-def validate(client: TestClient, pdf: bytes) -> dict[str, Any]:
-    response = client.post("/validate", files={"file": ("a.pdf", pdf, "application/pdf")})
+def validate(client: TestClient, pdf: bytes, *, profile: str = "ua1") -> dict[str, Any]:
+    response = client.post(
+        "/validate",
+        files={"file": ("a.pdf", pdf, "application/pdf")},
+        data={"profile": profile},
+    )
     assert response.status_code == 200, response.text[:500]
     return response.json()
 
@@ -56,6 +60,34 @@ def test_untagged_pdf_fails_pdf_ua_1(validator: TestClient) -> None:
     report = validate(validator, smoke.minimal_pdf())
     assert report["compliant"] is False
     assert any(failure["clause"] == "7.1" for failure in report["failures"])
+
+
+@pytest.mark.parametrize(
+    ("list_numbering", "expect_failure"),
+    [("Ordered", True), ("Decimal", False)],
+    ids=["ordered-fails", "decimal-passes"],
+)
+def test_ua1_supplement_against_real_verapdf(
+    validator: TestClient, list_numbering: str, expect_failure: bool
+) -> None:
+    """The Acessilia PDF/UA-1 supplement (#124) against the real veraPDF CLI."""
+    sys.path.insert(0, str(DOCKER / "verapdf-validate"))
+    smoke = load("verapdf_validate_smoke_it", DOCKER / "verapdf-validate" / "smoke.py")
+    report = validate(validator, smoke.tagged_list_pdf(list_numbering))
+    supplement = report["supplement"]
+    assert supplement["applicable"] is True, supplement
+    assert supplement["ran"] is True, supplement
+    assert supplement["error"] is None, supplement
+    assert bool(supplement["failures"]) is expect_failure, supplement
+
+
+def test_ua2_has_no_supplement(validator: TestClient) -> None:
+    sys.path.insert(0, str(DOCKER / "verapdf-validate"))
+    smoke = load("verapdf_validate_smoke_it", DOCKER / "verapdf-validate" / "smoke.py")
+    report = validate(validator, smoke.tagged_list_pdf("Decimal"), profile="ua2")
+    assert report["supplement"]["applicable"] is False
+    assert report["supplement"]["ran"] is False
+    assert report["supplement"]["error"] is None
 
 
 @pytest.mark.skipif(

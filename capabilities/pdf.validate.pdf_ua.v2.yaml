@@ -1,0 +1,49 @@
+id: pdf.validate.pdf_ua
+version: 2
+description: >-
+  Check a PDF against the PDF/UA validation profile (PDF/UA-1 by default,
+  PDF/UA-2 on request) with a pinned veraPDF release. A non-compliant PDF is a
+  successful result: the report lists each failed rule, its ISO 14289 clause
+  and the first failing contexts. This is an additive revision of the
+  published pdf.validate.pdf_ua@1: every version 1 field keeps its published
+  meaning, compliant included, which stays the standard profile's own
+  verdict. On the ua1 profile the report additionally carries a supplement
+  section (A11yDevs/acessilia-toolbox#124): an Acessilia-authored veraPDF
+  profile covering Matterhorn Protocol 1.1 checks the published PDF/UA-1
+  profile does not run (ListNumbering first). The supplement never changes
+  compliant; its failures are reported next to it, never merged in. On the
+  ua2 profile, or when the supplement itself could not run, the report says
+  so explicitly instead of omitting the section. Version 1 and
+  artifact/pdf-validation-report@1 stay available unchanged through REST and
+  the CLI by explicit version; a REST call without version, and every MCP
+  call, runs this version.
+
+input:
+  schema: artifact/document@1
+  media_types:
+    - application/pdf
+
+output:
+  schema: artifact/pdf-validation-report@2
+  media_types:
+    - application/json
+
+execution:
+  deterministic: true
+  idempotent: true
+  cacheable: true
+  # Sidecar validation limit (240 s) < provider timeout (300 s) <= this hint.
+  # The ua1 supplement run shares that same sidecar budget (#124), not a
+  # second one, so the provider timeout does not need to grow for it.
+  timeout_hint_seconds: 300
+
+semantics:
+  # Any PDF can be validated, not only what document.export.pdf_ua produced.
+  requires:
+    - document_available
+  produces:
+    - pdf_ua_validated
+
+providers:
+  - id: verapdf
+    version: "1.0+"

@@ -1,0 +1,33 @@
+{
+  "report": {
+    "jobs": [
+      {
+        "itemDetails": {
+          "name": "/tmp/verapdf-x/document.pdf",
+          "size": 3268
+        },
+        "validationResult": [
+          {
+            "details": {
+              "passedRules": 1,
+              "failedRules": 0,
+              "passedChecks": 5,
+              "failedChecks": 0,
+              "ruleSummaries": []
+            },
+            "jobEndStatus": "normal",
+            "profileName": "Acessilia PDF/UA-1 supplement",
+            "statement": "PDF file is compliant with Validation Profile requirements.",
+            "compliant": true
+          }
+        ],
+        "processingTime": {
+          "start": 1792278406981,
+          "finish": 1792278407115,
+          "duration": "00:00:00.134",
+          "difference": 134
+        }
+      }
+    ]
+  }
+}
