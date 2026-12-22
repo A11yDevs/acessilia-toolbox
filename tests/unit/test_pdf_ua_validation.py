@@ -66,6 +66,13 @@ SUPPLEMENT = {
         }
     ],
 }
+SUPPLEMENT_DID_NOT_RUN = {
+    **SUPPLEMENT,
+    "ran": False,
+    "error": "verapdf exited 1 running the supplement",
+    "summary": None,
+    "failures": [],
+}
 REPORT = {
     "compliant": False,
     "profile": "ua1",
@@ -364,17 +371,85 @@ def test_supplement_hash_change_is_a_new_v2_cache_key_only() -> None:
     assert sum(call.url.path == "/validate" for call in calls) == 1
 
 
+def test_v2_supplement_that_did_not_run_is_not_cached() -> None:
+    """A failed supplement is returned but retried, not replayed for the TTL (#337)."""
+    cache = MemoryCache()
+    handler, calls = sidecar(
+        lambda _: httpx.Response(200, json={**REPORT, "supplement": SUPPLEMENT_DID_NOT_RUN})
+    )
+    executor = executor_with(provider_with(handler), cache)
+
+    first = run(executor)
+    second = run(executor)
+
+    assert first.document["supplement"]["ran"] is False
+    assert first.provenance.cache_key is None
+    assert second.provenance.cache_hit is False
+    assert not cache.data
+    assert sum(call.url.path == "/validate" for call in calls) == 2
+
+
+def test_v2_ua2_supplement_not_applicable_is_cached() -> None:
+    """Not applicable is not a failure: the ua2 report stays cacheable (#337)."""
+    cache = MemoryCache()
+    not_applicable = {
+        **SUPPLEMENT,
+        "applicable": False,
+        "ran": False,
+        "summary": None,
+        "failures": [],
+    }
+    handler, calls = sidecar(
+        lambda _: httpx.Response(
+            200,
+            json={
+                **REPORT,
+                "profile": "ua2",
+                "profile_name": "PDF/UA-2 + Tagged PDF validation profile",
+                "supplement": not_applicable,
+            },
+        )
+    )
+    executor = executor_with(provider_with(handler), cache)
+
+    run(executor)
+    second = run(executor)
+
+    assert second.provenance.cache_hit is True
+    assert sum(call.url.path == "/validate" for call in calls) == 1
+
+
+def test_v1_keeps_its_caching_behaviour_when_the_supplement_did_not_run() -> None:
+    """Version 1's result carries no supplement, so #337 leaves it unchanged."""
+    cache = MemoryCache()
+    handler, calls = sidecar(
+        lambda _: httpx.Response(200, json={**REPORT, "supplement": SUPPLEMENT_DID_NOT_RUN})
+    )
+    executor = executor_with(provider_with(handler), cache)
+
+    first = run(executor, capability_version=1)
+    second = run(executor, capability_version=1)
+
+    assert "supplement" not in first.document
+    assert second.provenance.cache_hit is True
+    assert sum(call.url.path == "/validate" for call in calls) == 1
+
+
 # ── Sidecar server ──────────────────────────────────────────────────────
 
 
-@pytest.fixture(scope="module")
-def server() -> Any:
-    spec = importlib.util.spec_from_file_location("verapdf_validate_server", SERVER_PATH)
+def load_server(name: str = "verapdf_validate_server") -> Any:
+    spec = importlib.util.spec_from_file_location(name, SERVER_PATH)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+@pytest.fixture(scope="module")
+def server() -> Any:
+    return load_server()
 
 
 def fixture(name: str) -> dict[str, Any]:
@@ -661,6 +736,42 @@ def test_server_includes_the_supplement_result_for_ua1(
     supplement = response.json()["supplement"]
     assert supplement["ran"] is True
     assert supplement["failures"]
+
+
+@pytest.mark.parametrize(
+    ("profile", "report"),
+    [("ua1", "non-compliant"), ("ua2", "non-compliant-ua2")],
+)
+def test_missing_supplement_profile_keeps_the_standard_verdict(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, profile: str, report: str
+) -> None:
+    """An unreadable supplement profile costs the supplement, never the verdict (#337)."""
+    monkeypatch.setenv("VERAPDF_UA1_SUPPLEMENT_PATH", str(tmp_path / "missing-supplement.xml"))
+    fresh = load_server("verapdf_validate_server_missing_profile")
+    commands: list[list[str]] = []
+
+    def fake_run(command: list[str], **_: Any) -> subprocess.CompletedProcess[bytes]:
+        commands.append(command)
+        stdout = (FIXTURES / f"{report}.json").read_bytes()
+        return subprocess.CompletedProcess(command, 1, stdout=stdout, stderr=b"")
+
+    monkeypatch.setattr(fresh.shutil, "which", lambda _: "/usr/bin/verapdf")
+    monkeypatch.setattr(fresh.subprocess, "run", fake_run)
+    response = post_pdf(TestClient(fresh.app), PDF_BYTES, profile=profile)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["compliant"] is False
+    supplement = body["supplement"]
+    assert supplement["hash"] == ""
+    assert supplement["applicable"] is (profile == "ua1")
+    assert supplement["ran"] is False
+    if profile == "ua1":
+        assert "cannot read the supplement profile" in supplement["error"]
+    else:
+        assert supplement["error"] is None
+    # A profile that cannot be read is never handed to veraPDF.
+    assert len(commands) == 1
 
 
 def test_server_rejects_a_report_for_another_profile(

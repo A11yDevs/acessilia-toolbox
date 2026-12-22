@@ -239,7 +239,8 @@ class CapabilityExecutor:
                 post_provider_components,
             )
         cache_write_allowed = (
-            prepared.cache_eligible
+            extraction.cache_write_allowed
+            and prepared.cache_eligible
             and reported_verified
             and not version_changed
             and not components_changed

@@ -38,3 +38,8 @@ class ExtractionResult:
     outputs: tuple[BinaryOutput, ...] = ()
     version_verified: bool = True
     reported_components: dict[str, str] | None = None
+    # False when the result is complete enough to return but must not be
+    # stored in the execution cache, for example a supplement that was
+    # applicable and did not run. The executor still returns it, without a
+    # cache key. The default keeps every other adapter cacheable.
+    cache_write_allowed: bool = True

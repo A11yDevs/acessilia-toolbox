@@ -71,7 +71,10 @@ explicitly instead of omitting the section: `applicable` is `false`, `ran` is
 supplement that could not run on `ua1` (for example it ran out of its share of
 the shared validation budget, see Caching below) is reported the same way
 except `applicable` stays `true` and `error` names why — `ran: false` must
-never be read as "no failures" in either case.
+never be read as "no failures" in either case. If the supplement profile
+itself cannot be read (for example a wrong `VERAPDF_UA1_SUPPLEMENT_PATH`), the
+standard verdict is still returned: `ua1` reports `applicable: true`,
+`ran: false` with the reason in `error`, and `ua2` stays not applicable.
 
 A `verapdf-validate` sidecar from before #124 never reports `supplement` at
 all: version 1 against it is unaffected, version 2 fails explicitly instead of
@@ -151,6 +154,14 @@ the supplement profile's content hash, also reported by `/version`, so editing
 `acessilia-ua1-supplement.xml` invalidates only version 2 cache entries, never
 version 1's. Validating the same PDF again returns the stored report;
 upgrading veraPDF, or editing the supplement, re-validates.
+
+A version 2 result whose supplement was applicable but did not run (a spent
+budget, a timeout, a veraPDF failure, an unreadable profile) is returned to the
+caller but not written to the execution cache: the next identical request runs
+the sidecar again instead of replaying the failure until the entry expires.
+Results whose supplement ran, and `ua2` results where it does not apply, are
+cached as before. Version 1 is unaffected: its result carries no supplement, so
+it keeps its caching behaviour.
 
 The sidecar's `VERAPDF_TIMEOUT_SECONDS` budget (240 s by default, see Build
 below) covers both veraPDF runs on `ua1`: the supplement starts only if time

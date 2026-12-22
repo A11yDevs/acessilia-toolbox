@@ -120,6 +120,7 @@ class VeraPdfProvider:
             version_verified=bool(reported_version),
             reported_components=dict(toolchain) if reported_version else {},
             configuration={"provider": self.descriptor.id, "profile": profile},
+            cache_write_allowed=not _supplement_did_not_run(document),
         )
 
     def _validate(
@@ -248,6 +249,21 @@ class VeraPdfProvider:
                 detail=f"{type(exc).__name__}: {exc}",
                 checked_at=checked_at,
             )
+
+
+def _supplement_did_not_run(document: Mapping[str, Any]) -> bool:
+    """Whether the result reports an applicable supplement that did not run.
+
+    Only version 2 carries ``supplement`` in its document, so version 1 never
+    opts out of the cache and keeps its published behaviour unchanged. On
+    ``ua2`` the supplement is not applicable, which is not a failure.
+    """
+    supplement = document.get("supplement")
+    return (
+        isinstance(supplement, Mapping)
+        and supplement.get("applicable") is True
+        and supplement.get("ran") is not True
+    )
 
 
 def _detail(response: httpx.Response) -> str:

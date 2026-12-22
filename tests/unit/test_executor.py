@@ -61,6 +61,7 @@ class StubProvider:
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         self.descriptor = descriptor
         self.calls: list[dict[str, Any]] = []
+        self.cache_write_allowed = True
 
     def execute(
         self,
@@ -89,6 +90,7 @@ class StubProvider:
             duration_ms=42,
             version="1.32-stub",
             configuration={"extractor": "stub"},
+            cache_write_allowed=self.cache_write_allowed,
         )
 
     def health(self) -> ProviderHealth:
@@ -297,6 +299,31 @@ class DictCache:
 
     def put(self, key, value):
         self.data[key] = value
+
+
+def test_result_can_opt_out_of_the_cache(executor, provider):
+    """A result that must not be stored still reaches the caller, without a key."""
+    executor._cache = DictCache()
+    provider.cache_write_allowed = False
+
+    first = run(executor)
+    second = run(executor)
+
+    assert first.provenance.cache_key is None
+    assert second.provenance.cache_key is None
+    assert second.provenance.cache_hit is False
+    assert len(provider.calls) == 2
+
+
+def test_result_is_cached_when_the_adapter_does_not_opt_out(executor, provider):
+    executor._cache = DictCache()
+
+    first = run(executor)
+    second = run(executor)
+
+    assert first.provenance.cache_key is not None
+    assert second.provenance.cache_hit is True
+    assert len(provider.calls) == 1
 
 
 def outage_store(tmp_path):

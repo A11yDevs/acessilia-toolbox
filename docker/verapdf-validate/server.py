@@ -93,11 +93,7 @@ def toolchain() -> dict[str, str]:
         verapdf = match.group(1) if match else ""
     except (OSError, subprocess.TimeoutExpired):
         verapdf = ""
-    try:
-        supplement = supplement_hash()
-    except OSError:
-        supplement = ""
-    return {"verapdf": verapdf, "supplement": supplement}
+    return {"verapdf": verapdf, "supplement": _supplement_identity()}
 
 
 @lru_cache(maxsize=1)
@@ -109,6 +105,18 @@ def supplement_hash() -> str:
     profile is a new cache entry rather than a stale reused verdict.
     """
     return "sha256:" + hashlib.sha256(SUPPLEMENT_PROFILE_PATH.read_bytes()).hexdigest()
+
+
+def _supplement_identity() -> str:
+    """The supplement profile hash, or ``""`` when the profile cannot be read.
+
+    An unreadable profile is a deployment misconfiguration: it must cost the
+    supplement, never the standard verdict, so no path may raise from here.
+    """
+    try:
+        return supplement_hash()
+    except OSError:
+        return ""
 
 
 @app.get("/health")
@@ -236,7 +244,7 @@ def _supplement_section(
     """
     return {
         "name": SUPPLEMENT_NAME,
-        "hash": supplement_hash(),
+        "hash": _supplement_identity(),
         "applicable": applicable,
         "ran": ran,
         "error": error,
@@ -286,6 +294,14 @@ def _run_supplement(pdf: Path, remaining_seconds: float) -> dict[str, Any]:
     A supplement failure never loses the standard result: every path here
     returns a report section instead of raising.
     """
+    try:
+        supplement_hash()
+    except OSError as exc:
+        return _supplement_section(
+            applicable=True,
+            ran=False,
+            error=f"cannot read the supplement profile: {exc}",
+        )
     if remaining_seconds < MIN_SUPPLEMENT_BUDGET_SECONDS:
         return _supplement_section(
             applicable=True,
