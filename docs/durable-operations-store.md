@@ -100,7 +100,9 @@ Each worker acquisition increments `ownership_generation` (fencing token) and re
   thread acquired, because the executor was never called; if the acquisition itself failed,
   its commit is unknown and nothing is released. An interruption with that evidence is
   retained as `409 operation_interrupted_before_execution`; `operation_outcome_uncertain`
-  stays for interruptions after the provider call may have started. Adapter
+  stays for interruptions after the provider call may have started. The former is terminal
+  and proves that no provider execution started, but it does not authorize an automatic
+  resubmission: repeating is the requester's decision, under a new operation identity. Adapter
   hooks run before that point (request validation, reported-version probes) may still
   contact a live endpoint; the evidence covers execution, not every provider request.
   A cancellation, timeout or error raised inside the provider call is never marked and
