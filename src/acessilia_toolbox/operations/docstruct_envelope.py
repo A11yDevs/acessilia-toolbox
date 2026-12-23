@@ -97,13 +97,15 @@ def _reject_constant(value: str) -> None:
 
 
 def parse_envelope(
-    payload: bytes, adapter: TypeAdapter[Any], label: str
+    payload: bytes, adapter: TypeAdapter[Any], label: str, *, max_bytes: int | None = None
 ) -> tuple[dict[str, Any], Any]:
-    """Decode and strictly validate a request; return it as received and as a DTO."""
-    if len(payload) > MAX_REQUEST_BYTES:
-        raise UploadTooLargeError(
-            f"{label} input exceeds {MAX_REQUEST_BYTES} bytes", max_bytes=MAX_REQUEST_BYTES
-        )
+    """Decode and strictly validate a request; return it as received and as a DTO.
+
+    ``max_bytes`` is the capability's own limit; ``MAX_REQUEST_BYTES`` when omitted.
+    """
+    limit = MAX_REQUEST_BYTES if max_bytes is None else max_bytes
+    if len(payload) > limit:
+        raise UploadTooLargeError(f"{label} input exceeds {limit} bytes", max_bytes=limit)
     try:
         raw = json.loads(
             payload.decode("utf-8"),

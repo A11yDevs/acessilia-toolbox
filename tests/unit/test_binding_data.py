@@ -134,6 +134,7 @@ EXPECTED_EXECUTION_FLAGS: dict[tuple[str, int], tuple[bool, bool, bool]] = {
     ("document.layout.analyze", 1): (True, True, True),
     ("document.ocr", 1): (False, True, True),
     ("document.ocr.page", 1): (False, True, True),
+    ("document.structure.arrange", 1): (True, True, True),
     ("document.structure.extract", 1): (True, True, True),
     ("document.structure.repair", 1): (True, True, True),
     ("document.table.normalize", 1): (True, True, True),

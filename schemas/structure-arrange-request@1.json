@@ -1,0 +1,475 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:a11y-devs:schema:structure-arrange-request:1.0.0",
+  "type": "object",
+  "$defs": {
+    "BoundingBox": {
+      "additionalProperties": false,
+      "properties": {
+        "left": {
+          "title": "Left",
+          "type": "number"
+        },
+        "top": {
+          "title": "Top",
+          "type": "number"
+        },
+        "right": {
+          "title": "Right",
+          "type": "number"
+        },
+        "bottom": {
+          "title": "Bottom",
+          "type": "number"
+        },
+        "coord_origin": {
+          "default": "UNKNOWN",
+          "enum": [
+            "TOPLEFT",
+            "BOTTOMLEFT",
+            "UNKNOWN"
+          ],
+          "title": "Coord Origin",
+          "type": "string"
+        }
+      },
+      "required": [
+        "left",
+        "top",
+        "right",
+        "bottom"
+      ],
+      "title": "BoundingBox",
+      "type": "object"
+    },
+    "PageDescriptor": {
+      "additionalProperties": false,
+      "properties": {
+        "page_number": {
+          "minimum": 1,
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "width": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Width"
+        },
+        "height": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Height"
+        },
+        "element_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Element Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "page_number"
+      ],
+      "title": "PageDescriptor",
+      "type": "object"
+    },
+    "PageEvidence": {
+      "additionalProperties": false,
+      "description": "One page of ``fusion_evidence``; ``stats.route`` carries the decision.",
+      "properties": {
+        "page_number": {
+          "minimum": 1,
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "stats": {
+          "additionalProperties": true,
+          "title": "Stats",
+          "type": "object"
+        }
+      },
+      "required": [
+        "page_number",
+        "stats"
+      ],
+      "title": "PageEvidence",
+      "type": "object"
+    },
+    "PageRoutingRequest": {
+      "additionalProperties": false,
+      "description": "The caller asks for routing; the evidence already names each page's provider.",
+      "properties": {
+        "secondary_provider": {
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+          "title": "Secondary Provider",
+          "type": "string"
+        },
+        "secondary": {
+          "$ref": "#/$defs/SourceStructure"
+        },
+        "page_evidence": {
+          "items": {
+            "$ref": "#/$defs/PageEvidence"
+          },
+          "maxLength": 2000,
+          "title": "Page Evidence",
+          "type": "array"
+        }
+      },
+      "required": [
+        "secondary_provider",
+        "secondary",
+        "page_evidence"
+      ],
+      "title": "PageRoutingRequest",
+      "type": "object"
+    },
+    "PresentationRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "visual_coverage": {
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Visual Coverage",
+          "type": "number"
+        },
+        "fold_figure_labels": {
+          "title": "Fold Figure Labels",
+          "type": "boolean"
+        },
+        "file_stem": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "File Stem",
+          "type": "string"
+        },
+        "texts": {
+          "$ref": "#/$defs/SlideTexts"
+        }
+      },
+      "required": [
+        "visual_coverage",
+        "fold_figure_labels",
+        "file_stem",
+        "texts"
+      ],
+      "title": "PresentationRequest",
+      "type": "object"
+    },
+    "Provenance": {
+      "additionalProperties": false,
+      "properties": {
+        "page_number": {
+          "minimum": 1,
+          "title": "Page Number",
+          "type": "integer"
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoundingBox"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "char_start": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Char Start"
+        },
+        "char_end": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Char End"
+        }
+      },
+      "required": [
+        "page_number"
+      ],
+      "title": "Provenance",
+      "type": "object"
+    },
+    "SlideTexts": {
+      "additionalProperties": false,
+      "description": "Slide headings, already translated by the caller.",
+      "properties": {
+        "heading": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Heading",
+          "type": "string"
+        },
+        "heading_with_title": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Heading With Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "heading",
+        "heading_with_title"
+      ],
+      "title": "SlideTexts",
+      "type": "object"
+    },
+    "SourceElement": {
+      "additionalProperties": false,
+      "description": "An extracted element; its id may still be missing or empty.",
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "type": {
+          "enum": [
+            "title",
+            "heading",
+            "paragraph",
+            "list_item",
+            "table",
+            "picture",
+            "formula",
+            "code",
+            "caption",
+            "footnote",
+            "page_header",
+            "page_footer",
+            "checkbox",
+            "key_value",
+            "form",
+            "group",
+            "unknown"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "raw_label": {
+          "minLength": 1,
+          "title": "Raw Label",
+          "type": "string"
+        },
+        "reading_order": {
+          "minimum": 1,
+          "title": "Reading Order",
+          "type": "integer"
+        },
+        "hierarchy_level": {
+          "minimum": 0,
+          "title": "Hierarchy Level",
+          "type": "integer"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text"
+        },
+        "source_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Ref"
+        },
+        "parent_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parent Ref"
+        },
+        "parent_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parent Id"
+        },
+        "page_number": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page Number"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confidence"
+        },
+        "provenance": {
+          "items": {
+            "$ref": "#/$defs/Provenance"
+          },
+          "title": "Provenance",
+          "type": "array"
+        },
+        "metadata": {
+          "additionalProperties": true,
+          "title": "Metadata",
+          "type": "object"
+        }
+      },
+      "required": [
+        "type",
+        "raw_label",
+        "reading_order",
+        "hierarchy_level"
+      ],
+      "title": "SourceElement",
+      "type": "object"
+    },
+    "SourceStructure": {
+      "additionalProperties": false,
+      "properties": {
+        "pages": {
+          "items": {
+            "$ref": "#/$defs/PageDescriptor"
+          },
+          "maxLength": 2000,
+          "title": "Pages",
+          "type": "array"
+        },
+        "elements": {
+          "items": {
+            "$ref": "#/$defs/SourceElement"
+          },
+          "maxLength": 20000,
+          "title": "Elements",
+          "type": "array"
+        }
+      },
+      "required": [
+        "pages",
+        "elements"
+      ],
+      "title": "SourceStructure",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "contract": {
+      "const": "structure-arrange@1",
+      "title": "Contract",
+      "type": "string"
+    },
+    "structure": {
+      "$ref": "#/$defs/SourceStructure"
+    },
+    "page_routing": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PageRoutingRequest"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "refine_reading_order": {
+      "title": "Refine Reading Order",
+      "type": "boolean"
+    },
+    "presentation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PresentationRequest"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "contract",
+    "structure",
+    "page_routing",
+    "refine_reading_order",
+    "presentation"
+  ],
+  "title": "StructureArrangeRequest"
+}

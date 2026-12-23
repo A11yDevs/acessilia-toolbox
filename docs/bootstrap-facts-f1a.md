@@ -12,6 +12,10 @@ MCP, provider, capability, executor, extraction parameter or public output schem
 is registered or changed. A separate authorized integration and activation is
 required. This increment does not complete F1a or retire Core's existing paths.
 
+Its reading-order and heading-gap steps are also used by the public
+[`document.structure.arrange@1`](structure-arrange.md), which runs routing, slide
+structure and facts in one call. This private composition remains unpublished.
+
 ## Ownership and execution boundary
 
 The composition calls the unchanged, hash-pinned Docstruct library locally. It was
