@@ -419,6 +419,16 @@ def test_limits(monkeypatch: pytest.MonkeyPatch) -> None:
         execute(body)
 
 
+def test_elements_without_a_page_do_not_count_towards_a_slide(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loose = [element(f"loose-{i}", page=None, order=i + 2) for i in range(3)]
+    body = request(structure(element("a"), *loose), presentation=presentation())
+    monkeypatch.setattr(structure_arrange, "MAX_SLIDE_ELEMENTS", 1)
+
+    assert ids(run(body))[-3:] == ["loose-0", "loose-1", "loose-2"]
+
+
 def test_an_inserted_id_the_document_already_uses_is_refused() -> None:
     source = structure(element("element-slide-deck-title"))
 

@@ -378,7 +378,9 @@ def arrange_structure(
         sync_page_element_ids(pages, elements)
         check_deadline()
     if request.presentation is not None:
-        by_slide = Counter(element.page_number for element in elements)
+        slides = {page.page_number for page in pages}
+        # Elements without a page belong to no slide and are kept as they are.
+        by_slide = Counter(e.page_number for e in elements if e.page_number in slides)
         if max(by_slide.values(), default=0) > MAX_SLIDE_ELEMENTS:
             raise InvalidInputError(
                 f"a slide exceeds {MAX_SLIDE_ELEMENTS} elements", reason="slide_too_large"
