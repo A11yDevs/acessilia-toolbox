@@ -82,7 +82,7 @@ providers:
   - image/jpeg
   - image/tiff
 - id: pp-formulanet
-  version: '1.0'
+  version: '0.1'
   transport: http
   endpoint: ${PP_FORMULANET_URL:-http://pp-formulanet:5010}
   health_path: /health

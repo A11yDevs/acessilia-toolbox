@@ -22,8 +22,8 @@ here.
 ## Request
 
 Send the image to `POST /v1/capabilities/math.recognize:execute` with
-`provider=rapid-latex-ocr` and `version=2`. Pin `version`: a call without it
-resolves to the highest published version, which is now `2`, and a client
+`provider=rapid-latex-ocr` or `provider=pp-formulanet`, and `version=2`. Pin
+`version`: a call without it resolves to the highest published version, which is now `2`, and a client
 written against `artifact/latex@1` must keep asking for `version=1` (the Core
 SDK always sends the contract version it was compiled against). The image
 travels **by reference**: pass the `artifact_id` of a stored artifact,
@@ -115,7 +115,7 @@ An empty or missing LaTeX **without** that statement is invalid provider output
 provider that could not read a formula and a region that holds none are
 different results, and nothing here decides between them by guessing.
 
-### Known limitation: the shipped sidecar does not state absence
+### Known limitation: the shipped sidecars do not state absence
 
 The `rapid-latex-ocr` sidecar in this repository
 ([`docker/math-ocr/server.py`](../docker/math-ocr/server.py)) answers `/predict`
@@ -129,6 +129,12 @@ Consequently, in a deployment using that sidecar:
   `502 provider_output_invalid`;
 - `legitimate_absence` is unreachable, so Toolbox #118 stays materially open
   even though the contract publishes the outcome.
+
+The `pp-formulanet` sidecar
+([`docker/pp-formulanet/server.py`](../docker/pp-formulanet/server.py)) does not
+state absence either. It answers `422 no_formula_recognized` when its model
+returns no LaTeX, which has the same ambiguity, so the Toolbox reports
+`502 provider_execution_failed` and never a `legitimate_absence`.
 
 This publication deliberately does **not** guess: it maps only an explicit
 provider statement and never treats an empty reading as absence. Closing the
@@ -153,17 +159,32 @@ never `499`.
 
 ## Provider and cache identity
 
-This version is bound to `rapid-latex-ocr`, whose descriptor version stays
-`0.1` and whose timeout is `60` seconds, the same number as the version's
-timeout hint. Version 1 keeps its three providers
+This version is bound to two providers, both with descriptor version `0.1`:
+
+- `rapid-latex-ocr`, whose timeout is `60` seconds, the same number as the
+  version's timeout hint.
+- `pp-formulanet`, whose timeout is `300` seconds, above the hint: it is a
+  heavier model on CPU.
+
+**Choose the client timeout by provider, not from the hint.**
+`timeout_hint_seconds` is one number per capability version, and `60` does not
+cover every provider bound here. Wait longer than the selected provider's
+`timeout_seconds` in the deployment's provider configuration, with a margin:
+above `60` seconds for `rapid-latex-ocr` and above `300` for `pp-formulanet` as
+shipped. The API does not publish that number, so the client's operator sets
+it. A client that gives up earlier can abandon a valid execution.
+
+`pp-formulanet` was added after the first publication, which bound
+`rapid-latex-ocr` alone (#312), so that both can be compared under one contract
+(A11yDevs/acessilia#1068). That addition changes no default.
+
+Version 1 keeps its three providers
 (`rapid-latex-ocr`, `docling-math`, `pp-formulanet`) and its own selection
 unchanged. The provider registry's flat `capabilities` list is registration,
 not selection policy, so a caller names the provider for this version
-explicitly. The providers version 2 does not bind refuse it loudly instead of
-returning a reading that does not fulfil the contract: `docling-math` answers a
-page of formulas rather than a region, and `pp-formulanet` shares the
-`rapid-latex-ocr` transport and so inherits its code, which is exactly why it
-must not inherit an unbound version — both answer `502
+explicitly. `docling-math`, which version 2 does not bind, refuses it loudly
+instead of returning a reading that does not fulfil the contract: it answers a
+page of formulas rather than a region, so it returns `502
 provider_execution_failed` naming the provider and the version.
 
 The cache key binds the effective input, the parameters, the provider version,

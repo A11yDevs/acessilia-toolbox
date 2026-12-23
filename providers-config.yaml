@@ -89,7 +89,7 @@ providers:
   # accurate than rapid-latex-ocr on matrices and vector notation; heavier to
   # start (the Paddle runtime loads the weights into memory).
   - id: pp-formulanet
-    version: "1.0"
+    version: "0.1"
     transport: http
     endpoint: ${PP_FORMULANET_URL:-http://pp-formulanet:5010}
     health_path: /health
