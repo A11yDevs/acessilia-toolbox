@@ -333,6 +333,15 @@ providers:
     media_types:
       - application/json
 
+  - id: docstruct-arrange
+    version: "1.0.0"
+    transport: in_process
+    timeout_seconds: 30
+    capabilities:
+      - document.structure.arrange
+    media_types:
+      - application/json
+
   - id: docstruct-visual
     version: "1.0.0"
     transport: in_process

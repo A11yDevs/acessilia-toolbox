@@ -69,6 +69,10 @@ class DocstructEnvelopeProvider:
     #: The capability versions whose request this adapter validates before the cache.
     pre_cache_validated: ClassVar[frozenset[tuple[str, int]]]
 
+    def max_request_bytes(self) -> int | None:
+        """The capability's own byte limit, or ``None`` for the shared one."""
+        return None
+
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         require_implemented_version(descriptor, self.implemented_version)
         self.descriptor = descriptor
@@ -136,7 +140,9 @@ class DocstructEnvelopeProvider:
         if parameters:
             raise InvalidInputError(f"{self.label} accepts no execution parameters")
 
-        raw, request = parse_envelope(payload, adapter, self.label)
+        raw, request = parse_envelope(
+            payload, adapter, self.label, max_bytes=self.max_request_bytes()
+        )
         return ValidatedRequest(
             capability_id,
             capability_version,
@@ -181,11 +187,11 @@ class DocstructEnvelopeProvider:
             version=reported["provider"],
             version_verified=True,
             reported_components={k: v for k, v in reported.items() if k != "provider"},
-            configuration={
-                "capability": request.capability_id,
-                "operation": envelope.request.operation,
-            },
+            configuration=self.configuration(request.capability_id, envelope.request),
         )
+
+    def configuration(self, capability_id: str, request: Any) -> dict[str, Any]:
+        return {"capability": capability_id, "operation": request.operation}
 
     def reported_versions(self) -> dict[str, str]:
         return {

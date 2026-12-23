@@ -150,11 +150,40 @@ def _validate_structure(
     return pages, elements
 
 
-def _box(element: ManifestElement) -> OrientedBox | None:
+def element_box(element: ManifestElement) -> OrientedBox | None:
+    """The element's first provenance box, with its origin."""
     if not element.provenance or element.provenance[0].bbox is None:
         return None
     box = element.provenance[0].bbox
     return OrientedBox(box.left, box.top, box.right, box.bottom, box.coord_origin)
+
+
+def refined_order(elements: list[ManifestElement]) -> list[str]:
+    """Every element id, as Docstruct reads the pages."""
+    items = [
+        ReadingItem(
+            e.id, e.page_number, reading_role(e.type, e.raw_label), element_box(e), e.reading_order
+        )
+        for e in elements
+    ]
+    return cast(list[str], order_reading_items(items)) if items else []
+
+
+def heading_gap_facts(elements: list[ManifestElement]) -> list[dict[str, Any]]:
+    """The headings, in reading order, whose level breaks the hierarchy."""
+    headings = [
+        (e.id, 1 if e.type == "title" else e.hierarchy_level)
+        for e in sorted(elements, key=lambda e: e.reading_order)
+        if e.type in {"title", "heading"}
+    ]
+    return [
+        {
+            "element_id": headings[g.index][0],
+            "previous_level": g.previous_level,
+            "current_level": g.current_level,
+        }
+        for g in find_heading_gaps([level for _, level in headings])
+    ]
 
 
 def _key(request: BootstrapRequest, versions: dict[str, str]) -> str:
@@ -192,21 +221,7 @@ def compose_bootstrap_facts(
     if check_cancelled is not None:
         check_cancelled()
     if request.refine_reading_order and elements:
-        order = cast(
-            list[str],
-            order_reading_items(
-                [
-                    ReadingItem(
-                        e.id,
-                        e.page_number,
-                        reading_role(e.type, e.raw_label),
-                        _box(e),
-                        e.reading_order,
-                    )
-                    for e in elements
-                ]
-            ),
-        )
+        order = refined_order(elements)
         by_id = {e["id"]: e for e in structure["elements"]}
         structure["elements"] = [by_id[key] for key in order]
         ids_by_page: dict[int, list[str]] = {}
@@ -221,19 +236,7 @@ def compose_bootstrap_facts(
             "algorithm_version": f"docstruct-{versions['docstruct']}",
         }
     _, elements = _validate_structure(structure)
-    headings = [
-        (e.id, 1 if e.type == "title" else e.hierarchy_level)
-        for e in sorted(elements, key=lambda e: e.reading_order)
-        if e.type in {"title", "heading"}
-    ]
-    facts["heading_gaps"] = [
-        {
-            "element_id": headings[g.index][0],
-            "previous_level": g.previous_level,
-            "current_level": g.current_level,
-        }
-        for g in find_heading_gaps([level for _, level in headings])
-    ]
+    facts["heading_gaps"] = heading_gap_facts(elements)
     if check_cancelled is not None:
         check_cancelled()
     result = encode(

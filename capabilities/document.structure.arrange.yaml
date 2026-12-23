@@ -1,0 +1,38 @@
+id: document.structure.arrange
+version: 1
+description: >-
+  Arrange an extracted document structure in one deterministic call, without
+  any model: route pages between two providers when requested, give every
+  element a usable id, split equation numbers from formulas, split elements
+  read across slides, refine the reading order when requested, structure a
+  presentation slide by slide, and report the reading order and heading gaps of
+  the final result. The caller chooses the options, provides the localized
+  slide texts and owns every observation, obligation and goal derived from the
+  result (A11yDevs/acessilia#804).
+
+input:
+  schema: artifact/structure-arrange-request@1
+  media_types:
+    - application/json
+
+output:
+  schema: artifact/structure-arrange-result@1
+  media_types:
+    - application/json
+
+execution:
+  deterministic: true
+  idempotent: true
+  cacheable: true
+  timeout_hint_seconds: 30
+  pre_cache_validation: true
+
+semantics:
+  requires:
+    - structured
+  produces:
+    - structure_arranged
+
+providers:
+  - id: docstruct-arrange
+    version: "1.0.0+"

@@ -21,6 +21,7 @@ from acessilia_toolbox.providers import (
     DoclingMathProvider,
     DoclingOcrProvider,
     DoclingProvider,
+    DocstructArrangeProvider,
     DocstructFusionProvider,
     DocstructMathProvider,
     DocstructRepetitionProvider,
@@ -76,6 +77,7 @@ STREAMING: tuple[Callable[[ProviderDescriptor], StreamingProviderAdapter], ...] 
     VeraPdfProvider,
 )
 BYTE_ONLY: tuple[Callable[[ProviderDescriptor], ProviderAdapter], ...] = (
+    DocstructArrangeProvider,
     DocstructFusionProvider,
     DocstructMathProvider,
     DocstructRepetitionProvider,

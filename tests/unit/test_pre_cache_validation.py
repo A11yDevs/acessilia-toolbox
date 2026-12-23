@@ -22,6 +22,7 @@ from tests.fixtures.docstruct_envelope import payload as envelope_payload
 from tests.fixtures.docstruct_envelope import sample as envelope_sample
 from tests.unit import test_fusion_candidate_capability as candidate_cases
 from tests.unit import test_fusion_compare as compare_cases
+from tests.unit import test_structure_arrange as arrange_cases
 from tests.unit import test_text_normalization as normalize_cases
 from tests.unit import test_text_repetition_guard as repetition_cases
 from tests.unit import test_unicode_repair as unicode_cases
@@ -46,7 +47,11 @@ from acessilia_toolbox.core.provider import (
     ProviderRegistry,
     ValidatedRequest,
 )
-from acessilia_toolbox.operations import docstruct_envelope, fusion_candidate
+from acessilia_toolbox.operations import (
+    docstruct_envelope,
+    fusion_candidate,
+    structure_arrange,
+)
 from acessilia_toolbox.providers import (
     ADAPTERS,
     create_adapter,
@@ -67,6 +72,7 @@ COMPARE = "document.fusion.compare"
 CANDIDATE = "document.fusion.candidate"
 TABLES = "document.table.normalize"
 VISUAL = "document.visual.context"
+ARRANGE = "document.structure.arrange"
 
 
 class MemoryCache:
@@ -176,6 +182,15 @@ CASES = [
         VISUAL,
         lambda: envelope_payload(envelope_sample("analyze_ownership")),
         _shrink(docstruct_envelope, "MAX_REQUEST_BYTES"),
+        UploadTooLargeError,
+        413,
+    ),
+    Case(
+        ARRANGE,
+        lambda: envelope_payload(
+            arrange_cases.request(arrange_cases.structure(arrange_cases.element("a")))
+        ),
+        _shrink(structure_arrange, "MAX_REQUEST_BYTES"),
         UploadTooLargeError,
         413,
     ),
@@ -342,6 +357,7 @@ VALIDATED_BEFORE_THE_CACHE = {
         CANDIDATE,
         COMPARE,
         STRUCTURE,
+        ARRANGE,
         REPETITION,
         NORMALIZE,
         UNICODE,

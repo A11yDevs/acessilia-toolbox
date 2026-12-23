@@ -126,6 +126,7 @@ FIXED_PROVIDERS: list[tuple[str, str, str]] = [
     ("homr", "0.1.0", "0.1"),
     ("docstruct-fusion", "1.1.0", "1.1"),
     ("docstruct-structure", "1.0.0", "1.0"),
+    ("docstruct-arrange", "1.0.0", "1.0"),
     ("docstruct-visual", "1.0.0", "1.0"),
     ("docstruct-tables", "1.0.0", "1.0"),
 ]
