@@ -22,7 +22,9 @@ description: >-
   artifact/latex@1 result unchanged. A caller selects the provider explicitly
   for this version, and docling-math, which version 2 does not bind, refuses it
   with a 502 provider_execution_failed instead of serving a reading that does
-  not fulfil it. Errors reuse the published taxonomy: invalid input 400,
+  not fulfil it. The timeout hint does not cover every provider: a client waits
+  longer than the configured timeout of the provider it selects, 300 seconds
+  for pp-formulanet as shipped. Errors reuse the published taxonomy: invalid input 400,
   unsupported media type 415, invalid provider output 502, provider unavailable 503, and
   cancellation 409 operation_cancelled, which is terminal.
 

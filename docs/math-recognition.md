@@ -164,7 +164,15 @@ This version is bound to two providers, both with descriptor version `0.1`:
 - `rapid-latex-ocr`, whose timeout is `60` seconds, the same number as the
   version's timeout hint.
 - `pp-formulanet`, whose timeout is `300` seconds, above the hint: it is a
-  heavier model on CPU, so a caller that selects it allows for the longer wait.
+  heavier model on CPU.
+
+**Choose the client timeout by provider, not from the hint.**
+`timeout_hint_seconds` is one number per capability version, and `60` does not
+cover every provider bound here. Wait longer than the selected provider's
+`timeout_seconds` in the deployment's provider configuration, with a margin:
+above `60` seconds for `rapid-latex-ocr` and above `300` for `pp-formulanet` as
+shipped. The API does not publish that number, so the client's operator sets
+it. A client that gives up earlier can abandon a valid execution.
 
 `pp-formulanet` was added after the first publication, which bound
 `rapid-latex-ocr` alone (#312), so that both can be compared under one contract
