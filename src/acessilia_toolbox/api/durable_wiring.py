@@ -40,6 +40,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING, Any, BinaryIO
 
 from acessilia_toolbox.api.blocking import drain_task, run_blocking
@@ -239,6 +240,43 @@ async def _await_durable_terminal(
                 terminal=False,
             )
         await asyncio.sleep(poll_interval_s)
+
+
+async def acquire_attempt(
+    durable: DurableOperationStore, acquire: Callable[[], AcquiredWork | None]
+) -> AcquiredWork | None:
+    """Run ``acquire`` in a thread without losing an attempt its task cannot receive.
+
+    ``run_blocking`` joins the thread before it raises the interruption, but the
+    work the thread acquired never reaches the caller. No other owner knows that
+    attempt, so it is ended here, before the interruption propagates: the
+    executor was never called. If ``acquire`` itself raised, its commit is
+    unknown and nothing is released.
+    """
+    acquired: AcquiredWork | None = None
+
+    def capture() -> AcquiredWork | None:
+        nonlocal acquired
+        acquired = acquire()
+        return acquired
+
+    try:
+        return await run_blocking(capture)
+    except BaseException as exc:
+        if acquired is not None:
+            try:
+                await _complete_failed(durable, acquired, exc)
+            finally:
+                await run_blocking(
+                    durable.confirm_attempt_terminated,
+                    attempt_id=acquired.attempt_id,
+                    evidence_kind="provider_not_entered",
+                    evidence_detail=(
+                        "owner task interrupted during acquisition; "
+                        "the executor was never called"
+                    ),
+                )
+        raise
 
 
 async def run_and_complete(
@@ -476,14 +514,14 @@ async def admit_and_run(
         )
     slot_held = True
     try:
-        acquired = await run_blocking(
+        acquired = await acquire_attempt(durable, partial(
             durable.acquire,
             operation_id=operation_id,
             task_id=task_id,
             worker_id=f"reqw-{uuid.uuid4().hex[:12]}",
             max_physical_concurrency=max_physical_concurrency,
             expected_authority_id=expected_authority_id,
-        )
+        ))
         if acquired is None:
             slots.release()
             slot_held = False
