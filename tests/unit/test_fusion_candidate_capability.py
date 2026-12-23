@@ -734,8 +734,8 @@ def test_publishing_the_992_guard_bumps_pin_and_revision_and_drops_the_old_cache
     from acessilia_toolbox.providers import docstruct_fusion
 
     assert fcand.REVISION == "fusion-candidate/1.0.1"
-    assert fcand.DOCSTRUCT_VERSION == "0.6.3"
-    assert DocstructFusionProvider(descriptor()).versions()["docstruct"] == "0.6.3"
+    assert fcand.DOCSTRUCT_VERSION == "0.6.4"
+    assert DocstructFusionProvider(descriptor()).versions()["docstruct"] == "0.6.4"
 
     case = next(c for c in POSITIVE if c["name"] == "dual-two-page-auto-pick")
     payload = payload_for(case)
@@ -761,4 +761,46 @@ def test_publishing_the_992_guard_bumps_pin_and_revision_and_drops_the_old_cache
     assert current.provenance.cache_hit is False
     assert current.provenance.cache_key != warmed.provenance.cache_key
     assert current.provenance.model_versions["composition"] == "fusion-candidate/1.0.1"
-    assert current.provenance.model_versions["docstruct"] == "0.6.3"
+    assert current.provenance.model_versions["docstruct"] == "0.6.4"
+
+
+def test_the_docstruct_version_alone_separates_the_cache(monkeypatch):
+    """0.6.3 to 0.6.4 keeps the composition revision: only the Docstruct version moves."""
+    from tests.unit.test_executor import DictCache
+
+    from acessilia_toolbox.providers import docstruct_fusion
+
+    payload = payload_for(next(c for c in POSITIVE if c["name"] == "dual-two-page-auto-pick"))
+    runtime = executor(cache=DictCache())
+
+    def execute():
+        return runtime.execute(
+            CAPABILITY, payload, filename="fusion.json", media_type="application/json"
+        )
+
+    with monkeypatch.context() as old:
+        old.setattr(fcand, "DOCSTRUCT_VERSION", "0.6.3")
+        old.setattr(docstruct_fusion, "DOCSTRUCT_VERSION", "0.6.3")
+        old.setattr(fcand, "version", lambda _: "0.6.3")
+        previous = execute()
+        assert execute().provenance.cache_hit is True
+
+    current, repeated = execute(), execute()
+    assert current.provenance.cache_hit is False
+    assert repeated.provenance.cache_hit is True
+    assert current.document["binding"]["versions"]["docstruct"] == fcand.DOCSTRUCT_VERSION
+    changed = {
+        name
+        for name, value in current.provenance.model_versions.items()
+        if previous.provenance.model_versions[name] != value
+    }
+    assert changed == {"docstruct"}
+
+    # A rollback finds its own entry again, never the newer one.
+    with monkeypatch.context() as old:
+        old.setattr(fcand, "DOCSTRUCT_VERSION", "0.6.3")
+        old.setattr(docstruct_fusion, "DOCSTRUCT_VERSION", "0.6.3")
+        old.setattr(fcand, "version", lambda _: "0.6.3")
+        rolled_back = execute()
+    assert rolled_back.provenance.cache_hit is True
+    assert rolled_back.document == previous.document
