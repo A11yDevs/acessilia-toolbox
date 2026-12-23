@@ -13,6 +13,7 @@ from acessilia_toolbox.providers.docling_chem import DoclingChemProvider
 from acessilia_toolbox.providers.docling_layout import DoclingLayoutProvider
 from acessilia_toolbox.providers.docling_math import DoclingMathProvider
 from acessilia_toolbox.providers.docling_ocr import DoclingOcrProvider
+from acessilia_toolbox.providers.docstruct_export import DocstructExportProvider
 from acessilia_toolbox.providers.docstruct_fusion import DocstructFusionProvider
 from acessilia_toolbox.providers.docstruct_math import DocstructMathProvider
 from acessilia_toolbox.providers.docstruct_structure import DocstructStructureProvider
@@ -92,6 +93,7 @@ ADAPTERS: dict[str, Callable[[ProviderDescriptor], ProviderAdapter]] = {
     "docling-layout": DoclingLayoutProvider,
     "docling-math": DoclingMathProvider,
     "docling-ocr": DoclingOcrProvider,
+    "docstruct-export": DocstructExportProvider,
     "docstruct-fusion": DocstructFusionProvider,
     "docstruct-math": DocstructMathProvider,
     "docstruct-repetition": DocstructRepetitionProvider,
@@ -144,6 +146,7 @@ __all__ = [
     "DoclingMathProvider",
     "DoclingOcrProvider",
     "DoclingProvider",
+    "DocstructExportProvider",
     "DocstructFusionProvider",
     "DocstructMathProvider",
     "DocstructRepetitionProvider",

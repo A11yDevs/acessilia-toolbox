@@ -1,0 +1,40 @@
+id: document.export.canonical
+version: 1
+description: >-
+  Validate a complete canonical document and render it as TXT or HTML. The
+  document is normalized, audited, checked against the Docstruct schema and
+  filtered by the profile the caller authorized before anything is rendered; a
+  refused document produces no file. The caller can localize the labels the HTML
+  page adds. The rendered file and the receipt that binds it to the source
+  document, revision, digest and profile are stored as artifacts, and the result
+  carries only their references. The request schema also describes docx and
+  pdf_ua, which this version refuses with ``invalid_input``.
+
+input:
+  schema: artifact/canonical-export-request@1
+  media_types:
+    - application/json
+
+output:
+  schema: artifact/canonical-export-result@1
+  media_types:
+    - text/plain
+    - text/html
+  by_reference: true
+
+execution:
+  deterministic: true
+  idempotent: true
+  cacheable: true
+  timeout_hint_seconds: 60
+  pre_cache_validation: true
+
+semantics:
+  requires:
+    - document_structured
+  produces:
+    - canonical_document_exported
+
+providers:
+  - id: docstruct-export
+    version: "1.0.0+"

@@ -125,6 +125,7 @@ EXPECTED_EXECUTION_FLAGS: dict[tuple[str, int], tuple[bool, bool, bool]] = {
     ("dataset.sync", 1): (False, True, False),
     ("document.adjudicate.page", 1): (False, True, True),
     ("document.adjudicate.region", 1): (False, True, True),
+    ("document.export.canonical", 1): (True, True, True),
     ("document.export.docx", 1): (True, True, True),
     ("document.export.pdf_ua", 1): (True, True, True),
     ("document.math.mark_inline", 1): (True, True, True),
