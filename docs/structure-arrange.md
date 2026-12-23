@@ -62,10 +62,11 @@ structured-document model, and an element's `id` may be missing, `null` or empty
 - `visual_coverage` and `fold_figure_labels` are the caller's options and have no
   default here. The other slide thresholds are part of the composition.
 - `file_stem` is the file name without its extension. It titles the deck when
-  the first slide has no title.
+  the first slide has no title, so an empty or blank value is refused.
 - `texts` are already translated. Only `{number}`, `{total}` and `{title}` are
-  accepted, each at most once and without conversion or format specification;
-  `heading_with_title` must carry `{title}`.
+  accepted, each at most once and without conversion or format specification.
+  Both must carry `{number}`, so that no two slides get the same heading, and
+  `heading_with_title` must also carry `{title}`.
 
 ## Result
 

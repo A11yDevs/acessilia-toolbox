@@ -156,6 +156,8 @@
         },
         "file_stem": {
           "maxLength": 1024,
+          "minLength": 1,
+          "pattern": "\\S",
           "title": "File Stem",
           "type": "string"
         },

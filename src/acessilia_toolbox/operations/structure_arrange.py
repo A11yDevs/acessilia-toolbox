@@ -101,6 +101,9 @@ def _bounded_depth(value: object) -> object:
 def _template(*allowed: str) -> AfterValidator:
     """A text whose only replacement fields are ``allowed``, each at most once.
 
+    ``{number}`` is required, so no two slides get the same heading, and so is
+    ``{title}`` where it is allowed.
+
     The text is formatted with ``str.format``, so attribute access, conversions
     and format specifications are refused.
     """
@@ -115,10 +118,10 @@ def _template(*allowed: str) -> AfterValidator:
             fields.append(name)
         if len(fields) != len(set(fields)):
             raise ValueError("repeated replacement field")
+        if "number" not in fields:
+            raise ValueError("the template must carry the slide number")
         if "title" in allowed and "title" not in fields:
             raise ValueError("the template must carry the title")
-        if not value.strip():
-            raise ValueError("blank template")
         return value
 
     return AfterValidator(check)
@@ -187,8 +190,9 @@ class PresentationRequest(EnvelopeDTO):
     visual_coverage: float = Field(gt=0, le=1)
     #: Whether labels on and around a picture are folded into it.
     fold_figure_labels: bool
-    #: The file name without its extension: the deck's title when slide 1 has none.
-    file_stem: str = Field(max_length=MAX_FALLBACK_TITLE_LENGTH)
+    #: The file name without its extension: the deck's title when slide 1 has none,
+    #: so it cannot be blank.
+    file_stem: str = Field(min_length=1, max_length=MAX_FALLBACK_TITLE_LENGTH, pattern=r"\S")
     texts: SlideTexts
 
 

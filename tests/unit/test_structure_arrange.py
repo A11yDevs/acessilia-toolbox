@@ -362,7 +362,12 @@ WITH_TITLE = ("presentation", "texts", "heading_with_title")
         _set(("refine_reading_order",), 1),
         _set(("presentation", "visual_coverage"), 0),
         _set(("presentation", "visual_coverage"), 1.5),
+        _set(("presentation", "file_stem"), ""),
+        _set(("presentation", "file_stem"), " \t\n"),
         _set(HEADING, " "),
+        _set(HEADING, "Slide"),
+        _set(HEADING, "Slide of {total}"),
+        _set(HEADING, "Slide {{number}}"),
         _set(HEADING, "{number} {title}"),
         _set(HEADING, "{number.real}"),
         _set(HEADING, "{number!r}"),
@@ -371,6 +376,8 @@ WITH_TITLE = ("presentation", "texts", "heading_with_title")
         _set(HEADING, "{"),
         _set(HEADING, "{}"),
         _set(WITH_TITLE, "Slide {number}"),
+        _set(WITH_TITLE, "{title}"),
+        _set(WITH_TITLE, "Slide of {total}: {title}"),
     ],
 )
 def test_an_invalid_request_is_refused(change: Callable[[dict[str, Any]], None]) -> None:
@@ -381,6 +388,19 @@ def test_an_invalid_request_is_refused(change: Callable[[dict[str, Any]], None])
     with pytest.raises(InvalidInputError) as refused:
         execute(body)
     assert refused.value.http_status == 400
+
+
+def test_untitled_slides_get_a_titled_deck_and_distinct_headings() -> None:
+    source = structure(*(element(f"t{page}", order=page, page=page) for page in (1, 2, 3)), pages=3)
+    elements = run(request(source, presentation=presentation()))["document"]["elements"]
+
+    headings = [(e["hierarchy_level"], e["text"]) for e in elements if e["type"] != "paragraph"]
+    assert headings == [
+        (1, "aula"),
+        (2, "Slide 1 de 3"),
+        (2, "Slide 2 de 3"),
+        (2, "Slide 3 de 3"),
+    ]
 
 
 @pytest.mark.parametrize(
