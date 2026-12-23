@@ -171,8 +171,9 @@ This version is bound to two providers, both with descriptor version `0.1`:
 cover every provider bound here. Wait longer than the selected provider's
 `timeout_seconds` in the deployment's provider configuration, with a margin:
 above `60` seconds for `rapid-latex-ocr` and above `300` for `pp-formulanet` as
-shipped. The API does not publish that number, so the client's operator sets
-it. A client that gives up earlier can abandon a valid execution.
+shipped. `GET /v1/providers` publishes each registered provider's
+`timeout_seconds`. A client that gives up earlier can abandon a valid
+execution.
 
 `pp-formulanet` was added after the first publication, which bound
 `rapid-latex-ocr` alone (#312), so that both can be compared under one contract
