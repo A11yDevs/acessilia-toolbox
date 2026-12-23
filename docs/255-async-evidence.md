@@ -62,11 +62,11 @@ calls the provider or resolves today's defaults. Damaged/missing storage does no
 authorize re-execution. Started artifact writes may remain after cancellation;
 the conditional terminal decision withholds success, as required by ADR-0035.
 Exceptions do not prove upstream termination. A successful provider return is
-physical-stop evidence even if subsequent result storage fails; other uncertain
-attempts require independent evidence/reconciliation. A failure proven to happen
-*before* provider entry (input preparation, sealed-binding drift, or a pre-entry
-cancellation checkpoint) is different: the executor marks it and the dispatcher
-confirms `provider_not_entered`, releasing the physical slot instead of stalling
+physical-stop evidence even if a later cancellation checkpoint, output validation,
+version check or storage write fails; other uncertain attempts require independent
+evidence/reconciliation. A failure proven to happen *before* provider entry (input
+preparation, sealed-binding drift, or a pre-entry cancellation checkpoint) is
+different: the executor records it on the attempt and the dispatcher confirms `provider_not_entered`, releasing the physical slot instead of stalling
 acquisition permanently. This proves that no execution call started, not that no
 request reached the provider: pre-entry adapter hooks (request validation,
 reported-version probes) may contact a live endpoint. A cancellation, timeout or error raised

@@ -37,6 +37,7 @@ from acessilia_toolbox.core.operations import (
     CancellableOperation,
     ensure_not_cancelled,
     mark_provider_not_entered,
+    mark_provider_returned,
 )
 from acessilia_toolbox.core.output_validation import OutputValidator
 from acessilia_toolbox.core.pre_cache_validation import validate_before_cache
@@ -105,7 +106,7 @@ class CapabilityExecutor:
         # a claim that nothing reached the provider: adapter hooks run here
         # (request validation, reported-version probes) may contact a live
         # endpoint, but they start no execution. The provider call itself is
-        # outside the guard: from there on an exception never proves remote
+        # outside the guard: an exception raised by it never proves remote
         # termination, and the error keeps its original type and message.
         try:
             ensure_not_cancelled(operation)
@@ -169,11 +170,14 @@ class CapabilityExecutor:
                     ensure_not_cancelled(operation)
                     # Members only the cache can answer (a hit, a served mode) are
                     # recorded in the stored document the adapter declares them for.
-                    return apply_cache_observed_fields(dispatch.adapter, manifest, cached)
+                    served = apply_cache_observed_fields(dispatch.adapter, manifest, cached)
+                    # The owner's task can be interrupted and never see this result.
+                    mark_provider_not_entered(operation)
+                    return served
 
             ensure_not_cancelled(operation)
-        except Exception as exc:
-            mark_provider_not_entered(exc)
+        except BaseException:
+            mark_provider_not_entered(operation)
             raise
         if validated is None:
             extraction = invoke_provider(
@@ -188,6 +192,12 @@ class CapabilityExecutor:
             extraction = cast(PreCacheValidatingAdapter, dispatch.adapter).execute_validated(
                 validated
             )
+        # The provider call returned, so its execution is over. Whatever fails from
+        # here on (a cancellation checkpoint, an invalid document, a version
+        # mismatch, storage or cache writes) is ours and does not undo that
+        # evidence: the durable caller may release the physical slot. An error or
+        # timeout raised by the call itself never reaches this line.
+        mark_provider_returned(operation)
         # The provider may have completed after the cancel arrived: its result
         # must not be normalized, stored, cached or returned.
         ensure_not_cancelled(operation)

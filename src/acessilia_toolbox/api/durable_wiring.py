@@ -56,7 +56,7 @@ from acessilia_toolbox.core.errors import (
     ToolboxError,
 )
 from acessilia_toolbox.core.operation_retention import ERROR_SNAPSHOT_BYTES, bounded_json
-from acessilia_toolbox.core.operations import may_have_entered_provider
+from acessilia_toolbox.core.operations import ProviderCallEvidence
 
 if TYPE_CHECKING:
     from acessilia_toolbox.core.durable_operations import AcquiredWork, DurableOperationStore
@@ -148,6 +148,8 @@ class _DurableCancelProxy:
         self._acquired = acquired
         self.operation_id = acquired.operation_id
         self.ownership_lost = False
+        #: Written by the executor; one proxy, and so one record, per attempt.
+        self.provider_call = ProviderCallEvidence()
 
     @property
     def cancel_requested(self) -> bool:
@@ -354,24 +356,38 @@ async def run_and_complete(
                     evidence_kind="provider_termination_confirmed",
                     evidence_detail="provider execution returned a completed result",
                 )
+            elif provider_failure is not None and proxy.provider_call.returned:
+                # The provider call returned and the executor failed afterwards: a
+                # cancellation checkpoint, output validation, version check or
+                # storage. The execution is as finished as in the branch above.
+                await run_blocking(
+                    durable.confirm_attempt_terminated,
+                    attempt_id=acquired.attempt_id,
+                    evidence_kind="provider_termination_confirmed",
+                    evidence_detail=(
+                        "provider execution call returned; "
+                        "the attempt failed or was cancelled afterwards"
+                    ),
+                )
             elif provider_failure is not None and (
-                not executor_entered or not may_have_entered_provider(provider_failure)
+                not executor_entered or proxy.provider_call.not_entered
             ):
                 # Either the failure happened while preparing the input (the
-                # executor was never called), or the executor proved it happened
-                # before its provider execution call. Pre-entry adapter hooks
+                # executor was never called), or the executor proved it ended
+                # before its provider execution call: a pre-entry failure, or a
+                # cache hit whose waiting task was interrupted. Pre-entry adapter hooks
                 # (request validation, version probes) may have contacted the
                 # provider, but no execution call was started, so there is no
-                # execution to be uncertain about and this is the only
-                # exceptional path allowed to release the physical reservation;
-                # a cancellation or timeout raised inside the provider call
-                # never reaches it.
+                # execution to be uncertain about. This branch and the one above
+                # are the only exceptional paths allowed to release the physical
+                # reservation; a cancellation or timeout raised inside the
+                # provider call never reaches either.
                 await run_blocking(
                     durable.confirm_attempt_terminated,
                     attempt_id=acquired.attempt_id,
                     evidence_kind="provider_not_entered",
                     evidence_detail=(
-                        "execution failed before the provider execution call; "
+                        "execution ended before the provider execution call; "
                         "no execution call was started"
                     ),
                 )
