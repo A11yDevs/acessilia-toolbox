@@ -159,6 +159,13 @@ class OperationOutcomeUncertainError(ToolboxError):
     http_status = 409
 
 
+class OperationInterruptedBeforeExecutionError(ToolboxError):
+    """Terminal interruption proven to precede the provider execution call."""
+
+    code = "operation_interrupted_before_execution"
+    http_status = 409
+
+
 class OperationAuthorityUnavailableError(ToolboxError):
     """Durable operational store is unavailable, full, read-only, or refusing pre-admission."""
 

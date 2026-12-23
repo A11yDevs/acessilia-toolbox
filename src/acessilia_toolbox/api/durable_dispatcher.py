@@ -21,11 +21,12 @@ import re
 import threading
 import uuid
 from collections.abc import Mapping
+from functools import partial
 from typing import Any, BinaryIO
 
 from acessilia_toolbox.api.blocking import run_blocking
 from acessilia_toolbox.api.durable_results import verified_artifact
-from acessilia_toolbox.api.durable_wiring import run_and_complete
+from acessilia_toolbox.api.durable_wiring import acquire_attempt, run_and_complete
 from acessilia_toolbox.core.durable_operations import DurableOperationStore, OperationRecord
 from acessilia_toolbox.core.durable_operations_policy import validate_identifier
 from acessilia_toolbox.core.errors import (
@@ -149,7 +150,7 @@ class DurableDispatcher:
                 self.durable.reconcile,
                 max_physical_concurrency=self.max_physical_concurrency,
             )
-            work = await run_blocking(
+            work = await acquire_attempt(self.durable, partial(
                 self.durable.acquire_next,
                 worker_id=self.worker_id,
                 lease_ttl_s=self.lease_ttl_s,
@@ -157,7 +158,7 @@ class DurableDispatcher:
                 capability_id=CAPABILITY_ID,
                 capability_version=CAPABILITY_VERSION,
                 recoverable_input_only=True,
-            )
+            ))
             if work is None:
                 return None
             with contextlib.ExitStack() as stack:
