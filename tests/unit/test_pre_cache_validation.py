@@ -49,6 +49,7 @@ from acessilia_toolbox.core.provider import (
 from acessilia_toolbox.operations import docstruct_envelope, fusion_candidate
 from acessilia_toolbox.providers import (
     ADAPTERS,
+    adapter_metadata,
     create_adapter,
     docstruct_fusion,
     docstruct_structure,
@@ -379,8 +380,8 @@ def test_every_cacheable_capability_is_classified():
 def test_declared_coverage_and_registered_validators_are_the_same_set():
     registered = {
         f"{capability}@{version}"
-        for factory in ADAPTERS.values()
-        for capability, version in getattr(factory, "pre_cache_validated", ())
+        for entry in ADAPTERS.values()
+        for capability, version in getattr(adapter_metadata(entry), "pre_cache_validated", ())
     }
     declared = {m.key for m in CAPABILITIES.manifests() if m.execution.pre_cache_validation}
 
@@ -594,8 +595,19 @@ def test_a_streaming_adapter_cannot_register_a_validator():
         _echo(_stub_executor(StreamingValidatingAdapter, MemoryCache()))
 
 
+def _factory(adapter: type[PlainAdapter]) -> Callable[[ProviderDescriptor], PlainAdapter]:
+    """A factory wrapper publishing the class it builds, like the dataset ones."""
+
+    def build(descriptor: ProviderDescriptor) -> PlainAdapter:
+        raise AssertionError("the catalogue check must not build the adapter")
+
+    build.adapter_class = adapter  # type: ignore[attr-defined]
+    return build
+
+
 def _stub_providers(
-    monkeypatch: pytest.MonkeyPatch, **adapters: type[PlainAdapter]
+    monkeypatch: pytest.MonkeyPatch,
+    **adapters: Callable[[ProviderDescriptor], PlainAdapter],
 ) -> ProviderRegistry:
     for name, adapter in adapters.items():
         monkeypatch.setitem(ADAPTERS, name, adapter)
@@ -621,11 +633,35 @@ def test_a_streaming_adapter_with_a_validator_does_not_start(
     with pytest.raises(ConfigurationError) as refused:
         start(_manifest(required=required), providers)
 
-    assert str(refused.value).endswith(
+    message = str(refused.value)
+    assert message.startswith("pre-cache input validation configuration is invalid: ")
+    assert message.endswith(
         "demo.echo@1: provider first registers a pre-cache validator "
         "but takes streaming input, which is not supported"
     )
-    assert "second" not in str(refused.value)
+    assert "is not covered" not in message
+    assert "second" not in message
+
+
+@pytest.mark.parametrize("required", [True, False], ids=["declared", "undeclared"])
+@pytest.mark.parametrize("start", [check_catalogue, create_app])
+def test_a_streaming_adapter_behind_a_factory_does_not_start(
+    monkeypatch, start: Callable[..., object], required: bool
+):
+    """Factory wrappers are inspected statically, without building the adapter."""
+    providers = _stub_providers(
+        monkeypatch,
+        first=_factory(StreamingValidatingAdapter),
+        second=_factory(ValidatingAdapter),
+    )
+
+    with pytest.raises(ConfigurationError) as refused:
+        start(_manifest(required=required), providers)
+
+    message = str(refused.value)
+    assert "demo.echo@1: provider first registers a pre-cache validator" in message
+    assert "takes streaming input" in message
+    assert "second" not in message
 
 
 @pytest.mark.parametrize(

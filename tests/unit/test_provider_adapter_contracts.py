@@ -55,6 +55,13 @@ def test_every_registered_factory_has_one_static_input_classification(
         assert enabled == (factory in streaming), provider_id
 
 
+def test_every_non_class_registry_entry_publishes_the_class_it_builds() -> None:
+    """The catalogue checks read factory metadata without constructing adapters."""
+    for provider_id, entry in ADAPTERS.items():
+        if not isinstance(entry, type):
+            assert isinstance(getattr(entry, "adapter_class", None), type), provider_id
+
+
 def test_newer_manifest_versions_are_covered_by_the_static_extensions() -> None:
     capabilities = CapabilityRegistry.from_directory(ROOT / "capabilities")
     providers = ProviderRegistry.from_file(ROOT / "providers-config.yaml")

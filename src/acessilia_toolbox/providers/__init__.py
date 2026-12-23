@@ -82,6 +82,12 @@ def _dataset_huggingface_factory(descriptor: ProviderDescriptor) -> DatasetAdapt
     )
 
 
+# The class each factory builds, published so the static catalogue checks can
+# read its metadata without constructing the adapter or opening its clients.
+_dataset_github_factory.adapter_class = DatasetAdapter  # type: ignore[attr-defined]
+_dataset_huggingface_factory.adapter_class = DatasetAdapter  # type: ignore[attr-defined]
+
+
 ADAPTERS: dict[str, Callable[[ProviderDescriptor], ProviderAdapter]] = {
     "audiveris": AudiverisProvider,
     "dataset-github": _dataset_github_factory,
@@ -120,6 +126,16 @@ ADAPTERS: dict[str, Callable[[ProviderDescriptor], ProviderAdapter]] = {
     "teleocr": TeleOCRProvider,
     "verapdf": VeraPdfProvider,
 }
+
+
+def adapter_metadata(entry: Callable[[ProviderDescriptor], ProviderAdapter]) -> object:
+    """The object carrying an ``ADAPTERS`` entry's static metadata.
+
+    An adapter class carries its own; a factory wrapper publishes the class it
+    builds as ``adapter_class``. Reading it keeps startup checks static and
+    free of adapter construction or client creation.
+    """
+    return getattr(entry, "adapter_class", entry)
 
 
 def create_adapter(descriptor: ProviderDescriptor) -> ProviderAdapter:
@@ -172,5 +188,6 @@ __all__ = [
     "RapidOcrOrientProvider",
     "TeleOCRProvider",
     "VeraPdfProvider",
+    "adapter_metadata",
     "create_adapter",
 ]

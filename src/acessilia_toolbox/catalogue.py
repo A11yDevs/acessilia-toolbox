@@ -59,7 +59,7 @@ from acessilia_toolbox.core.version_constraints import (
     satisfies,
     verify_runtime_version,
 )
-from acessilia_toolbox.providers import ADAPTERS
+from acessilia_toolbox.providers import ADAPTERS, adapter_metadata
 
 __all__ = [
     "catalogue_violations",
@@ -124,8 +124,11 @@ def validation_coverage_violations(
     or is registered by an adapter that cannot run it (#306).
 
     A provider id without an adapter in ``ADAPTERS`` is skipped: it cannot be
-    executed with them, and the executor refuses any adapter that lacks the
-    required validator.
+    executed with them. At execution time the executor still refuses an adapter
+    that lacks the required validator or that validates streamed input.
+
+    Each ``ADAPTERS`` entry is read through ``adapter_metadata``: factory
+    wrappers publish the class they build, so the check stays static.
     """
     violations: list[str] = []
     for manifest in capabilities.manifests():
@@ -141,9 +144,10 @@ def validation_coverage_violations(
                 f"{schema}: it must declare execution.pre_cache_validation"
             )
         for descriptor in providers.for_capability(manifest.id):
-            adapter = ADAPTERS.get(descriptor.id)
-            if adapter is None:
+            entry = ADAPTERS.get(descriptor.id)
+            if entry is None:
                 continue
+            adapter = adapter_metadata(entry)
             registered = registers_validator(adapter, manifest)
             if registered and getattr(adapter, "supports_streaming_input", False):
                 violations.append(
@@ -171,7 +175,8 @@ def check_catalogue(capabilities: CapabilityRegistry, providers: ProviderRegistr
     uncovered = validation_coverage_violations(capabilities, providers)
     if uncovered:
         raise ConfigurationError(
-            "pre-cache input validation is not covered: " + "; ".join(uncovered)
+            "pre-cache input validation configuration is invalid: "
+            + "; ".join(uncovered)
         )
 
 
