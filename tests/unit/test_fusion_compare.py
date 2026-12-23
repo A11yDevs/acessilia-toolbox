@@ -980,6 +980,92 @@ def test_rescue_omitted_skips_duplicate_blocks():
     assert len(insertions) == 1
     assert insertions[0]["source_element_id"] == "d1"
 
+
+@pytest.mark.parametrize(
+    ("coord_origin", "valid_bbox", "inverted_bbox"),
+    [
+        ("TOPLEFT", (10, 20, 30, 40), (10, 40, 30, 20)),
+        # BOTTOMLEFT y grows upward: these coordinates normalize to the same
+        # top-left page rectangle as the TOPLEFT pair above.
+        ("BOTTOMLEFT", (10, 80, 30, 60), (10, 60, 30, 80)),
+    ],
+)
+def test_rescue_omitted_preserves_inverted_box_matching_valid_box_with_page_size(
+    coord_origin, valid_bbox, inverted_bbox
+):
+    text = "A legitimate paragraph restored from the document."
+
+    def oriented_box(coordinates):
+        left, top, right, bottom = coordinates
+        return {
+            "left": left,
+            "top": top,
+            "right": right,
+            "bottom": bottom,
+            "coord_origin": coord_origin,
+        }
+
+    req = request_for(
+        "rescue_omitted",
+        [
+            page(
+                1,
+                primary=[],
+                secondary=[
+                    element("valid", text, bbox=oriented_box(valid_bbox)),
+                    element("inverted", text, bbox=oriented_box(inverted_bbox)),
+                ],
+                primary_size=STANDARD_SIZE,
+                secondary_size=STANDARD_SIZE,
+            )
+        ],
+    )
+
+    insertions = execute(payload(req)).document["pages"][0]["insertions"]
+
+    assert len(insertions) == 2
+    assert [item["source_element_id"] for item in insertions] == ["valid", "inverted"]
+
+
+@pytest.mark.parametrize(
+    ("second_right", "expected_ids"),
+    [
+        (13, ["d1", "d2"]),  # IoU 3/11, below 0.3 beyond rounding error.
+        (12, ["d1"]),  # Exact IoU 0.3 normalizes just below; inclusive threshold deduplicates.
+        (10, ["d1"]),  # IoU 3/8, above 0.3 must still be deduplicated.
+    ],
+    ids=[
+        "below-threshold-preserves",
+        "exact-threshold-deduplicates",
+        "above-threshold-deduplicates",
+    ],
+)
+def test_rescue_omitted_iou_threshold_is_inclusive_after_normalization(
+    second_right, expected_ids
+):
+    text = "A legitimate paragraph restored from the document."
+    req = request_for(
+        "rescue_omitted",
+        [
+            page(
+                1,
+                primary=[],
+                secondary=[
+                    element("d1", text, bbox=box(2, 0, 5, 10)),
+                    element("d2", text, bbox=box(2, 0, second_right, 10)),
+                ],
+                primary_size=size(15.0, 10.0),
+                secondary_size=size(15.0, 10.0),
+            )
+        ],
+    )
+
+    insertions = execute(payload(req)).document["pages"][0]["insertions"]
+
+    assert len(insertions) == len(expected_ids)
+    assert [item["source_element_id"] for item in insertions] == expected_ids
+
+
 def test_rescue_omitted_preserves_repeated_text_in_different_regions():
     text = "A legitimate paragraph restored from the document."
 

@@ -158,16 +158,29 @@ by normalized text using a dictionary. Unicode text is case-folded and
 whitespace is collapsed. Only donors with the same normalized text can be
 duplicates.
 
-- When both donors have usable normalized bounding boxes, they are duplicates
-  when their intersection over union (IoU) is greater than or equal to
-  `params.min_iou` (currently calibrated to `0.3`). Donors in distinct regions
-  remain separate insertions even when their text is identical.
+- For deduplication, each donor's original bounding box is validated before
+  normalization. Its declared origin must be `TOPLEFT` or `BOTTOMLEFT`, and
+  `OrientedBox.top_down()` must produce positive width and height. This applies
+  independently to the current donor and every previously scheduled donor.
+  `BOTTOMLEFT` boxes are checked after the y-axis is reflected into the
+  top-down frame; for example, a valid bottom-left box has `top > bottom` in
+  its original coordinates. An inverted or zero-area box, or a box with an
+  unknown origin, contributes no geometry to deduplication even if
+  normalization could make its coordinates coincide with a valid box.
+- When both donors have valid original geometry and usable normalized
+  bounding boxes, they are duplicates when their intersection over union
+  (IoU) is at least `params.min_iou` (`0.3` for the current strategy). The
+  comparison also treats an IoU within an absolute tolerance of `1e-15` as
+  equal to the threshold (`rel_tol=0`). This accounts for floating-point
+  results such as `0.29999999999999993` for a mathematical IoU of `0.3`, while
+  leaving values farther below the threshold distinct. Donors in distinct
+  regions remain separate insertions even when their text is identical.
 - When `secondary_size` is absent, donors are duplicates only if their original
   bounding boxes are valid, exactly equal, and share the same known coordinate
   origin (`TOPLEFT` or `BOTTOMLEFT`).
-- Without sufficient geometric evidence, donors are preserved. Identical text
-  without bounding boxes is not sufficient to establish duplication, even
-  when donors are consecutive.
+- Without sufficient geometric evidence, donors are preserved. This includes
+  invalid, degenerate or unknown-origin boxes, and identical text without
+  bounding boxes, even when donors are consecutive.
 
 Deduplication records only selected donors and operates independently on each
 page.
@@ -175,6 +188,14 @@ page.
 The operation preserves donor reading order among retained insertions. The
 anchor of a later donor continues to follow the most recent matched primary
 element, and deduplication does not reorder surviving donors.
+
+`test_rescue_omitted_preserves_inverted_box_matching_valid_box_with_page_size`
+covers `TOPLEFT` and `BOTTOMLEFT` donors whose normalized coordinates coincide
+but whose inverted geometry must be preserved. The parametrized
+`test_rescue_omitted_iou_threshold_is_inclusive_after_normalization` covers
+IoU below `0.3` (preserve both), exactly `0.3` before normalization (deduplicate
+despite the floating-point result just below the threshold), and above `0.3`
+(deduplicate).
 
 ## `judge_prefilter` reasons (A3)
 

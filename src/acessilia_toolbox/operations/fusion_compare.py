@@ -68,6 +68,7 @@ insertions, or ``should_judge=false`` with a reason.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -913,10 +914,6 @@ def _run_rescue_omitted(
                 continue
 
             text = " ".join((donor.text or "").casefold().split())
-            box = _normalised_box(donor.bbox, page.secondary_size)
-
-            previous = scheduled.get(text, [])
-
             original_box = donor.bbox
             valid_original_box = False
             if original_box is not None and original_box.coord_origin in (
@@ -932,11 +929,28 @@ def _run_rescue_omitted(
                 ).top_down()
                 valid_original_box = left < right and top < bottom
 
+            # A normalized box is evidence for deduplication only when its
+            # original geometry is valid in its declared coordinate system.
+            box = (
+                _normalised_box(original_box, page.secondary_size)
+                if valid_original_box
+                else None
+            )
+            previous = scheduled.get(text, [])
+
             duplicate = any(
                 (
                     box is not None
                     and previous_box is not None
-                    and iou(box, previous_box) >= params.min_iou
+                    and (
+                        (overlap := iou(box, previous_box)) >= params.min_iou
+                        or math.isclose(
+                            overlap,
+                            params.min_iou,
+                            rel_tol=0.0,
+                            abs_tol=1e-15,
+                        )
+                    )
                 )
                 or (
                     page.secondary_size is None
