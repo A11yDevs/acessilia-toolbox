@@ -41,7 +41,14 @@ A request for `docx` or `pdf_ua` is `invalid_input` (400) with reason
 `parameters_not_accepted`; a request over the byte limit is `payload_too_large`
 (413). The remaining refusals are in
 [Errors and independent fixtures](#errors-and-independent-fixtures). A refused,
-failed or cancelled request stores no file and is not cached, and there is no retry.
+failed or cancelled request returns no result or reference and is not cached, and
+there is no retry.
+
+A request refused before rendering finishes stores nothing. After that, the result
+JSON, the file and the receipt are written one after the other. If a write fails, or
+the request is cancelled between writes, the ones already written stay in the store
+without a reference in any result. They are not removed, because artifacts are
+addressed by content and an identical one may belong to another result.
 
 The envelope and the input digest are checked before the execution cache is read;
 the canonical gate runs on a miss. The cache key covers every version the receipt
