@@ -192,7 +192,7 @@ def test_math_recognize_providers_conform_to_declared_schema(
 
     Guards against contract drift (issue #90) where providers return divergent
     shapes. Version 1 is named explicitly because ``math.recognize@2``
-    publishes its own contract and its own single provider.
+    publishes its own contract and binds its own providers.
     """
     import httpx
 

@@ -9,6 +9,7 @@ Version 1 keeps its published surface: the same three providers, the
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -30,12 +31,14 @@ from acessilia_toolbox.core.errors import (
     OperationCancelledError,
     ProviderExecutionError,
     ProviderOutputInvalidError,
+    ProviderTimeoutError,
     ProviderUnavailableError,
     UnsupportedMediaTypeError,
 )
 from acessilia_toolbox.core.executor import CapabilityExecutor
 from acessilia_toolbox.core.operations import Operation
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
+from acessilia_toolbox.core.version_constraints import satisfies
 from acessilia_toolbox.operations import math_recognize
 from acessilia_toolbox.operations.math_recognize import (
     DOCSTRUCT_VERSION,
@@ -212,6 +215,7 @@ def test_version_2_publishes_its_own_contract():
     assert published.execution.timeout_hint_seconds == 60
     assert [(binding.id, binding.version) for binding in published.providers] == [
         ("rapid-latex-ocr", "0.1+"),
+        ("pp-formulanet", "0.1+"),
     ]
 
 
@@ -511,72 +515,183 @@ def test_the_provider_names_itself_and_the_shared_algorithm_version(tmp_path: Pa
     assert provenance["docstruct_version"] == DOCSTRUCT_VERSION
 
 
-def test_an_unbound_sibling_refuses_the_new_version(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    """PP-FormulaNet shares the transport but is not bound to @2: it fails loudly.
+FORMULANET_VERSIONS = {
+    "version": "0.1.0",
+    "model": "PP-FormulaNet_plus-M",
+    "paddleocr": "3.7.0",
+    "paddlepaddle": "3.3.1",
+}
+PROVIDER_CONFIGS = [
+    PROJECT_ROOT / "providers-config.yaml",
+    *sorted((PROJECT_ROOT / "deploy").glob("providers-config.*.yaml")),
+]
 
-    The provider is selected through the real registry and the real adapter
-    factory, so the whole dispatch path that used to serve the version is
-    exercised, and the refusal is local to the adapter: no sidecar is called.
-    """
+
+def formulanet_executor(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    handler,
+    cache: SpyCache | None = None,
+) -> CapabilityExecutor:
+    """PP-FormulaNet as shipped: its configured descriptor and the real factory."""
     from acessilia_toolbox.providers import create_adapter
-    from acessilia_toolbox.providers.pp_formulanet import PPFormulaNetProvider
 
-    calls: list[str] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        calls.append(request.url.path)
-        return sidecar({"latex": "x + y"})(request)
-
-    transport = httpx.MockTransport(handler)
-
-    def client(self: PPFormulaNetProvider, timeout: float | None = None) -> httpx.Client:
-        return httpx.Client(transport=transport, base_url=self.base_url)
-
-    monkeypatch.setattr(PPFormulaNetProvider, "_client", client)
-    executor = CapabilityExecutor(
+    patch_sidecar(monkeypatch, handler)
+    shipped = ProviderRegistry.from_file(PROJECT_ROOT / "providers-config.yaml")
+    return CapabilityExecutor(
         CAPABILITIES,
-        ProviderRegistry([descriptor(id="pp-formulanet", version="1.0")]),
+        ProviderRegistry([shipped.get("pp-formulanet")]),
         create_adapter,
         store=FilesystemArtifactStore(tmp_path),
+        cache=cache,
     )
 
-    with pytest.raises(ProviderExecutionError) as refused:
-        recognize(executor, provider_id="pp-formulanet")
 
-    assert refused.value.http_status == 502
-    assert refused.value.details["provider"] == "pp-formulanet"
-    # The version probe runs before execution; the reading is never requested.
-    assert "/predict" not in calls
+@pytest.mark.parametrize("config", PROVIDER_CONFIGS, ids=lambda path: path.name)
+def test_formulanet_is_configured_with_the_version_its_sidecar_reports(config: Path):
+    """A binding the sidecar's own version misses refuses every execution."""
+    source = (PROJECT_ROOT / "docker" / "pp-formulanet" / "server.py").read_text("utf-8")
+    match = re.search(r'^SERVER_VERSION = "([^"]+)"$', source, re.MULTILINE)
+    assert match is not None
+    reported = match.group(1)
+    configured = ProviderRegistry.from_file(config).get("pp-formulanet").version
+
+    assert satisfies(reported, configured + "+")
+    assert reported.startswith(configured + ".")
+    for version in (1, 2):
+        for binding in CAPABILITIES.get("math.recognize", version).providers:
+            if binding.id == "pp-formulanet":
+                assert satisfies(reported, binding.version)
 
 
-def test_an_unbound_sibling_keeps_serving_version_1(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    """The refusal is version 2 only: @1 keeps its three providers."""
-    from acessilia_toolbox.providers import create_adapter
-    from acessilia_toolbox.providers.pp_formulanet import PPFormulaNetProvider
-
-    # Version 1 binds pp-formulanet to 1.0+, so the probe reports that line.
-    transport = httpx.MockTransport(sidecar({"latex": "x + y"}, version={"version": "1.0.0"}))
-
-    def client(self: PPFormulaNetProvider, timeout: float | None = None) -> httpx.Client:
-        return httpx.Client(transport=transport, base_url=self.base_url)
-
-    monkeypatch.setattr(PPFormulaNetProvider, "_client", client)
-    executor = CapabilityExecutor(
-        CAPABILITIES,
-        ProviderRegistry([descriptor(id="pp-formulanet", version="1.0")]),
-        create_adapter,
-        store=FilesystemArtifactStore(tmp_path),
+def test_formulanet_serves_version_1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    executor = formulanet_executor(
+        tmp_path, monkeypatch, sidecar({"latex": "x + y"}, version=FORMULANET_VERSIONS)
     )
 
     result = recognize(executor, version=1, provider_id="pp-formulanet")
 
     assert result.capability == "math.recognize@1"
     assert result.provider == "pp-formulanet"
+    assert result.provenance.provider_version == "0.1.0"
     assert result.document["latex"] == "x + y"
+
+
+def test_formulanet_serves_version_2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    executor = formulanet_executor(
+        tmp_path,
+        monkeypatch,
+        sidecar({"latex": r"x + y \quad (1)"}, version=FORMULANET_VERSIONS),
+    )
+
+    result = recognize(executor, provider_id="pp-formulanet")
+
+    VALIDATOR.validate(result.document)
+    assert result.capability == "math.recognize@2"
+    assert result.document["outcome"] == "recognized"
+    assert result.document["candidates"][0]["latex"] == "x + y"
+    assert result.document["equation_number"] == {"label": "1", "stripped_latex": "x + y"}
+    assert result.document["provenance"]["provider"] == "pp-formulanet"
+    assert result.document["provenance"]["provider_version"] == "0.1.0"
+
+
+def test_formulanet_below_its_binding_is_still_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The declared version was corrected; the version check was not relaxed."""
+    calls: list[bytes] = []
+    executor = formulanet_executor(
+        tmp_path,
+        monkeypatch,
+        sidecar({"latex": "x + y"}, version={"version": "0.0.9"}, requests=calls),
+    )
+
+    for version in (1, 2):
+        with pytest.raises(ProviderExecutionError) as refused:
+            recognize(executor, version=version, provider_id="pp-formulanet")
+        assert refused.value.http_status == 502
+    assert calls == []
+
+
+@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize(
+    ("status", "detail"), [(422, "no_formula_recognized"), (500, "inference failed")]
+)
+def test_formulanet_failures_stay_provider_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: int, status: int, detail: str
+):
+    """422 means the model read nothing, not that the region holds no formula."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/version":
+            return httpx.Response(200, json=FORMULANET_VERSIONS)
+        return httpx.Response(status, json={"detail": detail})
+
+    cache = SpyCache()
+    executor = formulanet_executor(tmp_path, monkeypatch, handler, cache)
+
+    with pytest.raises(ProviderExecutionError) as failed:
+        recognize(executor, version=version, provider_id="pp-formulanet")
+
+    assert failed.value.http_status == 502
+    assert failed.value.details["provider"] == "pp-formulanet"
+    assert failed.value.details["status_code"] == status
+    assert detail in failed.value.message
+    assert cache.writes == []
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_a_formulanet_timeout_stays_a_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: int
+):
+    executor = formulanet_executor(
+        tmp_path,
+        monkeypatch,
+        sidecar(version=FORMULANET_VERSIONS, predict_error=httpx.ReadTimeout("slow")),
+    )
+
+    with pytest.raises(ProviderTimeoutError) as failed:
+        recognize(executor, version=version, provider_id="pp-formulanet")
+
+    assert failed.value.details["provider"] == "pp-formulanet"
+
+
+@pytest.mark.parametrize("payload", [{}, {"latex": ""}, {"latex": "  "}])
+def test_an_empty_formulanet_reading_is_invalid_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, payload: dict[str, Any]
+):
+    executor = formulanet_executor(
+        tmp_path, monkeypatch, sidecar(payload, version=FORMULANET_VERSIONS)
+    )
+
+    with pytest.raises(ProviderOutputInvalidError):
+        recognize(executor, provider_id="pp-formulanet")
+
+
+def test_the_cache_separates_provider_model_and_contract_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    cache = SpyCache()
+    other_model = {**FORMULANET_VERSIONS, "model": "PP-FormulaNet_plus-L"}
+
+    # Same crop and same reported versions, so only the provider id differs.
+    patch_sidecar(monkeypatch, sidecar({"latex": "x + y"}, version=FORMULANET_VERSIONS))
+    rapid, _ = executor_with(tmp_path, RapidLatexOcrProvider(descriptor()), cache)
+    recognize(rapid)
+    for versions, contract in (
+        (FORMULANET_VERSIONS, 2),
+        (FORMULANET_VERSIONS, 1),
+        (other_model, 2),
+    ):
+        executor = formulanet_executor(
+            tmp_path, monkeypatch, sidecar({"latex": "x + y"}, version=versions), cache
+        )
+        result = recognize(executor, version=contract, provider_id="pp-formulanet")
+        assert result.provenance.cache_hit is False
+
+    assert len(set(cache.writes)) == 4
+    # The unchanged request still hits its own entry.
+    assert recognize(executor, provider_id="pp-formulanet").provenance.cache_hit is True
 
 
 def test_every_registered_math_provider_states_its_version_2_decision(
@@ -584,11 +699,11 @@ def test_every_registered_math_provider_states_its_version_2_decision(
 ):
     """The @2 decision of all three math adapters, in one place.
 
-    ``math.recognize@2`` binds ``rapid-latex-ocr`` alone, so it serves the
-    version; the two providers the manifest does not bind refuse it with 502
-    instead of serving a reading nobody bound them to
-    (A11yDevs/acessilia#1131 §3.1). The registry's flat capability list is
-    registration, not selection, which is why the refusal lives in the adapters.
+    ``math.recognize@2`` binds the two chip models, ``rapid-latex-ocr`` and
+    ``pp-formulanet``, which serve the version; ``docling-math``, which the
+    manifest does not bind, refuses it with 502 instead of serving a reading
+    nobody bound it to (A11yDevs/acessilia#1131 §3.1). The registry's flat capability list is
+    registration, not selection, which is why the refusal lives in the adapter.
     """
     from acessilia_toolbox.providers import create_adapter
     from acessilia_toolbox.providers.docling_math import DoclingMathProvider
@@ -605,7 +720,7 @@ def test_every_registered_math_provider_states_its_version_2_decision(
     monkeypatch.setattr(DoclingMathProvider, "_client", client)
     bound = {binding.id for binding in CAPABILITIES.get("math.recognize", 2).providers}
 
-    decisions = {"rapid-latex-ocr": True, "docling-math": False, "pp-formulanet": False}
+    decisions = {"rapid-latex-ocr": True, "docling-math": False, "pp-formulanet": True}
     assert bound == {provider for provider, serves in decisions.items() if serves}
 
     for provider_id, serves in decisions.items():

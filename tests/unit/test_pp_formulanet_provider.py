@@ -27,7 +27,7 @@ SAMPLE_RESPONSE = {
 def descriptor(**overrides: object) -> ProviderDescriptor:
     base = {
         "id": "pp-formulanet",
-        "version": "1.0",
+        "version": "0.1",
         "endpoint": "http://pp-formulanet:5010",
         "capabilities": ["math.recognize"],
         "timeout_seconds": 5.0,
@@ -159,32 +159,23 @@ class TestServedContractVersions:
         assert extraction.backend == "pp-formulanet"
         assert extraction.document["latex"] == SAMPLE_RESPONSE["latex"]
 
-    def test_version_2_is_refused_before_the_sidecar_is_called(self) -> None:
-        """@2 binds rapid-latex-ocr alone; inheritance never serves it silently."""
-        calls: list[str] = []
+    def test_version_2_is_served_with_its_own_contract(self) -> None:
+        adapter = provider_with(predict_handler)
 
-        def recording_handler(request: httpx.Request) -> httpx.Response:
-            calls.append(request.url.path)
-            return predict_handler(request)
+        extraction = adapter.execute(
+            "math.recognize",
+            b"fake-image-data",
+            filename="formula.png",
+            media_type="image/png",
+            capability_version=2,
+        )
 
-        adapter = provider_with(recording_handler)
+        assert extraction.backend == "pp-formulanet"
+        assert extraction.document["contract"] == "math-recognition@2"
+        assert extraction.document["candidates"][0]["latex"] == SAMPLE_RESPONSE["latex"]
+        assert extraction.document["provenance"]["provider"] == "pp-formulanet"
 
-        with pytest.raises(ProviderExecutionError) as refused:
-            adapter.execute(
-                "math.recognize",
-                b"fake-image-data",
-                filename="formula.png",
-                media_type="image/png",
-                capability_version=2,
-            )
-
-        assert refused.value.http_status == 502
-        assert refused.value.details["provider"] == "pp-formulanet"
-        assert "math.recognize@2" in str(refused.value)
-        # The refusal is local: no request reaches a sidecar nobody bound.
-        assert calls == []
-
-    def test_versions_above_2_are_refused_the_same_way(self) -> None:
+    def test_versions_above_2_are_refused(self) -> None:
         adapter = provider_with(predict_handler)
 
         with pytest.raises(ProviderExecutionError) as refused:
