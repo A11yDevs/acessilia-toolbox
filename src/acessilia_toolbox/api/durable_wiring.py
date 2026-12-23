@@ -56,7 +56,7 @@ from acessilia_toolbox.core.errors import (
     ToolboxError,
 )
 from acessilia_toolbox.core.operation_retention import ERROR_SNAPSHOT_BYTES, bounded_json
-from acessilia_toolbox.core.operations import may_have_entered_provider, provider_has_returned
+from acessilia_toolbox.core.operations import ProviderCallEvidence
 
 if TYPE_CHECKING:
     from acessilia_toolbox.core.durable_operations import AcquiredWork, DurableOperationStore
@@ -148,6 +148,8 @@ class _DurableCancelProxy:
         self._acquired = acquired
         self.operation_id = acquired.operation_id
         self.ownership_lost = False
+        #: Written by the executor; one proxy, and so one record, per attempt.
+        self.provider_call = ProviderCallEvidence()
 
     @property
     def cancel_requested(self) -> bool:
@@ -354,7 +356,7 @@ async def run_and_complete(
                     evidence_kind="provider_termination_confirmed",
                     evidence_detail="provider execution returned a completed result",
                 )
-            elif provider_failure is not None and provider_has_returned(provider_failure):
+            elif provider_failure is not None and proxy.provider_call.returned:
                 # The provider call returned and the executor failed afterwards: a
                 # cancellation checkpoint, output validation, version check or
                 # storage. The execution is as finished as in the branch above.
@@ -368,7 +370,7 @@ async def run_and_complete(
                     ),
                 )
             elif provider_failure is not None and (
-                not executor_entered or not may_have_entered_provider(provider_failure)
+                not executor_entered or proxy.provider_call.not_entered
             ):
                 # Either the failure happened while preparing the input (the
                 # executor was never called), or the executor proved it happened

@@ -66,8 +66,8 @@ físico mesmo se depois falhar um ponto de cancelamento, a validação da saída
 conferência de versão ou o armazenamento; demais tentativas incertas exigem
 evidência independente/reconciliação. Falha comprovada *antes* da entrada
 no provedor (preparação da entrada, divergência do binding selado ou ponto de
-cancelamento pré-entrada) é distinta: o executor a marca e o dispatcher confirma
-`provider_not_entered`, liberando a vaga física em vez de parar a aquisição
+cancelamento pré-entrada) é distinta: o executor a registra na tentativa e o
+dispatcher confirma `provider_not_entered`, liberando a vaga física em vez de parar a aquisição
 permanentemente. Isso comprova que nenhuma chamada de execução foi iniciada, não
 que nenhuma requisição chegou ao provedor: hooks do adaptador anteriores à entrada
 (validação da requisição, sondagem de versão reportada) podem contatar um endpoint

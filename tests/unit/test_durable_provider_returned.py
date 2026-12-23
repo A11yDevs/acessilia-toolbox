@@ -33,10 +33,6 @@ from tests.fixtures.durable_rest import _qualified_sqlite_if_older_host  # noqa:
 
 from acessilia_toolbox.core.capability import CapabilityProviderBinding
 from acessilia_toolbox.core.errors import ProviderTimeoutError, ProviderUnavailableError
-from acessilia_toolbox.core.operations import (
-    may_have_entered_provider,
-    provider_has_returned,
-)
 
 RETURNED = "provider execution call returned; the attempt failed or was cancelled afterwards"
 
@@ -96,11 +92,11 @@ def occupied(owner):
     return owner.durable.count_physical_slots_in_use().total_occupied
 
 
-def evidence(owner):
+def evidence(owner, operation_id=OPERATION):
     with sqlite3.connect(owner.durable.config.resolved_db_path) as conn:
         return conn.execute(
             "SELECT termination_evidence_kind, termination_evidence_detail "
-            "FROM execution_attempts WHERE operation_id=?", (OPERATION,)
+            "FROM execution_attempts WHERE operation_id=?", (operation_id,)
         ).fetchall()
 
 
@@ -232,23 +228,29 @@ def test_error_raised_by_the_provider_call_keeps_the_slot(owner, monkeypatch, er
     assert calls(owner.root) == ["called"]
 
 
-def test_the_marker_stays_out_of_the_retained_error(owner, monkeypatch):
-    seen = []
-    original = owner.runner.execute
+@pytest.mark.parametrize("first_failure", ["before-entry", "after-return"])
+def test_reused_exception_carries_no_evidence_into_another_attempt(
+    owner, monkeypatch, first_failure
+):
+    # The evidence belongs to the attempt: an exception instance that already
+    # released one slot proves nothing when a later provider call raises it.
+    shared = ProviderTimeoutError("one instance raised twice")
 
-    def spy(*args, **kwargs):
-        try:
-            return original(*args, **kwargs)
-        except Exception as exc:
-            seen.append(exc)
-            raise
+    def raise_shared(*args, **kwargs):
+        raise shared
 
     with monkeypatch.context() as patch:
-        after_provider(
-            patch, owner, lambda extraction: replace(extraction, document={"contract": "bogus"})
-        )
-        patch.setattr(owner.runner, "execute", spy)
-        record = owner.run()
-    assert len(seen) == 1
-    assert provider_has_returned(seen[0]) and may_have_entered_provider(seen[0])
-    assert "provider_returned" not in str(record.error)
+        if first_failure == "before-entry":
+            patch.setattr(owner.runner.output_validation, "prepare", raise_shared)
+        else:
+            patch.setattr("acessilia_toolbox.core.executor.build_result", raise_shared)
+        first = owner.run()
+    assert (first.state, first.physical_execution) == ("failed", "drained")
+    assert occupied(owner) == 0
+
+    with monkeypatch.context() as patch:
+        after_provider(patch, owner, raise_shared)
+        second = owner.run("next")
+    assert (second.state, second.physical_execution) == ("failed", "possibly_active")
+    assert occupied(owner) == 1
+    assert evidence(owner, "next") == [(None, None)]

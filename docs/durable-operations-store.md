@@ -89,11 +89,11 @@ Each worker acquisition increments `ownership_generation` (fencing token) and re
   normally; exceptional paths remain charged until explicit evidence. A failure *after*
   that return does not undo it: when a cancellation checkpoint, output validation, the
   reported-version check, or an artifact or cache write fails on a returned result, the
-  executor marks the error as raised after the provider returned and the caller confirms
+  executor has already recorded the return on the attempt and the caller confirms
   the same evidence kind, with a detail that names this case. The result is still withheld.
   The other exception is a call that never started: when the executor fails before invoking the
   provider (manifest or input validation, output-contract preparation, cache-key
-  preparation, a cancellation checkpoint), it marks the error as pre-entry and the
+  preparation, a cancellation checkpoint), it records that on the attempt and the
   caller confirms `provider_not_entered`, because no execution call was started. Adapter
   hooks run before that point (request validation, reported-version probes) may still
   contact a live endpoint; the evidence covers execution, not every provider request.

@@ -528,68 +528,49 @@ def ensure_not_cancelled(operation: CancellableOperation | None) -> None:
         )
 
 
-#: Attribute set on an exception raised *before* the capability provider was
-#: invoked. It lives on the exception instance, never in ``details``, so it is
-#: not persisted in an error snapshot or replayed to a consumer.
-PROVIDER_NOT_ENTERED_ATTR = "provider_not_entered"
+@dataclass
+class ProviderCallEvidence:
+    """What the executor proved about the provider call of one attempt.
+
+    A durable owner creates one per attempt and exposes it as ``provider_call``
+    on the operation it passes to the executor. Both flags start ``False``, which
+    means "outcome unknown". The evidence belongs to the attempt, never to an
+    exception: an instance raised again by a later provider call proves nothing.
+    """
+
+    #: The executor failed before it started the provider execution call.
+    not_entered: bool = False
+    #: The provider execution call returned normally.
+    returned: bool = False
 
 
-def mark_provider_not_entered(exc: BaseException) -> None:
-    """Record that ``exc`` was raised before the provider execution call started.
+def _provider_call(operation: CancellableOperation | None) -> ProviderCallEvidence | None:
+    # Optional by design: process-local operations charge no durable slot.
+    evidence = getattr(operation, "provider_call", None)
+    return evidence if isinstance(evidence, ProviderCallEvidence) else None
+
+
+def mark_provider_not_entered(operation: CancellableOperation | None) -> None:
+    """Record that this attempt failed before its provider execution call started.
 
     The executor marks its own pre-provider boundaries, so a caller arbitrating
     the failure can distinguish "no execution call started" from "outcome
-    unknown" without parsing exception types or messages. Only the exception
-    instance is marked; its type, message and details are preserved. A caller
-    that re-raises a provider's own exception verbatim must not mark it.
+    unknown" without parsing exception types or messages.
     """
-    try:
-        setattr(exc, PROVIDER_NOT_ENTERED_ATTR, True)
-    except AttributeError:
-        # An exception class with __slots__ and no __dict__ cannot carry the
-        # marker. Not marking is always safe: the caller keeps the
-        # conservative reservation instead of releasing it.
-        return
+    evidence = _provider_call(operation)
+    if evidence is not None:
+        evidence.not_entered = True
 
 
-def may_have_entered_provider(exc: BaseException) -> bool:
-    """Whether a provider execution call may have started for this failure (conservative).
+def mark_provider_returned(operation: CancellableOperation | None) -> None:
+    """Record that this attempt's provider execution call returned normally.
 
-    Returns ``False`` only with positive evidence: the executor marked the
-    exception before provider entry. Any other exception -- including a
-    cancellation raised inside the provider call -- keeps physical capacity
-    charged, because a client-side error never proves that remote computation
-    stopped.
+    An error or a timeout raised by the call must never reach this mark: it does
+    not prove that remote computation stopped.
     """
-    return getattr(exc, PROVIDER_NOT_ENTERED_ATTR, False) is not True
-
-
-#: Attribute set on an exception raised *after* the capability provider call
-#: returned normally. Like the marker above, it lives only on the instance.
-PROVIDER_RETURNED_ATTR = "provider_returned"
-
-
-def mark_provider_returned(exc: BaseException) -> None:
-    """Record that ``exc`` was raised after the provider execution call returned.
-
-    Only the executor marks it, around its own work on a returned extraction.
-    An exception raised by the provider call itself must never be marked: an
-    error or a timeout there does not prove that remote computation stopped.
-    """
-    try:
-        setattr(exc, PROVIDER_RETURNED_ATTR, True)
-    except AttributeError:
-        # See mark_provider_not_entered: not marking keeps the reservation.
-        return
-
-
-def provider_has_returned(exc: BaseException) -> bool:
-    """Whether the provider call had already returned when ``exc`` was raised.
-
-    ``True`` only with the executor's positive evidence, never inferred from the
-    exception type, a deadline or a cancelled state.
-    """
-    return getattr(exc, PROVIDER_RETURNED_ATTR, False) is True
+    evidence = _provider_call(operation)
+    if evidence is not None:
+        evidence.returned = True
 
 
 def _validated(value: str | None, name: str) -> str:
@@ -605,9 +586,8 @@ __all__ = [
     "Operation",
     "OperationRegistry",
     "OperationState",
+    "ProviderCallEvidence",
     "ensure_not_cancelled",
     "mark_provider_not_entered",
     "mark_provider_returned",
-    "may_have_entered_provider",
-    "provider_has_returned",
 ]
