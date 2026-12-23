@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 
 CONTRACT = "canonical-export@1"
 REVISION = "canonical-export/1.1.0"
-DOCSTRUCT_VERSION = "0.6.3"
+DOCSTRUCT_VERSION = "0.6.4"
 #: Pictures travel inside the document as ``data:`` URIs. Case 006 (42 slides) is
 #: 0.15 MB without them and 16.5 MB with its 37 pictures embedded as 160 dpi PNG
 #: crops; see "Size limits" in docs/canonical-export.md.
@@ -258,8 +258,8 @@ def _prepare(request: ExportRequest) -> tuple[dict[str, Any], dict[str, Any]]:
             "toolbox_version": version("acessilia-toolbox"),
             "composition_revision": REVISION,
             "docstruct_version": DOCSTRUCT_VERSION,
-            "normalization": "docstruct.canonical.sanitize_canonical_document@0.6.3",
-            "audit": "docstruct.validation.audit_canonical_document@0.6.3",
+            "normalization": f"docstruct.canonical.sanitize_canonical_document@{DOCSTRUCT_VERSION}",
+            "audit": f"docstruct.validation.audit_canonical_document@{DOCSTRUCT_VERSION}",
             "validation": f"jsonschema@{version('jsonschema')}",
         },
         "format": request.format,
@@ -268,7 +268,10 @@ def _prepare(request: ExportRequest) -> tuple[dict[str, Any], dict[str, Any]]:
         "warnings": [{"message_id": item[0], "parameters": item[1]} for item in audit["WARNING"]],
         "transformations": [
             {
-                "algorithm": "docstruct.export.filters.strip_internal_audit_blocks@0.6.3",
+                "algorithm": (
+                    "docstruct.export.filters.strip_internal_audit_blocks"
+                    f"@{DOCSTRUCT_VERSION}"
+                ),
                 "input_digest": normalized_digest,
                 "output_digest": digest(profiled),
             }
@@ -339,7 +342,10 @@ def _render_input(
     encoded = encode(ast)
     evidence["transformations"].append(
         {
-            "algorithm": f"docstruct.export.pandoc_ast.build_pandoc_ast@0.6.3:{request.format}",
+            "algorithm": (
+                f"docstruct.export.pandoc_ast.build_pandoc_ast@{DOCSTRUCT_VERSION}"
+                f":{request.format}"
+            ),
             "input_digest": digest(profiled),
             "output_digest": fingerprint_bytes(encoded),
         }
