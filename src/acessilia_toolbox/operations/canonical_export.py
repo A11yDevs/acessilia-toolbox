@@ -1,7 +1,9 @@
 """Bounded canonical export composition; Core retains profile/delivery authority.
 
-This internal entry point performs no publication or filesystem writes. Its receipt
-must be retained over a trusted channel before artifacts cross another boundary.
+This composition performs no publication or filesystem writes. Its receipt must be
+retained over a trusted channel before artifacts cross another boundary. TXT and
+HTML are published as ``document.export.canonical@1`` by the ``docstruct-export``
+adapter; DOCX and PDF/UA remain internal.
 """
 
 from __future__ import annotations
@@ -10,12 +12,12 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.metadata import version
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import jsonschema
 from docstruct.canonical import sanitize_canonical_document
 from docstruct.export.filters import strip_internal_audit_blocks
-from docstruct.export.html import document_to_html
+from docstruct.export.html import HtmlLabels, document_to_html
 from docstruct.export.pandoc_ast import build_pandoc_ast
 from docstruct.export.txt import document_to_txt_lines
 from docstruct.profiles import normalize_profile
@@ -25,18 +27,28 @@ from docstruct.validation import (
     validate_against_schema,
     validate_export_profile,
 )
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from acessilia_toolbox.core.errors import ToolboxError
 from acessilia_toolbox.core.fingerprint import canonical_json, fingerprint_bytes
+from acessilia_toolbox.operations.docstruct_envelope import OmittableDTO, omitted
 from acessilia_toolbox.operations.text_batch import OperationalDTO
-from acessilia_toolbox.providers.pandoc_sidecar import PandocSidecarProvider
+
+if TYPE_CHECKING:
+    # Runtime import would be circular: the providers package imports this module.
+    from acessilia_toolbox.providers.pandoc_sidecar import PandocSidecarProvider
 
 CONTRACT = "canonical-export@1"
-REVISION = "canonical-export/1.0.0"
+REVISION = "canonical-export/1.1.0"
 DOCSTRUCT_VERSION = "0.6.3"
-MAX_BYTES = 1024 * 1024
-MAX_RECEIPT_BYTES = 4 * MAX_BYTES
+#: Pictures travel inside the document as ``data:`` URIs. Case 006 (42 slides) is
+#: 0.15 MB without them and 16.5 MB with its 37 pictures embedded as 160 dpi PNG
+#: crops; see "Size limits" in docs/canonical-export.md.
+MAX_BYTES = 32 * 1024 * 1024
+#: The receipt carries the whole normalized document, which normalization can make
+#: larger than the request (numeric tables gain an AST).
+MAX_RECEIPT_BYTES = MAX_BYTES + 4 * 1024 * 1024
 MAX_DEPTH = 64
 MEDIA_TYPES = {
     "txt": "text/plain",
@@ -81,10 +93,27 @@ class SourceBinding(OperationalDTO):
     digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
 
 
-class AuthorizedOptions(OperationalDTO):
-    """Only this explicit option set is supported in the first increment."""
+Label = Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
+
+
+class HtmlExportLabels(OperationalDTO):
+    """The text the HTML page adds to the document, localized by the caller."""
+
+    table_of_contents: Label
+    image_description: Label
+    #: Names a table without a caption. ``{number}`` is its position in the document;
+    #: no other brace is accepted, because Docstruct formats this value.
+    table_region: str = Field(
+        min_length=1, max_length=256, pattern=r"^[^{}]*(\{number\}[^{}]*)?$"
+    )
+
+
+class AuthorizedOptions(OmittableDTO):
+    """The closed set of options a caller can authorize."""
 
     lang: str = Field(min_length=2, max_length=64)
+    #: HTML only. Omitted, the page carries Docstruct's own English labels.
+    labels: HtmlExportLabels | SkipJsonSchema[None] = omitted()
 
 
 class Authorization(OperationalDTO):
@@ -100,6 +129,12 @@ class ExportRequest(OperationalDTO):
     document: dict[str, Any]
     format: Format
     authorization: Authorization
+
+    @model_validator(mode="after")
+    def labels_only_for_html(self) -> ExportRequest:
+        if self.authorization.options.labels is not None and self.format != "html":
+            raise ValueError("labels apply to html only")
+        return self
 
 
 def encode(value: Any) -> bytes:
@@ -275,6 +310,17 @@ def pandoc_renderer(adapter: PandocSidecarProvider) -> Renderer:
     return render
 
 
+def _html_labels(labels: HtmlExportLabels | None) -> HtmlLabels | None:
+    if labels is None:
+        return None
+    # The schema requires a title, so Docstruct's default_title is never rendered.
+    return HtmlLabels(
+        table_of_contents=labels.table_of_contents,
+        image_description=labels.image_description,
+        extra={"table_region": labels.table_region},
+    )
+
+
 def _render_input(
     request: ExportRequest,
     profiled: dict[str, Any],
@@ -284,7 +330,9 @@ def _render_input(
         if request.format == "txt":
             text = "\n".join(document_to_txt_lines(profiled, profile="txt")).strip()
         else:
-            text = document_to_html(profiled, profile="html")
+            text = document_to_html(
+                profiled, profile="html", labels=_html_labels(request.authorization.options.labels)
+            )
         return text.encode("utf-8")
     ast = build_pandoc_ast(profiled, target_format=request.format)
     ast.pop("source_document", None)
@@ -316,7 +364,18 @@ def compose(
 ) -> ExportComposition:
     if check_cancelled is not None:
         check_cancelled()
-    request = parse_request(payload)
+    return compose_request(
+        parse_request(payload), renderer=renderer, check_cancelled=check_cancelled
+    )
+
+
+def compose_request(
+    request: ExportRequest,
+    *,
+    renderer: Renderer | None = None,
+    check_cancelled: Callable[[], None] | None = None,
+) -> ExportComposition:
+    """``compose`` for a request ``parse_request`` has already accepted."""
     profiled, evidence = _prepare(request)
     if check_cancelled is not None:
         check_cancelled()
@@ -367,10 +426,25 @@ def verify_composition(
     The expected digest comes from the trusted completed execution, never from
     the candidate receipt itself. This is integrity checking, not attestation.
     """
+    verify_request_composition(
+        parse_request(payload),
+        receipt,
+        artifact,
+        expected_evidence_digest=expected_evidence_digest,
+    )
+
+
+def verify_request_composition(
+    request: ExportRequest,
+    receipt: bytes,
+    artifact: bytes,
+    *,
+    expected_evidence_digest: str,
+) -> None:
+    """``verify_composition`` for a request ``parse_request`` has already accepted."""
     if fingerprint_bytes(receipt) != expected_evidence_digest:
         raise CanonicalBindingError("Receipt does not match the retained execution evidence.")
     evidence = decode(receipt, max_bytes=MAX_RECEIPT_BYTES)
-    request = parse_request(payload)
     profiled, expected = _prepare(request)
     render_input = _render_input(request, profiled, expected)
     if not isinstance(evidence, dict) or set(evidence) != {*expected, "renderer", "artifact"}:

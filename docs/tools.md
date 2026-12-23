@@ -24,6 +24,7 @@ release removes (issue #N).
 | Accessibility | `accessibility.mark`                                    | pure-python (in-process)                   | [implemented] |
 | PDF/UA        | `document.export.pdf_ua`, `pdf.validate.pdf_ua` (v2: Acessilia PDF/UA-1 supplement; [pdf-ua-validation.md](pdf-ua-validation.md)) | Pandoc + TeX Live, veraPDF (sidecars) | [implemented] |
 | DOCX          | `document.export.docx`                                  | Pandoc (PDF/UA sidecar)                    | [implemented] |
+| Canonical export | [`document.export.canonical@1`](canonical-export.md) (TXT and HTML) | docstruct-export (in-process) | [implemented] |
 | Code          | `code.normalize`                                        | pure-python (in-process)                   | [implemented] |
 | Text          | `text.postprocess`                                      | pure-python (in-process)                   | [implemented] |
 | Normalization | [`document.text.normalize@1`](text-normalization.md)    | docstruct-text (bounded batch, in-process) | [implemented] |

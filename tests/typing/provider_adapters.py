@@ -22,6 +22,7 @@ from acessilia_toolbox.providers import (
     DoclingOcrProvider,
     DoclingProvider,
     DocstructArrangeProvider,
+    DocstructExportProvider,
     DocstructFusionProvider,
     DocstructMathProvider,
     DocstructRepetitionProvider,
@@ -78,6 +79,7 @@ STREAMING: tuple[Callable[[ProviderDescriptor], StreamingProviderAdapter], ...] 
 )
 BYTE_ONLY: tuple[Callable[[ProviderDescriptor], ProviderAdapter], ...] = (
     DocstructArrangeProvider,
+    DocstructExportProvider,
     DocstructFusionProvider,
     DocstructMathProvider,
     DocstructRepetitionProvider,
@@ -121,6 +123,7 @@ VERSIONED_STREAMING: tuple[
     VeraPdfProvider,
 )
 PRE_CACHE_VALIDATING: tuple[Callable[[ProviderDescriptor], PreCacheValidatingAdapter], ...] = (
+    DocstructExportProvider,
     DocstructFusionProvider,
     DocstructMathProvider,
     DocstructRepetitionProvider,

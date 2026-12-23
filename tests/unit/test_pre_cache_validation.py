@@ -365,6 +365,9 @@ VALIDATED_BEFORE_THE_CACHE = {
         VISUAL,
     )
 } | {
+    # A strict envelope whose digest and 32 MiB ceiling decide the request
+    # (tests/unit/test_canonical_export_capability.py).
+    "document.export.canonical@1",
     # The version-2 table contract is cacheable and takes a strict request DTO.
     "document.table.normalize@2",
     # A binary body, but a closed parameter contract and the 32 MiB ceiling of

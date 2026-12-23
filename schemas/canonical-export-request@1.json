@@ -32,19 +32,57 @@
     },
     "AuthorizedOptions": {
       "additionalProperties": false,
-      "description": "Only this explicit option set is supported in the first increment.",
+      "description": "The closed set of options a caller can authorize.",
       "properties": {
         "lang": {
           "maxLength": 64,
           "minLength": 2,
           "title": "Lang",
           "type": "string"
+        },
+        "labels": {
+          "$ref": "#/$defs/HtmlExportLabels",
+          "title": "Labels"
         }
       },
       "required": [
         "lang"
       ],
       "title": "AuthorizedOptions",
+      "type": "object"
+    },
+    "HtmlExportLabels": {
+      "additionalProperties": false,
+      "description": "The text the HTML page adds to the document, localized by the caller.",
+      "properties": {
+        "table_of_contents": {
+          "maxLength": 256,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Table Of Contents",
+          "type": "string"
+        },
+        "image_description": {
+          "maxLength": 256,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Image Description",
+          "type": "string"
+        },
+        "table_region": {
+          "maxLength": 256,
+          "minLength": 1,
+          "pattern": "^[^{}]*(\\{number\\}[^{}]*)?$",
+          "title": "Table Region",
+          "type": "string"
+        }
+      },
+      "required": [
+        "table_of_contents",
+        "image_description",
+        "table_region"
+      ],
+      "title": "HtmlExportLabels",
       "type": "object"
     },
     "SourceBinding": {
@@ -122,5 +160,5 @@
   "title": "ExportRequest",
   "type": "object",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:a11y-devs:schema:canonical-export-request:1.0.0"
+  "$id": "urn:a11y-devs:schema:canonical-export-request:1.1.0"
 }
