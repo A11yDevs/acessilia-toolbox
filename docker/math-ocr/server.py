@@ -85,9 +85,16 @@ def version():
         pkg_version = importlib.metadata.version("rapid_latex_ocr")
     except Exception:
         pkg_version = "0.1.1"
+    try:
+        tokenizers_version = importlib.metadata.version("tokenizers")
+    except Exception:
+        tokenizers_version = "unknown"
     return {
         "version": "0.1.0",
         "rapid_latex_ocr": pkg_version,
+        # It decodes the model's output into LaTeX and the image accepts a range
+        # of versions, so a rebuild must invalidate the execution cache key.
+        "tokenizers": tokenizers_version,
     }
 
 

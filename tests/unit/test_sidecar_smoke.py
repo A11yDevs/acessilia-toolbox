@@ -348,7 +348,9 @@ def _fake_router(
             "rapid-latex-ocr",
             {
                 ("GET", "/health"): _json_resp({"status": "ok"}),
-                ("GET", "/version"): _json_resp({"version": "0.1.0", "rapid_latex_ocr": "0.1.1"}),
+                ("GET", "/version"): _json_resp(
+                    {"version": "0.1.0", "rapid_latex_ocr": "0.1.1", "tokenizers": "0.23.3"}
+                ),
                 ("POST", "/predict"): _json_resp({"latex": "x + 1 = y", "bbox": [0, 0, 320, 96]}),
             },
             "x + 1 = y",
@@ -649,7 +651,9 @@ def test_mineru_inline_middle_json_and_polling_error_paths() -> None:
             "rapid-latex-ocr",
             {
                 ("GET", "/health"): _json_resp({"status": "ok"}),
-                ("GET", "/version"): _json_resp({"rapid_latex_ocr": "0.1.1"}),
+                ("GET", "/version"): _json_resp(
+                    {"rapid_latex_ocr": "0.1.1", "tokenizers": "0.23.3"}
+                ),
                 ("POST", "/predict"): _json_resp(
                     {"latex": "x+1", "bbox": ["0", "0", "10", "10"]}
                 ),
