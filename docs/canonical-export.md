@@ -120,8 +120,8 @@ An HTML export peaks at about 6 to 7 times its request in memory, and TXT at abo
 Requests above 16 MiB (`LARGE_REQUEST_BYTES`) are therefore parsed and rendered one at a
 time in each API process; smaller ones are not affected. Four simultaneous 93 MiB HTML
 exports peaked at 1.3 GiB this way, against 2.4 GiB without it. One took 6 s and the last
-of the four 20 s. The wait does not count as execution time. A request that gets no turn
-within the provider's timeout is refused with `503`, and may be retried. The Compose files
+of the four 20 s. The wait does not count as execution time. A request that waits
+longer than the provider's timeout in total is refused with `503`, and may be retried. The Compose files
 set no memory limit for the Toolbox, so size the host for it.
 
 The document's top-level `metadata` holds a second copy of every page, plus workflow

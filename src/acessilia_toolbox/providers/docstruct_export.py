@@ -116,7 +116,7 @@ class DocstructExportProvider:
                 "canonical export accepts no execution parameters",
                 reason="parameters_not_accepted",
             )
-        with self._turn(len(payload)):
+        with self._turn(len(payload), self.descriptor.timeout_seconds) as remaining_wait:
             # The wait for a turn is not execution time.
             started = perf_counter()
             request = parse_request(payload)
@@ -129,28 +129,35 @@ class DocstructExportProvider:
         return ValidatedRequest(
             capability_id,
             capability_version,
-            (request, stem, len(payload)),
+            (request, stem, len(payload), remaining_wait),
             validation_seconds,
         )
 
     def execute_validated(self, request: ValidatedRequest) -> ExtractionResult:
-        export, stem, size = cast("tuple[ExportRequest, str, int]", request.value)
-        with self._turn(size):
+        export, stem, size, wait = cast(
+            "tuple[ExportRequest, str, int, float]", request.value
+        )
+        with self._turn(size, wait):
             return self._compose(export, stem, request.validation_seconds)
 
     @contextmanager
-    def _turn(self, size: int) -> Iterator[None]:
-        """Hold the process's single turn while a large request is worked on."""
+    def _turn(self, size: int, wait: float) -> Iterator[float]:
+        """Hold the process's single turn while a large request is worked on.
+
+        Yields what is left of ``wait``. Validating and composing a request share
+        one allowance, so it never waits longer than the provider's timeout.
+        """
         if size <= LARGE_REQUEST_BYTES:
-            yield
+            yield wait
             return
-        if not _LARGE_TURN.acquire(timeout=self.descriptor.timeout_seconds):
+        asked = perf_counter()
+        if not _LARGE_TURN.acquire(timeout=wait):
             raise ProviderUnavailableError(
                 "another large canonical export is still running; retry later",
                 provider=self.descriptor.id,
             )
         try:
-            yield
+            yield max(0.0, wait - (perf_counter() - asked))
         finally:
             _LARGE_TURN.release()
 

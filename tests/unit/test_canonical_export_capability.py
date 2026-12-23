@@ -458,6 +458,11 @@ def test_a_large_export_that_gets_no_turn_is_refused_and_a_small_one_runs(store,
         monkeypatch.setattr(docstruct_export, "LARGE_REQUEST_BYTES", 0)
         with pytest.raises(ProviderUnavailableError, match="retry later"):
             validate()
+    # The wait before parsing is taken from the wait before rendering.
+    with adapter._turn(1, 5.0) as remaining:
+        assert 4.0 < remaining <= 5.0
+        with pytest.raises(ProviderUnavailableError), adapter._turn(1, 0.0):
+            pytest.fail("two large exports ran together")
     # A refusal inside the turn gives it back.
     with pytest.raises(export.CanonicalExportError):
         adapter.validate_request(CAPABILITY, 1, b"{}", media_type="application/json")
