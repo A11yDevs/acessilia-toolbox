@@ -170,10 +170,13 @@ class CapabilityExecutor:
                     ensure_not_cancelled(operation)
                     # Members only the cache can answer (a hit, a served mode) are
                     # recorded in the stored document the adapter declares them for.
-                    return apply_cache_observed_fields(dispatch.adapter, manifest, cached)
+                    served = apply_cache_observed_fields(dispatch.adapter, manifest, cached)
+                    # The owner's task can be interrupted and never see this result.
+                    mark_provider_not_entered(operation)
+                    return served
 
             ensure_not_cancelled(operation)
-        except Exception:
+        except BaseException:
             mark_provider_not_entered(operation)
             raise
         if validated is None:

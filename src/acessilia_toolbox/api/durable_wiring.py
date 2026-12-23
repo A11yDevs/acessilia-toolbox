@@ -373,8 +373,9 @@ async def run_and_complete(
                 not executor_entered or proxy.provider_call.not_entered
             ):
                 # Either the failure happened while preparing the input (the
-                # executor was never called), or the executor proved it happened
-                # before its provider execution call. Pre-entry adapter hooks
+                # executor was never called), or the executor proved it ended
+                # before its provider execution call: a pre-entry failure, or a
+                # cache hit whose waiting task was interrupted. Pre-entry adapter hooks
                 # (request validation, version probes) may have contacted the
                 # provider, but no execution call was started, so there is no
                 # execution to be uncertain about. This branch and the one above
@@ -386,7 +387,7 @@ async def run_and_complete(
                     attempt_id=acquired.attempt_id,
                     evidence_kind="provider_not_entered",
                     evidence_detail=(
-                        "execution failed before the provider execution call; "
+                        "execution ended before the provider execution call; "
                         "no execution call was started"
                     ),
                 )

@@ -538,7 +538,7 @@ class ProviderCallEvidence:
     exception: an instance raised again by a later provider call proves nothing.
     """
 
-    #: The executor failed before it started the provider execution call.
+    #: The executor ended, by failure or cache hit, without starting the provider call.
     not_entered: bool = False
     #: The provider execution call returned normally.
     returned: bool = False
@@ -551,10 +551,10 @@ def _provider_call(operation: CancellableOperation | None) -> ProviderCallEviden
 
 
 def mark_provider_not_entered(operation: CancellableOperation | None) -> None:
-    """Record that this attempt failed before its provider execution call started.
+    """Record that this attempt ended without starting its provider execution call.
 
-    The executor marks its own pre-provider boundaries, so a caller arbitrating
-    the failure can distinguish "no execution call started" from "outcome
+    The executor marks its own pre-provider boundaries, a failure or a cache hit,
+    so a caller arbitrating the outcome can distinguish "no execution call started" from "outcome
     unknown" without parsing exception types or messages.
     """
     evidence = _provider_call(operation)

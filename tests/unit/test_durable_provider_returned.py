@@ -12,10 +12,13 @@ dispatcher and the synchronous REST request.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import sqlite3
+import threading
 from dataclasses import replace
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from tests.fixtures.durable_async import (
@@ -33,8 +36,14 @@ from tests.fixtures.durable_rest import _qualified_sqlite_if_older_host  # noqa:
 
 from acessilia_toolbox.core.capability import CapabilityProviderBinding
 from acessilia_toolbox.core.errors import ProviderTimeoutError, ProviderUnavailableError
+from acessilia_toolbox.core.operations import ProviderCallEvidence
 
 RETURNED = "provider execution call returned; the attempt failed or was cancelled afterwards"
+
+
+NOT_ENTERED = (
+    "execution ended before the provider execution call; no execution call was started"
+)
 
 
 class RecordingCache:
@@ -76,8 +85,38 @@ def owner(request, tmp_path, monkeypatch):
                 )
             return dispatcher.durable.get_operation(operation_id, task_id=TASK)
 
+        async def interrupt(operation_id, entered, release):
+            """Cancel the task that owns the attempt while its worker is blocked."""
+            if request.param == "async":
+                await dispatcher.submit(
+                    operation_id=operation_id, task_id=TASK, provider_id=PROVIDER,
+                    input_artifact_id=input_id,
+                    expected_authority_id=dispatcher.durable.authority_id,
+                )
+                task = asyncio.create_task(dispatcher.run_once())
+            else:
+                api = httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app), base_url="http://test"
+                )
+                task = asyncio.create_task(api.post(
+                    "/v1/capabilities/math.recognize:execute",
+                    headers={**HEADERS, "X-Acessilia-Operation-Id": operation_id},
+                    data={"provider": PROVIDER, "version": "2", "artifact_id": input_id},
+                ))
+            try:
+                assert await asyncio.to_thread(entered.wait, 5)
+                task.cancel()
+                await asyncio.sleep(0)
+            finally:
+                release.set()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            assert task.cancelled()
+            return dispatcher.durable.get_operation(operation_id, task_id=TASK)
+
         yield SimpleNamespace(
-            run=run, client=client, durable=dispatcher.durable, runner=dispatcher.runner,
+            run=run, interrupt=interrupt, client=client,
+            durable=dispatcher.durable, runner=dispatcher.runner,
             adapter=dispatcher.runner._adapter_factory, artifacts=artifacts,
             manifest=capabilities.get("math.recognize", 2), cache=dispatcher.runner._cache,
             root=tmp_path,
@@ -254,3 +293,78 @@ def test_reused_exception_carries_no_evidence_into_another_attempt(
     assert (second.state, second.physical_execution) == ("failed", "possibly_active")
     assert occupied(owner) == 1
     assert evidence(owner, "next") == [(None, None)]
+
+
+@pytest.mark.parametrize(
+    ("point", "expected"),
+    [
+        ("cache-hit", ("provider_not_entered", NOT_ENTERED)),
+        ("pre-entry-failure", ("provider_not_entered", NOT_ENTERED)),
+        ("provider-returns", ("provider_termination_confirmed", RETURNED)),
+        ("provider-raises", (None, None)),
+    ],
+)
+def test_interrupted_owner_task_keeps_the_evidence_of_its_worker(
+    owner, monkeypatch, point, expected
+):
+    # The awaiting task is cancelled, not the operation: run_blocking joins the
+    # worker and then raises CancelledError whatever the executor returned.
+    # Each way out of the executor must therefore have left its own evidence.
+    entered, release = threading.Event(), threading.Event()
+
+    def block(result=None, error=None):
+        entered.set()
+        assert release.wait(5)
+        if error is not None:
+            raise error
+        return result
+
+    if point == "cache-hit":
+        assert owner.run("fills-the-cache").state == "finished"
+        assert len(owner.cache.data) == 1
+    before = calls(owner.root)
+
+    with monkeypatch.context() as patch:
+        if point == "cache-hit":
+            read = owner.cache.get
+            patch.setattr(owner.cache, "get", lambda key: block(read(key)))
+        elif point == "pre-entry-failure":
+            patch.setattr(
+                owner.runner.output_validation, "prepare",
+                lambda *args: block(error=ProviderUnavailableError("schema unavailable")),
+            )
+        elif point == "provider-returns":
+            after_provider(patch, owner, block)
+        else:
+            after_provider(
+                patch, owner, lambda _: block(error=ProviderTimeoutError("still running"))
+            )
+        record = asyncio.run(owner.interrupt(OPERATION, entered, release))
+
+    entered_provider = point.startswith("provider-")
+    assert calls(owner.root) == before + ["called"] * entered_provider
+    assert evidence(owner) == [expected]
+    released = expected[0] is not None
+    assert record.physical_execution == ("drained" if released else "possibly_active")
+    assert occupied(owner) == (0 if released else 1)
+    assert owner.run("next").state == ("finished" if released else "queued")
+
+
+def test_control_exception_before_the_provider_call_is_recorded(owner, monkeypatch):
+    # run_blocking also carries exceptions outside ``Exception`` to the owner.
+    class Stop(BaseException):
+        pass
+
+    def stop(*args):
+        raise Stop
+
+    monkeypatch.setattr(owner.runner.output_validation, "prepare", stop)
+    operation = SimpleNamespace(
+        operation_id=OPERATION, cancel_requested=False, provider_call=ProviderCallEvidence()
+    )
+    with pytest.raises(Stop):
+        owner.runner.execute(
+            "math.recognize", PNG, filename="crop.png", media_type="image/png",
+            provider_id=PROVIDER, capability_version=2, operation=operation,
+        )
+    assert operation.provider_call == ProviderCallEvidence(not_entered=True)

@@ -94,7 +94,8 @@ Each worker acquisition increments `ownership_generation` (fencing token) and re
   The other exception is a call that never started: when the executor fails before invoking the
   provider (manifest or input validation, output-contract preparation, cache-key
   preparation, a cancellation checkpoint), it records that on the attempt and the
-  caller confirms `provider_not_entered`, because no execution call was started. Adapter
+  caller confirms `provider_not_entered`, because no execution call was started. A cache hit
+  records the same, so interrupting the task that awaits it also releases the slot. Adapter
   hooks run before that point (request validation, reported-version probes) may still
   contact a live endpoint; the evidence covers execution, not every provider request.
   A cancellation, timeout or error raised inside the provider call is never marked and
