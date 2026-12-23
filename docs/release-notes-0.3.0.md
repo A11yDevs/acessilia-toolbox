@@ -51,6 +51,11 @@ in-process Docstruct capabilities under 0.6.3 are not reused. Of the functions t
 Toolbox calls, only the canonical export changes its output: code inside a note or
 warning is kept as code.
 
+**Update the Core first.** A Core whose fusion reader accepts only Docstruct 0.6.3
+refuses every `document.fusion.candidate@1` result of this release ("Unsupported
+Docstruct runtime version"). Deploy this Toolbox only after the Core in use accepts
+0.6.4 (A11yDevs/acessilia#1247).
+
 ## `math.convert@2` and `math.verbalize@2`
 
 Both capabilities gain version 2 (`capabilities/math.convert.v2.yaml`,
