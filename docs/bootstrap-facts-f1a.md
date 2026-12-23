@@ -14,7 +14,9 @@ required. This increment does not complete F1a or retire Core's existing paths.
 
 ## Ownership and execution boundary
 
-The composition calls the unchanged, hash-pinned Docstruct 0.6.0 library locally:
+The composition calls the unchanged, hash-pinned Docstruct library locally. It was
+first published with Docstruct 0.6.0, the version the examples below show; a result
+names the version pinned when it was produced (`DOCSTRUCT_VERSION`, now 0.6.4):
 
 | Fact | Algorithm | Result |
 | --- | --- | --- |

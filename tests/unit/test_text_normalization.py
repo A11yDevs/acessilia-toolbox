@@ -362,6 +362,27 @@ def test_provenance_and_cache_bind_input_versions_and_repeat_the_same_observatio
     )
 
 
+def test_the_docstruct_version_alone_separates_the_cache(monkeypatch):
+    from tests.unit.test_executor import DictCache
+
+    runtime = executor(cache=DictCache())
+
+    def execute():
+        return runtime.execute(
+            CAPABILITY, payload(), filename="batch.json", media_type="application/json"
+        )
+
+    with monkeypatch.context() as old:
+        old.setattr(docstruct_text, "DOCSTRUCT_VERSION", "0.6.3")
+        previous = execute()
+        assert execute().provenance.cache_hit
+    current = execute()
+    assert previous.provenance.model_versions["docstruct"] == "0.6.3"
+    assert not current.provenance.cache_hit
+    assert current.provenance.cache_key != previous.provenance.cache_key
+    assert execute().provenance.cache_hit
+
+
 def test_cancellation_after_computation_prevents_storage_and_cache(monkeypatch):
     operation = Operation("normalize-op", "task", None, CAPABILITY)
     original = docstruct_text.normalize_text

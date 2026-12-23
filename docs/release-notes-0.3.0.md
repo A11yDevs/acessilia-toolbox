@@ -51,10 +51,31 @@ in-process Docstruct capabilities under 0.6.3 are not reused. Of the functions t
 Toolbox calls, only the canonical export changes its output: code inside a note or
 warning is kept as code.
 
-**Update the Core first.** A Core whose fusion reader accepts only Docstruct 0.6.3
-refuses every `document.fusion.candidate@1` result of this release ("Unsupported
-Docstruct runtime version"). Deploy this Toolbox only after the Core in use accepts
-0.6.4 (A11yDevs/acessilia#1247).
+**Update the Core first.** The Core in use must already be running both changes;
+merging them is not enough:
+
+| Core change | Without it |
+|---|---|
+| A11yDevs/acessilia#1247 | every `document.fusion.candidate@1` result of this release is refused ("Unsupported Docstruct runtime version") |
+| A11yDevs/acessilia#1248 | every `document.text.normalize@1` result of this release is refused by the SDK |
+
+Order of deployment:
+
+1. Deploy the Core with both changes. It accepts Docstruct 0.6.3 and 0.6.4, so it
+   works with the Toolbox before and after this update.
+2. Let running operations finish. Without the durable store
+   ([durable-operations-store.md](durable-operations-store.md)), operations live in
+   the process: restarting the container loses them and their deduplication.
+3. Deploy this Toolbox. On a server that follows `develop`
+   ([auto-update.md](auto-update.md)), merging is deploying.
+
+Rollback: the Toolbox can return to 0.6.3 while the Core keeps both changes. Do not
+roll the Core back to a version without them while this Toolbox is running, or while
+it still has to read fusion candidates produced under 0.6.4.
+
+Cache and retained results are different. A cache entry written under 0.6.3 is not
+reused: the same request runs again under 0.6.4. A result already retained, by the
+Core or by the durable store, is returned as it was stored and still names 0.6.3.
 
 ## `math.convert@2` and `math.verbalize@2`
 
