@@ -24,6 +24,7 @@ from acessilia_toolbox.core.errors import (
     PayloadTooLargeError,
     ProviderExecutionError,
     ProviderTimeoutError,
+    ProviderUnavailableError,
     UnsupportedMediaTypeError,
 )
 from acessilia_toolbox.core.executor import CapabilityExecutor
@@ -323,6 +324,45 @@ def test_failure_and_overrun_are_typed_and_publish_nothing(store, tmp_path, monk
     with pytest.raises(ProviderTimeoutError):
         run(slow, body(request_for()))
     assert stored_files(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "stopped_by,written",
+    [("storage", 0), ("storage", 1), ("storage", 2), ("cancel", 1), ("cancel", 2), ("cancel", 3)],
+)
+def test_an_interrupted_publication_delivers_and_caches_nothing(
+    store, monkeypatch, stopped_by, written
+):
+    """Writes already made stay, unreferenced; a repeated request completes."""
+
+    class Operation:
+        operation_id = "op-12a"
+        cancel_requested = False
+
+    operation = Operation()
+    original = store.put
+    kept = []
+
+    def put(payload, **kwargs):
+        if stopped_by == "storage" and len(kept) == written:
+            raise ProviderUnavailableError("storage is down")
+        kept.append(original(payload, **kwargs))
+        operation.cancel_requested = stopped_by == "cancel" and len(kept) == written
+        return kept[-1]
+
+    cache = MemoryCache()
+    expected = ProviderUnavailableError if stopped_by == "storage" else OperationCancelledError
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "put", put)
+        with pytest.raises(expected):
+            run(executor(store, cache=cache), body(request_for()), operation=operation)
+    assert len(kept) == written and cache.entries == {}
+    assert all(store.get(ref.artifact_id) for ref in kept)
+
+    result = run(executor(store, cache=cache), body(request_for()))
+    assert not result.provenance.cache_hit
+    for name in ("artifact", "receipt"):
+        assert store.get(result.document[name]["artifact_id"])
 
 
 # --- Limits ----------------------------------------------------------------------
