@@ -47,6 +47,7 @@ from acessilia_toolbox.api.blocking import drain_task, run_blocking
 from acessilia_toolbox.api.durable_results import restore_response, retain_response
 from acessilia_toolbox.api.schemas import ExecutionResponse, OperationCancelResponse
 from acessilia_toolbox.core.durable_operations_policy import (
+    OperationInterruptedBeforeExecutionError,
     OperationWaitTimeoutError,
     StaleOwnershipError,
 )
@@ -94,7 +95,9 @@ def input_artifact_identity(source: Mapping[str, Any]) -> str:
     return str(source["content"])
 
 
-def _error_payload(exc: BaseException) -> dict[str, Any]:
+def _error_payload(
+    exc: BaseException, *, provider_not_entered: bool = False
+) -> dict[str, Any]:
     if isinstance(exc, ToolboxError):
         payload: dict[str, Any] = {
             "code": exc.code,
@@ -105,6 +108,11 @@ def _error_payload(exc: BaseException) -> dict[str, Any]:
             payload["details"] = exc.details
         return payload
     if isinstance(exc, (asyncio.CancelledError, SystemExit, KeyboardInterrupt)):
+        if provider_not_entered:
+            # The same evidence releases the physical slot: nothing is uncertain.
+            return _error_payload(OperationInterruptedBeforeExecutionError(
+                "execution attempt was interrupted before the provider execution call"
+            ))
         # Drained after ownership handoff (see api.blocking.run_blocking): the
         # provider call may have actually succeeded or failed, but that
         # outcome was discarded by the interruption. This is genuine
@@ -265,7 +273,7 @@ async def acquire_attempt(
     except BaseException as exc:
         if acquired is not None:
             try:
-                await _complete_failed(durable, acquired, exc)
+                await _complete_failed(durable, acquired, exc, provider_not_entered=True)
             finally:
                 await run_blocking(
                     durable.confirm_attempt_terminated,
@@ -377,7 +385,10 @@ async def run_and_complete(
         return response
     except BaseException as exc:
         provider_failure = exc
-        cancelled = await _complete_failed(durable, acquired, exc)
+        cancelled = await _complete_failed(
+            durable, acquired, exc,
+            provider_not_entered=not executor_entered or proxy.provider_call.not_entered,
+        )
         if cancelled:
             raise OperationCancelledError(
                 "operation was cancelled", operation_id=acquired.operation_id
@@ -436,7 +447,11 @@ async def run_and_complete(
 
 
 async def _complete_failed(
-    durable: DurableOperationStore, acquired: AcquiredWork, exc: BaseException
+    durable: DurableOperationStore,
+    acquired: AcquiredWork,
+    exc: BaseException,
+    *,
+    provider_not_entered: bool,
 ) -> bool:
     """Arbitrate logical failure/cancellation without claiming remote physical stop."""
     try:
@@ -446,7 +461,7 @@ async def _complete_failed(
             ownership_generation=acquired.ownership_generation,
             worker_id=acquired.worker_id,
             outcome="failed",
-            error=_error_payload(exc),
+            error=_error_payload(exc, provider_not_entered=provider_not_entered),
         )
     except ToolboxError:
         # The owner's original exception still takes priority over a

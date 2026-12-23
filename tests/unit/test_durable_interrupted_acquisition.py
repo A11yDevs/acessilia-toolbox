@@ -58,9 +58,9 @@ def owner(request, tmp_path, monkeypatch):
                 },
             )
 
-    with TestClient(app):
+    with TestClient(app) as client:
         yield SimpleNamespace(
-            start=start, durable=dispatcher.durable, slots=dispatcher.slots, root=tmp_path,
+            start=start, client=client, durable=dispatcher.durable, root=tmp_path,
             acquire="acquire_next" if request.param == "async" else "acquire",
         )
     dispatcher.durable.close()
@@ -116,9 +116,16 @@ def test_interrupted_acquisition_releases_the_slot_it_won(owner, monkeypatch):
         ))
     record = owner.durable.get_operation(OPERATION, task_id=TASK)
     assert (record.state, record.physical_execution) == ("failed", "drained")
+    # The retained error agrees with the evidence: nothing about it is uncertain.
+    assert record.error["code"] == "operation_interrupted_before_execution"
+    assert record.error["http_status"] == 409
     assert attempts(owner) == [("provider_not_entered",)]
     assert occupied(owner) == 0
     assert calls(owner.root) == []
+    replay = owner.client.get(f"/v1/operations/{OPERATION}/result", headers=HEADERS)
+    assert replay.status_code == 409
+    assert replay.json()["code"] == "operation_interrupted_before_execution"
+    assert replay.json()["details"]["terminal"] is True
     assert run_next(owner).state == "finished"
     assert calls(owner.root) == ["called"]
 

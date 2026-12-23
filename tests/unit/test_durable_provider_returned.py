@@ -46,6 +46,10 @@ NOT_ENTERED = (
 )
 
 
+BEFORE_EXECUTION = "operation_interrupted_before_execution"
+UNCERTAIN = "operation_outcome_uncertain"
+
+
 class RecordingCache:
     def __init__(self):
         self.data = {}
@@ -296,16 +300,18 @@ def test_reused_exception_carries_no_evidence_into_another_attempt(
 
 
 @pytest.mark.parametrize(
-    ("point", "expected"),
+    ("point", "expected", "error"),
     [
-        ("cache-hit", ("provider_not_entered", NOT_ENTERED)),
-        ("pre-entry-failure", ("provider_not_entered", NOT_ENTERED)),
-        ("provider-returns", ("provider_termination_confirmed", RETURNED)),
-        ("provider-raises", (None, None)),
+        ("input", ("provider_not_entered", NOT_ENTERED), BEFORE_EXECUTION),
+        ("cache-hit", ("provider_not_entered", NOT_ENTERED), BEFORE_EXECUTION),
+        ("pre-entry-failure", ("provider_not_entered", NOT_ENTERED), BEFORE_EXECUTION),
+        # The provider was called and its outcome was discarded.
+        ("provider-returns", ("provider_termination_confirmed", RETURNED), UNCERTAIN),
+        ("provider-raises", (None, None), UNCERTAIN),
     ],
 )
 def test_interrupted_owner_task_keeps_the_evidence_of_its_worker(
-    owner, monkeypatch, point, expected
+    owner, monkeypatch, point, expected, error
 ):
     # The awaiting task is cancelled, not the operation: run_blocking joins the
     # worker and then raises CancelledError whatever the executor returned.
@@ -325,7 +331,16 @@ def test_interrupted_owner_task_keeps_the_evidence_of_its_worker(
     before = calls(owner.root)
 
     with monkeypatch.context() as patch:
-        if point == "cache-hit":
+        if point == "input":
+            retrieve = owner.runner.retrieve_artifact_to
+
+            def retrieve_input(*args, **kwargs):
+                ref = retrieve(*args, **kwargs)
+                # Submission reads the input too, before any attempt exists.
+                return block(ref) if occupied(owner) else ref
+
+            patch.setattr(owner.runner, "retrieve_artifact_to", retrieve_input)
+        elif point == "cache-hit":
             read = owner.cache.get
             patch.setattr(owner.cache, "get", lambda key: block(read(key)))
         elif point == "pre-entry-failure":
@@ -344,6 +359,7 @@ def test_interrupted_owner_task_keeps_the_evidence_of_its_worker(
     entered_provider = point.startswith("provider-")
     assert calls(owner.root) == before + ["called"] * entered_provider
     assert evidence(owner) == [expected]
+    assert (record.state, record.error["code"]) == ("failed", error)
     released = expected[0] is not None
     assert record.physical_execution == ("drained" if released else "possibly_active")
     assert occupied(owner) == (0 if released else 1)

@@ -98,7 +98,9 @@ Each worker acquisition increments `ownership_generation` (fencing token) and re
   records the same, so interrupting the task that awaits it also releases the slot. A task interrupted while
   its acquisition still runs in a worker thread confirms the same kind for the attempt that
   thread acquired, because the executor was never called; if the acquisition itself failed,
-  its commit is unknown and nothing is released. Adapter
+  its commit is unknown and nothing is released. An interruption with that evidence is
+  retained as `409 operation_interrupted_before_execution`; `operation_outcome_uncertain`
+  stays for interruptions after the provider call may have started. Adapter
   hooks run before that point (request validation, reported-version probes) may still
   contact a live endpoint; the evidence covers execution, not every provider request.
   A cancellation, timeout or error raised inside the provider call is never marked and
