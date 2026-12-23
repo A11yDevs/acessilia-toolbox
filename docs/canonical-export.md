@@ -4,25 +4,114 @@ This is the first Toolbox [#256](https://github.com/A11yDevs/acessilia-toolbox/i
 increment, based on `develop` at `db44fae7b1faff23b40a19a9b14a7bbd9d7a80e2`.
 The [ACP implementation report](reports/256-acp-implementation-report.json) records
 the implementation revision, local evidence, limitations and pending acceptance.
-It publishes an integration contract and an **internal synchronous composition**,
-`acessilia_toolbox.operations.canonical_export.compose`. No new REST/MCP capability
-is registered and existing Pandoc AST capabilities retain their contracts. This
-increment does not activate a Core consumer or establish full issue acceptance.
+It published an integration contract and an internal synchronous composition,
+`acessilia_toolbox.operations.canonical_export.compose`. TXT and HTML are now public
+as [`document.export.canonical@1`](#capability-documentexportcanonical1); DOCX and
+PDF/UA remain internal, and the existing Pandoc AST capabilities retain their
+contracts. No Core consumer is active yet.
 
 The accepted sources are Core
 [ADR-0026](https://github.com/A11yDevs/acessilia/blob/f5ee6c730158d0244be738ac91a797dc280e01b1/docs/adr/0026-strict-canonical-export-gate.md)
 and [ADR-0032](https://github.com/A11yDevs/acessilia/blob/f5ee6c730158d0244be738ac91a797dc280e01b1/docs/adr/0032-toolbox-runtime-library-placement.md).
-Docstruct remains independent and pinned to its existing 0.6.0 wheel and SHA-256
-`b63b809bfc1d7b1dd7072273c5dd829b00843332017415d68d6ca962ab5b4120`.
+Docstruct remains independent and pinned to its 0.6.3 wheel and SHA-256
+`1b32ce80417be62dcdabef8340286d0ad2c98a86f094d156a86256a7dc67f81c`.
 The runtime imports neither Core nor SDK. No Docstruct algorithm is copied.
+
+## Capability `document.export.canonical@1`
+
+Provider `docstruct-export` 1.0.0, in process. It runs the composition below for
+`txt` and `html`, verifies it, and stores two artifacts: the rendered file and the
+receipt. The deployment therefore needs an artifact store.
+
+- Request: [`canonical-export-request@1`](../schemas/canonical-export-request@1.json),
+  as `application/json`, with no execution parameters. Send it inline as `file`, or
+  store it first and send its `artifact_id`; both take the same path and limit.
+- Result: [`canonical-export-result@1`](../schemas/canonical-export-result@1.json):
+  the `source` binding, `format`, `profile`, and one reference (`artifact_id`,
+  `media_type`, `size_bytes`) for `artifact` and one for `receipt`.
+- Receipt: [`canonical-export-receipt@1`](../schemas/canonical-export-receipt@1.json).
+  `receipt.artifact_id` is the evidence digest, the SHA-256 of the receipt bytes.
+
+Before delivering the file, the consumer checks that `source` (document, revision
+and digest), `format` and `profile` are the ones it sent, and that the downloaded
+bytes hash to `artifact.artifact_id`. The receipt carries the evidence behind them.
+
+A request for `docx` or `pdf_ua` is `invalid_input` (400) with reason
+`format_not_served`; execution parameters are `invalid_input` with reason
+`parameters_not_accepted`; a request over the byte limit is `payload_too_large`
+(413). The remaining refusals are in
+[Errors and independent fixtures](#errors-and-independent-fixtures). A refused,
+failed or cancelled request stores no file and is not cached, and there is no retry.
+
+The envelope and the input digest are checked before the execution cache is read;
+the canonical gate runs on a miss. The cache key covers every version the receipt
+records: provider, Toolbox, Docstruct, `jsonschema` and the composition revision.
+
+### Labels
+
+`authorization.options.labels` localizes the text the HTML page adds to the document.
+All three are required when `labels` is present:
+
+| Label | Where it appears |
+|---|---|
+| `table_of_contents` | Heading and accessible name of the contents list |
+| `image_description` | Summary of an image's long description |
+| `table_region` | Accessible name of a table without a caption; `{number}` is its position |
+
+`{number}` is the only placeholder accepted, and at most once. When `labels` is
+omitted, the page carries Docstruct's English defaults (`Contents`, `Image
+description`, `Table {number}`), whatever the document language, so a caller with
+non-English documents must send them. Labels with any other format are refused.
+There is no title label: the schema requires a title, so Docstruct's default title
+is never rendered. TXT has no label option because the Core does not localize its
+only label either, the prefix of a formula without speech.
+
+### Profile
+
+The profile must equal the format. The Core's `profile_name` argument admits other
+pairs, but at Core `0c61c1ce` every production caller passes the format's own profile
+(`txt/txt`, `html/html`, `docx/docx`, `pdf_ua/pdf_ua`), so version 1 accepts no other.
+
+### Size limits
+
+A request is at most 32 MiB and a receipt at most 36 MiB. The first increment allowed
+1 and 4 MiB. Measured on 2026-12-23 with the documents the Core's builder produces from
+extractions of `acessilia-dataset` cases 006 (42 slides, 37 pictures) and 036 (5 pages):
+
+| Document | Request | Receipt | HTML | Time |
+|---|---|---|---|---|
+| 036, Docling | 0.05 MB | 0.05 MB | 0.02 MB | 0.1 s |
+| 006, MinerU, no embedded pictures | 0.12 MB | 0.13 MB | 0.03 MB | 0.2 s |
+| 006, every picture embedded as a 160 dpi PNG crop | 16.4 MB | 16.5 MB | 16.4 MB | 2.0 s |
+| The same, with the document's `metadata` | 32.9 MB | 32.9 MB | 16.4 MB | 3.0 s |
+
+The third row is an upper bound for that case: the Core embeds a picture
+(`metadata.src`, a `data:` URI) only when it inspected the region or the page. In case
+006 the raw tables and one code block had to be regularized first, because both the Core
+and this gate refuse the unprocessed extraction. A receipt repeats the whole normalized
+document, hence its extra 4 MiB for what normalization adds.
+
+The document's top-level `metadata` holds a second copy of every page, plus workflow
+data that must not leave the Core. No renderer reads it, and the schema does not require
+it. **The Core should leave it out**, which halves the request.
+
+### Known difference from the Core
+
+The Toolbox pins Docstruct 0.6.3 and the Core runs 0.6.4, which has no published wheel.
+The one difference found is a `note` or `warning` whose `metadata.content_type` is
+`code`: 0.6.4 keeps it in `<pre><code>` with its whitespace, while 0.6.3 renders a
+paragraph and can lose tabs, in TXT too. The Core must not switch to this capability
+before the pin moves to 0.6.4.
 
 ## Representation, ownership and compatibility
 
-The Toolbox owns `canonical-export@1`, revision `canonical-export/1.0.0`.
+The Toolbox owns `canonical-export@1`, revision `canonical-export/1.1.0`. Revision
+1.1.0 adds the optional HTML labels and raises the size limits; a request without
+labels renders the same bytes as in 1.0.0.
 The [request schema](../schemas/canonical-export-request@1.json) and
 [receipt schema](../schemas/canonical-export-receipt@1.json) are JSON Schema
-2020-12. Their schema IDs carry `1.0.0`; breaking envelope changes require a new
-major contract. Version 1 currently supports only the installed Docstruct 0.6.0
+2020-12. Their schema IDs carry `1.1.0`; breaking envelope changes require a new
+major contract. Version 1 currently supports only the installed Docstruct 0.6.3
 combination; an incompatible runtime fails explicitly. Provenance includes the
 Toolbox distribution version, composition revision, Docstruct version, schema
 identity/digest, normalization/audit algorithm revisions and validation engine.
@@ -39,7 +128,8 @@ normalization does not invent a new application revision. Its output is identifi
 by source identity/revision plus normalized digest and algorithm revision. Both
 input and normalized document survive in the linkage; they are not interchangeable.
 
-The Core explicitly authorizes `profile`, `options.lang` and `recovery: "none"`.
+The Core explicitly authorizes `profile`, `options.lang`, the optional
+`options.labels` (HTML only) and `recovery: "none"`.
 The supported format/profile pairs are `txt/txt`, `html/html`, `docx/docx` and
 `pdf_ua/pdf_ua`. Language must equal the normalized document's language. Unknown
 options, recovery policies and mismatched format/profile pairs fail. There is no
@@ -69,11 +159,12 @@ The sanitizer's existing numeric-table normalization and metadata extensions sta
 accepted. Schema-version strings and extra canonical fields retain the schema's
 actual constraints. No canonical schema fork or additional normalization is added.
 
-**Known schema limit:** Docstruct 0.6.0 declares `block.children` as an array without
+**Known schema limit:** Docstruct 0.6.3 declares `block.children` as an array without
 an item schema. Its arbitrary child values therefore are not schema-invalid, even
 when they look like custom blocks. This increment preserves that ADR-0026 behavior
 and tests it explicitly. A stronger recursive block contract needs a Docstruct-owned
-schema change and explicit compatibility approval; this is an open acceptance gap.
+schema change and explicit compatibility approval. It is a documented exclusion in 0.3.0,
+to be restricted in 0.4.0 (A11yDevs/acessilia#1106, D2).
 The gate is not a claim that all schema-permitted extensions have semantic coverage.
 
 The post-filter profile check can reject a technical paragraph nested in a basic
@@ -84,14 +175,15 @@ uses the unchanged schema and does not resolve the Docstruct-owned RV-01 conditi
 
 The operation never creates directories, overwrites files, stores artifacts, caches
 success, publishes downloads or registers tokens. Rejection returns no receipt or
-artifact, and existing artifacts remain untouched. A future registered adapter must
-run this composition and its verification before any executor publication; existing
+artifact, and existing artifacts remain untouched. The registered adapter runs this
+composition and its verification before the executor stores anything; existing
 AST-only endpoints do not acquire a canonical validation claim from this change.
 
-Requests are strict UTF-8 JSON, at most 1 MiB and depth 64. Duplicate object keys,
-nonfinite numbers and unpaired surrogates fail. Receipts are limited to 4 MiB;
-normalization amplification beyond that fails explicitly. Binary output limits
-and execution budgets still require agreement before public activation.
+Requests are strict UTF-8 JSON, at most 32 MiB and depth 64. Duplicate object keys,
+nonfinite numbers and unpaired surrogates fail. Receipts are limited to 36 MiB;
+normalization amplification beyond that fails explicitly (see
+[Size limits](#size-limits)). Binary output limits and execution budgets still
+require agreement before DOCX and PDF/UA are published.
 
 ## Evidence and artifact linkage
 
@@ -131,8 +223,8 @@ compatibility is claimed.
 
 TXT preserves the Core `render_txt` rule: join Docstruct lines with LF, strip the
 result and encode UTF-8. Its fixture is a literal byte oracle available to #643.
-HTML uses Docstruct's standalone HTML serializer. The current label defaults remain
-Docstruct defaults; localized formula/HTML label options are not yet exposed.
+HTML uses Docstruct's standalone HTML serializer, with the caller's
+[labels](#labels) when given.
 
 For DOCX/PDF/UA, `pandoc_renderer(configured_existing_adapter)` reuses
 `PandocDocxProvider`/`PandocPdfUaProvider` directly, with the authorized language,
@@ -203,11 +295,9 @@ Live sidecar and is not an accessibility conformance claim.
 
 ## Remaining decisions and acceptance
 
-Agree the envelope/revision model and digest encoding with #632/#908 and compatible
-SDK bindings with #639 before public activation. Capability identity/granularity,
-provider constraints, localization options, size/budget limits, schema-child policy,
-compatibility windows, rollout/rollback and historical retained-input recovery remain
-open. Future slices must add plain-text preparation, PDF/UA authorized bounded
+For TXT and HTML, the capability identity, provider, labels and size limits are decided
+above. The digest encoding (#632/#908), the SDK bindings (#639), compatibility windows,
+rollout/rollback and historical retained-input recovery remain open. Future slices must add plain-text preparation, PDF/UA authorized bounded
 recovery and property revalidation, scientific DRBench Markdown's separate historical
 bypass, real renderer/accessibility qualification and Core differential acceptance.
 No scientific Markdown oracle is routed through this public gate. Core download

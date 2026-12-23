@@ -33,6 +33,17 @@ upload response reads them from the metadata route instead, or uses `store`.
 The Acessilia SDK's `upload` reads only `artifact_id` and works with both
 versions.
 
+## `document.export.canonical@1`
+
+New capability, provider `docstruct-export` 1.0.0: validates a canonical document
+and renders it as TXT or HTML, returning the file and its receipt as artifacts
+([canonical-export.md](canonical-export.md)). A deployment with its own
+`providers-config.yaml` must add the provider to serve it.
+
+The `canonical-export-request@1` and `canonical-export-receipt@1` schemas move from
+1.0.0 to 1.1.0. They add the optional `authorization.options.labels` for HTML;
+requests and receipts valid under 1.0.0 stay valid.
+
 ## `math.convert@2` and `math.verbalize@2`
 
 Both capabilities gain version 2 (`capabilities/math.convert.v2.yaml`,
