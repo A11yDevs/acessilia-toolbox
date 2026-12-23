@@ -14,7 +14,8 @@ RUN apt-get update && \
 
 WORKDIR /app
 
-# Install lightweight dependencies
+# Install lightweight dependencies. rapid_latex_ocr leaves tokenizers unpinned
+# and calls Tokenizer.decode, which tokenizers 1.0 removed.
 RUN pip install --no-cache-dir \
     "fastapi>=0.115" \
     "uvicorn>=0.30" \
@@ -22,6 +23,7 @@ RUN pip install --no-cache-dir \
     "Pillow>=10.0" \
     requests \
     pyyaml \
+    "tokenizers<1" \
     "rapid_latex_ocr>=0.0.9" && \
     pip cache purge
 

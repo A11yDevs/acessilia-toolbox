@@ -456,7 +456,7 @@ def _check_formula_predict(
 
 def check_rapid_latex_ocr(base_url: str, timeout: float, request: HttpRequester) -> str:
     return _check_formula_predict(
-        base_url, timeout, request, required_version_keys=("rapid_latex_ocr",)
+        base_url, timeout, request, required_version_keys=("rapid_latex_ocr", "tokenizers")
     )
 
 

@@ -22,12 +22,16 @@ RUN apt-get update && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-RUN pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu && \
+# nougat-ocr needs timm 0.5.4, which uses torch.jit.script at import time; torch
+# 2.16 removed it. The bound is repeated because a second pip install can replace
+# the torch that the first one chose.
+RUN pip install --no-cache-dir "torch<2.16" torchvision --index-url https://download.pytorch.org/whl/cpu && \
     pip install --no-cache-dir \
         "albumentations<1.4.0" \
         "transformers<4.38" \
         "pypdfium2<5.0" \
         "nougat-ocr>=0.1.17" \
+        "torch<2.16" \
         fastapi \
         "uvicorn[standard]" \
         python-multipart && \
