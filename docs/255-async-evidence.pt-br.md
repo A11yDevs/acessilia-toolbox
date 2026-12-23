@@ -62,8 +62,9 @@ provedor ou resolver padrões atuais. Armazenamento ausente/corrompido não auto
 reexecução. Escritas iniciadas podem permanecer após cancelamento, enquanto a
 arbitragem terminal retém o cancelamento lógico, conforme ADR-0035. Exceções não
 comprovam término remoto. Um retorno bem-sucedido do provedor comprova término
-físico mesmo se o armazenamento posterior falhar; demais tentativas incertas
-exigem evidência independente/reconciliação. Falha comprovada *antes* da entrada
+físico mesmo se depois falhar um ponto de cancelamento, a validação da saída, a
+conferência de versão ou o armazenamento; demais tentativas incertas exigem
+evidência independente/reconciliação. Falha comprovada *antes* da entrada
 no provedor (preparação da entrada, divergência do binding selado ou ponto de
 cancelamento pré-entrada) é distinta: o executor a marca e o dispatcher confirma
 `provider_not_entered`, liberando a vaga física em vez de parar a aquisição

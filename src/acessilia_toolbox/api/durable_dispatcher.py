@@ -223,9 +223,10 @@ class DurableDispatcher:
             except Exception as exc:
                 # A non-toolbox error (adapter RuntimeError, HTTP client error)
                 # has already been arbitrated by run_and_complete: the attempt
-                # is committed failed and keeps its physical reservation, so it
-                # is never redispatched. One bad provider reply must not stop
-                # the worker: log, pause for the poll interval, continue.
+                # is committed failed, so it is never redispatched, and keeps its
+                # physical reservation unless the provider call had returned or
+                # never started. One bad provider reply must not stop the
+                # worker: log, pause for the poll interval, continue.
                 key = f"unexpected:{type(exc).__name__}"
                 if key != last_error:
                     LOG.error(

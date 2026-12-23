@@ -83,10 +83,15 @@ Each worker acquisition increments `ownership_generation` (fencing token) and re
 - **Logical completion does not confirm physical termination (AR-03):**
   `complete_attempt()` arbitrates `finished`/`failed`/`cancelled` independently and keeps
   an unconfirmed attempt `POSSIBLY_ACTIVE`, with no invented `worker_completed` evidence.
-  A remote timeout, lost connection, other executor exception or client-process exit is
-  not proof that the provider stopped. REST confirms completion separately after an actual
-  successful synchronous result; exceptional paths remain charged until explicit evidence.
-  One exception is proven, not assumed: when the executor fails before invoking the
+  A remote timeout, lost connection, other error raised by the provider call or
+  client-process exit is not proof that the provider stopped. Completion is confirmed
+  separately, as `provider_termination_confirmed`, once the provider call has returned
+  normally; exceptional paths remain charged until explicit evidence. A failure *after*
+  that return does not undo it: when a cancellation checkpoint, output validation, the
+  reported-version check, or an artifact or cache write fails on a returned result, the
+  executor marks the error as raised after the provider returned and the caller confirms
+  the same evidence kind, with a detail that names this case. The result is still withheld.
+  The other exception is a call that never started: when the executor fails before invoking the
   provider (manifest or input validation, output-contract preparation, cache-key
   preparation, a cancellation checkpoint), it marks the error as pre-entry and the
   caller confirms `provider_not_entered`, because no execution call was started. Adapter

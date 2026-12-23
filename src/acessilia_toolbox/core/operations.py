@@ -564,6 +564,34 @@ def may_have_entered_provider(exc: BaseException) -> bool:
     return getattr(exc, PROVIDER_NOT_ENTERED_ATTR, False) is not True
 
 
+#: Attribute set on an exception raised *after* the capability provider call
+#: returned normally. Like the marker above, it lives only on the instance.
+PROVIDER_RETURNED_ATTR = "provider_returned"
+
+
+def mark_provider_returned(exc: BaseException) -> None:
+    """Record that ``exc`` was raised after the provider execution call returned.
+
+    Only the executor marks it, around its own work on a returned extraction.
+    An exception raised by the provider call itself must never be marked: an
+    error or a timeout there does not prove that remote computation stopped.
+    """
+    try:
+        setattr(exc, PROVIDER_RETURNED_ATTR, True)
+    except AttributeError:
+        # See mark_provider_not_entered: not marking keeps the reservation.
+        return
+
+
+def provider_has_returned(exc: BaseException) -> bool:
+    """Whether the provider call had already returned when ``exc`` was raised.
+
+    ``True`` only with the executor's positive evidence, never inferred from the
+    exception type, a deadline or a cancelled state.
+    """
+    return getattr(exc, PROVIDER_RETURNED_ATTR, False) is True
+
+
 def _validated(value: str | None, name: str) -> str:
     if value is None or not value:
         raise InvalidInputError(f"{name} is required with operation headers")
@@ -579,5 +607,7 @@ __all__ = [
     "OperationState",
     "ensure_not_cancelled",
     "mark_provider_not_entered",
+    "mark_provider_returned",
     "may_have_entered_provider",
+    "provider_has_returned",
 ]

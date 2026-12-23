@@ -22,7 +22,12 @@ from acessilia_toolbox.core.cache_observed_fields import (
     apply as apply_cache_observed_fields,
 )
 from acessilia_toolbox.core.capability import CapabilityManifest, CapabilityRegistry
-from acessilia_toolbox.core.dispatch import AdapterFactory, invoke_provider, resolve_provider
+from acessilia_toolbox.core.dispatch import (
+    AdapterFactory,
+    ProviderDispatch,
+    invoke_provider,
+    resolve_provider,
+)
 from acessilia_toolbox.core.errors import (
     ConfigurationError,
     InvalidInputError,
@@ -30,13 +35,14 @@ from acessilia_toolbox.core.errors import (
     ProviderUnavailableError,
 )
 from acessilia_toolbox.core.execution_cache import read_cached, write_cached
-from acessilia_toolbox.core.execution_input import prepare_execution_input
+from acessilia_toolbox.core.execution_input import PreparedInput, prepare_execution_input
 from acessilia_toolbox.core.input_memory import check_in_memory_size, read_in_memory
 from acessilia_toolbox.core.loggers import EXECUTOR_LOGGER
 from acessilia_toolbox.core.operations import (
     CancellableOperation,
     ensure_not_cancelled,
     mark_provider_not_entered,
+    mark_provider_returned,
 )
 from acessilia_toolbox.core.output_validation import OutputValidator
 from acessilia_toolbox.core.pre_cache_validation import validate_before_cache
@@ -105,7 +111,7 @@ class CapabilityExecutor:
         # a claim that nothing reached the provider: adapter hooks run here
         # (request validation, reported-version probes) may contact a live
         # endpoint, but they start no execution. The provider call itself is
-        # outside the guard: from there on an exception never proves remote
+        # outside the guard: an exception raised by it never proves remote
         # termination, and the error keeps its original type and message.
         try:
             ensure_not_cancelled(operation)
@@ -188,6 +194,40 @@ class CapabilityExecutor:
             extraction = cast(PreCacheValidatingAdapter, dispatch.adapter).execute_validated(
                 validated
             )
+        # The provider call returned, so its execution is over. Whatever fails from
+        # here on (a cancellation checkpoint, an invalid document, a version
+        # mismatch, storage or cache writes) is ours and does not undo that
+        # evidence: the durable caller may release the physical slot. The provider
+        # call stays outside this guard, because an error or timeout raised by it
+        # never proves that remote computation stopped.
+        try:
+            return self._finish_execution(
+                extraction,
+                manifest=manifest,
+                dispatch=dispatch,
+                prepared=prepared,
+                filename=filename,
+                language=language,
+                parameters=parameters,
+                operation=operation,
+            )
+        except Exception as exc:
+            mark_provider_returned(exc)
+            raise
+
+    def _finish_execution(
+        self,
+        extraction: Any,
+        *,
+        manifest: CapabilityManifest,
+        dispatch: ProviderDispatch,
+        prepared: PreparedInput,
+        filename: str,
+        language: str,
+        parameters: Mapping[str, Any] | None,
+        operation: CancellableOperation | None,
+    ) -> CapabilityResult:
+        """Verify, normalize, store and cache what the provider returned."""
         # The provider may have completed after the cancel arrived: its result
         # must not be normalized, stored, cached or returned.
         ensure_not_cancelled(operation)

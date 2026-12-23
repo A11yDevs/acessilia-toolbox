@@ -1,0 +1,254 @@
+"""A failure after the provider call returned releases the physical slot.
+
+The normal return of the provider call is the termination evidence. What the
+executor does afterwards (cancellation checkpoint, version check, output
+validation, storage, cache) can fail the operation without undoing it. An error
+raised *by* the provider call is still no evidence at all (DO-03, AR-03).
+
+Every case runs through both owners of a durable attempt: the internal
+dispatcher and the synchronous REST request.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+from dataclasses import replace
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from tests.fixtures.durable_async import (
+    HEADERS,
+    OPERATION,
+    PNG,
+    PROVIDER,
+    TASK,
+    app_for,
+    build_slice,
+    calls,
+    submit,
+)
+from tests.fixtures.durable_rest import _qualified_sqlite_if_older_host  # noqa: F401
+
+from acessilia_toolbox.core.capability import CapabilityProviderBinding
+from acessilia_toolbox.core.errors import ProviderTimeoutError, ProviderUnavailableError
+from acessilia_toolbox.core.operations import (
+    may_have_entered_provider,
+    provider_has_returned,
+)
+
+RETURNED = "provider execution call returned; the attempt failed or was cancelled afterwards"
+
+
+class RecordingCache:
+    def __init__(self):
+        self.data = {}
+
+    def get(self, key):
+        return self.data.get(key)
+
+    def put(self, key, value):
+        self.data[key] = value
+
+
+@pytest.fixture(params=["async", "sync"])
+def owner(request, tmp_path, monkeypatch):
+    """One physical slot, one provider and a ``run`` that owns the attempt."""
+    monkeypatch.setattr("acessilia_toolbox.api.auth.TOOLBOX_API_KEY", "durable-test")
+    parts = build_slice(tmp_path)
+    dispatcher, capabilities, _, artifacts = parts
+    dispatcher.runner._cache = RecordingCache()
+    app = app_for(*parts)
+    app.state.max_concurrent_executions = 1
+    input_id = artifacts.put(PNG, media_type="image/png", filename="crop.png").artifact_id
+
+    with TestClient(app) as client:
+
+        def run(operation_id=OPERATION):
+            if request.param == "async":
+                asyncio.run(submit(dispatcher, artifacts, operation_id=operation_id))
+                asyncio.run(dispatcher.run_once())
+            else:
+                client.post(
+                    "/v1/capabilities/math.recognize:execute",
+                    headers={**HEADERS, "X-Acessilia-Operation-Id": operation_id},
+                    data={
+                        "provider": PROVIDER, "version": "2",
+                        "artifact_id": input_id, "no_cache": "true",
+                    },
+                )
+            return dispatcher.durable.get_operation(operation_id, task_id=TASK)
+
+        yield SimpleNamespace(
+            run=run, client=client, durable=dispatcher.durable, runner=dispatcher.runner,
+            adapter=dispatcher.runner._adapter_factory, artifacts=artifacts,
+            manifest=capabilities.get("math.recognize", 2), cache=dispatcher.runner._cache,
+            root=tmp_path,
+            artifacts_on_disk=lambda: {
+                path for path in (tmp_path / "artifacts").rglob("*") if path.is_file()
+            },
+        )
+    dispatcher.durable.close()
+
+
+def occupied(owner):
+    return owner.durable.count_physical_slots_in_use().total_occupied
+
+
+def evidence(owner):
+    with sqlite3.connect(owner.durable.config.resolved_db_path) as conn:
+        return conn.execute(
+            "SELECT termination_evidence_kind, termination_evidence_detail "
+            "FROM execution_attempts WHERE operation_id=?", (OPERATION,)
+        ).fetchall()
+
+
+def after_provider(patch, owner, effect):
+    """Run ``effect`` on the extraction, still inside the provider call."""
+    original = owner.adapter.execute
+
+    def execute(self, *args, **kwargs):
+        return effect(original(self, *args, **kwargs))
+
+    patch.setattr(owner.adapter, "execute", execute)
+
+
+def request_cancel(owner):
+    response = owner.client.post(f"/v1/operations/{OPERATION}:cancel", headers=HEADERS)
+    assert response.json()["cancel_requested"] is True
+
+
+def assert_released(owner, record):
+    assert record.physical_execution == "drained"
+    assert occupied(owner) == 0
+    assert evidence(owner) == [("provider_termination_confirmed", RETURNED)]
+    assert calls(owner.root) == ["called"]
+
+
+def assert_next_operation_runs(owner):
+    """The only slot is usable again."""
+    assert owner.run("next").state == "finished"
+    assert calls(owner.root) == ["called", "called"]
+    assert occupied(owner) == 0
+
+
+def test_cancellation_while_the_provider_runs_releases_the_slot(owner, monkeypatch):
+    before = owner.artifacts_on_disk()
+
+    def cancel_then_return(extraction):
+        # The provider is still inside its call: the slot is charged.
+        request_cancel(owner)
+        assert occupied(owner) == 1
+        return extraction
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("a cancelled extraction must not be normalized")
+
+    with monkeypatch.context() as patch:
+        after_provider(patch, owner, cancel_then_return)
+        patch.setattr("acessilia_toolbox.core.executor.build_result", forbidden)
+        record = owner.run()
+
+    assert record.state == "cancelled"
+    assert_released(owner, record)
+    # Withheld everywhere: not stored, not cached, not returned.
+    assert owner.artifacts_on_disk() == before
+    assert owner.cache.data == {}
+    result = owner.client.get(f"/v1/operations/{OPERATION}/result", headers=HEADERS)
+    assert (result.status_code, result.json()["code"]) == (409, "operation_cancelled")
+
+    assert_next_operation_runs(owner)
+    # The same call without the cancellation does store and cache its result.
+    assert owner.artifacts_on_disk() > before
+    assert len(owner.cache.data) == 1
+
+
+def test_invalid_document_releases_the_slot(owner, monkeypatch):
+    with monkeypatch.context() as patch:
+        after_provider(
+            patch, owner, lambda extraction: replace(extraction, document={"contract": "bogus"})
+        )
+        record = owner.run()
+    assert (record.state, record.error["code"]) == ("failed", "provider_output_invalid")
+    assert_released(owner, record)
+    assert_next_operation_runs(owner)
+
+
+def test_divergent_reported_version_releases_the_slot(owner, monkeypatch):
+    owner.manifest.providers = [CapabilityProviderBinding(id=PROVIDER, version="1.0+")]
+    with monkeypatch.context() as patch:
+        after_provider(patch, owner, lambda extraction: replace(extraction, version="0.9.0"))
+        record = owner.run()
+    assert (record.state, record.error["code"]) == ("failed", "provider_execution_failed")
+    assert record.error["details"]["stage"] == "post_execution_result"
+    assert_released(owner, record)
+    assert_next_operation_runs(owner)
+
+
+@pytest.mark.parametrize("target", ["artifacts", "cache"])
+def test_storage_failure_releases_the_slot(owner, monkeypatch, target):
+    # A timeout on purpose: the same type raised by the provider call keeps the
+    # slot (below), so the release cannot depend on the exception type.
+    def unavailable(*args, **kwargs):
+        raise ProviderTimeoutError("storage timed out")
+
+    with monkeypatch.context() as patch:
+        # Only from the provider's return on: the input was already stored.
+        def break_storage(extraction):
+            patch.setattr(getattr(owner, target), "put", unavailable)
+            return extraction
+
+        after_provider(patch, owner, break_storage)
+        record = owner.run()
+    assert (record.state, record.error["code"]) == ("failed", "provider_timeout")
+    assert_released(owner, record)
+    assert_next_operation_runs(owner)
+
+
+@pytest.mark.parametrize("error", [ProviderTimeoutError, ProviderUnavailableError, RuntimeError])
+@pytest.mark.parametrize("cancelled", [False, True], ids=["failed", "cancelled"])
+def test_error_raised_by_the_provider_call_keeps_the_slot(owner, monkeypatch, error, cancelled):
+    def fail(extraction):
+        if cancelled:
+            request_cancel(owner)
+        raise error("the remote computation may still be running")
+
+    with monkeypatch.context() as patch:
+        after_provider(patch, owner, fail)
+        if error is RuntimeError and not cancelled:
+            # Not a toolbox error: it propagates after its terminal commit.
+            with pytest.raises(RuntimeError):
+                owner.run()
+        else:
+            owner.run()
+    record = owner.durable.get_operation(OPERATION, task_id=TASK)
+    assert record.state == ("cancelled" if cancelled else "failed")
+    assert record.physical_execution == "possibly_active"
+    assert occupied(owner) == 1
+    assert evidence(owner) == [(None, None)]
+    # With a single slot, nothing else reaches the provider.
+    assert owner.run("next").state == "queued"
+    assert calls(owner.root) == ["called"]
+
+
+def test_the_marker_stays_out_of_the_retained_error(owner, monkeypatch):
+    seen = []
+    original = owner.runner.execute
+
+    def spy(*args, **kwargs):
+        try:
+            return original(*args, **kwargs)
+        except Exception as exc:
+            seen.append(exc)
+            raise
+
+    with monkeypatch.context() as patch:
+        after_provider(
+            patch, owner, lambda extraction: replace(extraction, document={"contract": "bogus"})
+        )
+        patch.setattr(owner.runner, "execute", spy)
+        record = owner.run()
+    assert len(seen) == 1
+    assert provider_has_returned(seen[0]) and may_have_entered_provider(seen[0])
+    assert "provider_returned" not in str(record.error)
