@@ -2,7 +2,8 @@
 
 A thin adapter over ``acessilia_toolbox.operations.canonical_export``. The envelope
 and the input digest are validated once, before the execution cache is read; the
-canonical gate and the rendering run in ``execute_validated``. The composition is
+canonical gate and the rendering run in ``execute_validated``. Large requests take
+turns, since rendering one needs several times its size in memory. The composition is
 verified before anything is handed to the executor, which stores the rendered file
 and the receipt as artifacts and returns only their references.
 
@@ -12,7 +13,9 @@ propagate unwrapped. There is no retry, fallback or automatic repair.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import threading
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import PurePath
@@ -24,6 +27,7 @@ from acessilia_toolbox.core.errors import (
     InvalidInputError,
     ProviderExecutionError,
     ProviderTimeoutError,
+    ProviderUnavailableError,
     ToolboxError,
     UnsupportedMediaTypeError,
 )
@@ -50,6 +54,11 @@ from acessilia_toolbox.operations.canonical_export import (
 CAPABILITY = "document.export.canonical"
 VERSION = "1.0.0"
 SERVED_FORMATS = frozenset({"txt", "html"})
+#: A request above this size is parsed and rendered one at a time in the process.
+#: An HTML export peaks at about six times its request, so four simultaneous
+#: exports at the limit would otherwise need more than 2 GiB.
+LARGE_REQUEST_BYTES = 16 * 1024 * 1024
+_LARGE_TURN = threading.Lock()
 
 
 class DocstructExportProvider:
@@ -95,7 +104,6 @@ class DocstructExportProvider:
         parameters: Mapping[str, Any] | None = None,
         filename: str | None = None,
     ) -> ValidatedRequest:
-        started = perf_counter()
         if (capability_id, capability_version) not in self.pre_cache_validated:
             raise ProviderExecutionError(
                 f"unsupported canonical export capability/version: "
@@ -108,20 +116,49 @@ class DocstructExportProvider:
                 "canonical export accepts no execution parameters",
                 reason="parameters_not_accepted",
             )
-        request = parse_request(payload)
+        with self._turn(len(payload)):
+            # The wait for a turn is not execution time.
+            started = perf_counter()
+            request = parse_request(payload)
+            validation_seconds = perf_counter() - started
         if request.format not in SERVED_FORMATS:
             raise InvalidInputError(
                 f"{CAPABILITY}@1 serves txt and html only", reason="format_not_served"
             )
         stem = PurePath(filename or "").stem or "document"
         return ValidatedRequest(
-            capability_id, capability_version, (request, stem), perf_counter() - started
+            capability_id,
+            capability_version,
+            (request, stem, len(payload)),
+            validation_seconds,
         )
 
     def execute_validated(self, request: ValidatedRequest) -> ExtractionResult:
-        export, stem = cast("tuple[ExportRequest, str]", request.value)
+        export, stem, size = cast("tuple[ExportRequest, str, int]", request.value)
+        with self._turn(size):
+            return self._compose(export, stem, request.validation_seconds)
+
+    @contextmanager
+    def _turn(self, size: int) -> Iterator[None]:
+        """Hold the process's single turn while a large request is worked on."""
+        if size <= LARGE_REQUEST_BYTES:
+            yield
+            return
+        if not _LARGE_TURN.acquire(timeout=self.descriptor.timeout_seconds):
+            raise ProviderUnavailableError(
+                "another large canonical export is still running; retry later",
+                provider=self.descriptor.id,
+            )
+        try:
+            yield
+        finally:
+            _LARGE_TURN.release()
+
+    def _compose(
+        self, export: ExportRequest, stem: str, validation_seconds: float
+    ) -> ExtractionResult:
         started_at = datetime.now(UTC)
-        started = perf_counter() - request.validation_seconds
+        started = perf_counter() - validation_seconds
         try:
             composed = compose_request(export)
             verify_request_composition(

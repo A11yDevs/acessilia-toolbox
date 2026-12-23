@@ -44,6 +44,10 @@ The `canonical-export-request@1` and `canonical-export-receipt@1` schemas move f
 1.0.0 to 1.1.0. They add the optional `authorization.options.labels` for HTML;
 requests and receipts valid under 1.0.0 stay valid.
 
+A request may have up to 96 MiB and a receipt up to 100 MiB. An HTML export at the limit
+needs about 650 MiB of memory; requests above 16 MiB run one at a time in each API
+process. See [Size limits](canonical-export.md#size-limits).
+
 ## Docstruct 0.6.4
 
 The pinned `acessilia-docstruct` moves from 0.6.3 to 0.6.4. Results cached by

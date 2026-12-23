@@ -81,8 +81,9 @@ pairs, but at Core `0c61c1ce` every production caller passes the format's own pr
 
 ### Size limits
 
-A request is at most 32 MiB and a receipt at most 36 MiB. The first increment allowed
-1 and 4 MiB. Measured on 2026-12-23 with the documents the Core's builder produces from
+A request is at most 96 MiB and a receipt at most 100 MiB. Earlier increments allowed
+1 and 4 MiB, then 32 and 36 MiB. The limits do not change the bytes of any export, so
+the composition revision stays `canonical-export/1.1.0`. Measured on 2026-12-23 with the documents the Core's builder produces from
 extractions of `acessilia-dataset` cases 006 (42 slides, 37 pictures) and 036 (5 pages):
 
 | Document | Request | Receipt | HTML | Time |
@@ -97,6 +98,31 @@ The third row is an upper bound for that case: the Core embeds a picture
 006 the raw tables and one code block had to be regularized first, because both the Core
 and this gate refuse the unprocessed extraction. A receipt repeats the whole normalized
 document, hence its extra 4 MiB for what normalization adds.
+
+#### Fifty scanned pages
+
+The Core accepts 50 pages by default, and may embed each one whole. Measured with
+simulated scans, not real ones: an A4 page at 160 dpi as PNG, repeated 50 times.
+
+| Page | Request, 50 pages | Fits |
+|---|---|---|
+| Gray or color, clean | 56 to 58 MiB | yes |
+| Gray, with scanner noise | 115 MiB | no |
+| Color, with scanner noise | 162 MiB | no |
+| Color photograph over the whole page | 427 MiB | no, and above the 200 MiB upload limit |
+
+The cases that do not fit need the pictures sent by artifact reference, which is another
+version of the contract. They are refused with `413`.
+
+#### Memory and concurrency
+
+An HTML export peaks at about 6 to 7 times its request in memory, and TXT at about 4.
+Requests above 16 MiB (`LARGE_REQUEST_BYTES`) are therefore parsed and rendered one at a
+time in each API process; smaller ones are not affected. Four simultaneous 93 MiB HTML
+exports peaked at 1.3 GiB this way, against 2.4 GiB without it. One took 6 s and the last
+of the four 20 s. The wait does not count as execution time. A request that gets no turn
+within the provider's timeout is refused with `503`, and may be retried. The Compose files
+set no memory limit for the Toolbox, so size the host for it.
 
 The document's top-level `metadata` holds a second copy of every page, plus workflow
 data that must not leave the Core. No renderer reads it, and the schema does not require
@@ -184,8 +210,8 @@ artifact, and existing artifacts remain untouched. The registered adapter runs t
 composition and its verification before the executor stores anything; existing
 AST-only endpoints do not acquire a canonical validation claim from this change.
 
-Requests are strict UTF-8 JSON, at most 32 MiB and depth 64. Duplicate object keys,
-nonfinite numbers and unpaired surrogates fail. Receipts are limited to 36 MiB;
+Requests are strict UTF-8 JSON, at most 96 MiB and depth 64. Duplicate object keys,
+nonfinite numbers and unpaired surrogates fail. Receipts are limited to 100 MiB;
 normalization amplification beyond that fails explicitly (see
 [Size limits](#size-limits)). Binary output limits and execution budgets still
 require agreement before DOCX and PDF/UA are published.

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -404,6 +406,62 @@ def test_the_published_ceiling_is_the_composition_limit(store):
     with pytest.raises(PayloadTooLargeError) as caught:
         run(executor(store), b" " * (export.MAX_BYTES + 1))
     assert caught.value.details["max_bytes"] == export.MAX_BYTES
+
+
+def test_a_request_over_the_previous_ceiling_is_exported(store):
+    """33 MiB: 50 clean scanned pages embedded as PNG take 58 MiB."""
+    value = request_for("txt")
+    source = "data:image/png;base64," + "A" * (33 * 1024 * 1024)
+    value["document"]["sections"][0]["blocks"].append(
+        {"id": "big", "type": "image", "alt_text": "Figura", "metadata": {"src": source}}
+    )
+    document = run(executor(store), body(value)).document
+    assert document["receipt"]["size_bytes"] > 33 * 1024 * 1024
+
+
+def test_large_exports_take_turns(store, monkeypatch):
+    monkeypatch.setattr(docstruct_export, "LARGE_REQUEST_BYTES", 0)
+    compose, guard, running, seen = export.compose_request, threading.Lock(), [0], []
+    overlap = threading.Event()
+
+    def recorded(request, **kwargs):
+        with guard:
+            running[0] += 1
+            seen.append(running[0])
+            if running[0] > 1:
+                overlap.set()
+        overlap.wait(0.05)
+        try:
+            return compose(request, **kwargs)
+        finally:
+            with guard:
+                running[0] -= 1
+
+    monkeypatch.setattr(docstruct_export, "compose_request", recorded)
+    runner, payload = executor(store), body(request_for())
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(lambda _: run(runner, payload), range(4)))
+    assert seen == [1, 1, 1, 1]
+    assert len({result.document["artifact"]["artifact_id"] for result in results}) == 1
+
+
+def test_a_large_export_that_gets_no_turn_is_refused_and_a_small_one_runs(store, monkeypatch):
+    descriptor = PROVIDERS.get("docstruct-export").model_copy(update={"timeout_seconds": 0.01})
+    adapter = DocstructExportProvider(descriptor)
+    payload = body(request_for())
+
+    def validate():
+        return adapter.validate_request(CAPABILITY, 1, payload, media_type="application/json")
+
+    with docstruct_export._LARGE_TURN:
+        validate()
+        monkeypatch.setattr(docstruct_export, "LARGE_REQUEST_BYTES", 0)
+        with pytest.raises(ProviderUnavailableError, match="retry later"):
+            validate()
+    # A refusal inside the turn gives it back.
+    with pytest.raises(export.CanonicalExportError):
+        adapter.validate_request(CAPABILITY, 1, b"{}", media_type="application/json")
+    assert not docstruct_export._LARGE_TURN.locked()
 
 
 # --- Cache identity --------------------------------------------------------------
