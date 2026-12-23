@@ -44,6 +44,13 @@ The `canonical-export-request@1` and `canonical-export-receipt@1` schemas move f
 1.0.0 to 1.1.0. They add the optional `authorization.options.labels` for HTML;
 requests and receipts valid under 1.0.0 stay valid.
 
+## Docstruct 0.6.4
+
+The pinned `acessilia-docstruct` moves from 0.6.3 to 0.6.4. Results cached by
+in-process Docstruct capabilities under 0.6.3 are not reused. Of the functions the
+Toolbox calls, only the canonical export changes its output: code inside a note or
+warning is kept as code.
+
 ## `math.convert@2` and `math.verbalize@2`
 
 Both capabilities gain version 2 (`capabilities/math.convert.v2.yaml`,

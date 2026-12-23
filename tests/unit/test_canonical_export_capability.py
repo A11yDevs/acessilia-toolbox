@@ -170,6 +170,27 @@ def test_rest_accepts_the_request_inline_or_as_a_stored_artifact(store, monkeypa
     assert "Sumário" in download.content.decode("utf-8")
 
 
+@pytest.mark.parametrize("block_type", ["note", "warning"])
+def test_code_inside_a_callout_keeps_its_whitespace_and_dollars(store, block_type):
+    code = "\tif a:\n\t\tb = '$x$  y'"
+    documents = {}
+    for output_format in ("txt", "html"):
+        value = request_for(output_format)
+        value["document"]["sections"][0]["blocks"].append(
+            {
+                "id": "callout-code",
+                "type": block_type,
+                "text": code,
+                "metadata": {"content_type": "code"},
+            }
+        )
+        document = run(executor(store), body(value)).document
+        documents[output_format] = store.get(document["artifact"]["artifact_id"]).decode("utf-8")
+    assert code in documents["txt"]
+    escaped = code.replace("'", "&#x27;")
+    assert f"<pre><code>{escaped}</code></pre></aside>" in documents["html"]
+
+
 # --- Labels ----------------------------------------------------------------------
 
 

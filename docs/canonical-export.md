@@ -13,8 +13,8 @@ contracts. No Core consumer is active yet.
 The accepted sources are Core
 [ADR-0026](https://github.com/A11yDevs/acessilia/blob/f5ee6c730158d0244be738ac91a797dc280e01b1/docs/adr/0026-strict-canonical-export-gate.md)
 and [ADR-0032](https://github.com/A11yDevs/acessilia/blob/f5ee6c730158d0244be738ac91a797dc280e01b1/docs/adr/0032-toolbox-runtime-library-placement.md).
-Docstruct remains independent and pinned to its 0.6.3 wheel and SHA-256
-`1b32ce80417be62dcdabef8340286d0ad2c98a86f094d156a86256a7dc67f81c`.
+Docstruct remains independent and pinned to its 0.6.4 wheel and SHA-256
+`4ad1a6acb2b7d11bbe7018b7109573550bf6e518824b028dd1b90e90578837e4`.
 The runtime imports neither Core nor SDK. No Docstruct algorithm is copied.
 
 ## Capability `document.export.canonical@1`
@@ -95,13 +95,11 @@ The document's top-level `metadata` holds a second copy of every page, plus work
 data that must not leave the Core. No renderer reads it, and the schema does not require
 it. **The Core should leave it out**, which halves the request.
 
-### Known difference from the Core
+### Code inside notes and warnings
 
-The Toolbox pins Docstruct 0.6.3 and the Core runs 0.6.4, which has no published wheel.
-The one difference found is a `note` or `warning` whose `metadata.content_type` is
-`code`: 0.6.4 keeps it in `<pre><code>` with its whitespace, while 0.6.3 renders a
-paragraph and can lose tabs, in TXT too. The Core must not switch to this capability
-before the pin moves to 0.6.4.
+A `note` or `warning` whose `metadata.content_type` is `code` keeps its whitespace in
+TXT and is rendered in `<pre><code>` in HTML. This needs Docstruct 0.6.4, the version
+the Core runs; 0.6.3 rendered a paragraph and could lose tabs.
 
 ## Representation, ownership and compatibility
 
@@ -111,7 +109,7 @@ labels renders the same bytes as in 1.0.0.
 The [request schema](../schemas/canonical-export-request@1.json) and
 [receipt schema](../schemas/canonical-export-receipt@1.json) are JSON Schema
 2020-12. Their schema IDs carry `1.1.0`; breaking envelope changes require a new
-major contract. Version 1 currently supports only the installed Docstruct 0.6.3
+major contract. Version 1 currently supports only the installed Docstruct 0.6.4
 combination; an incompatible runtime fails explicitly. Provenance includes the
 Toolbox distribution version, composition revision, Docstruct version, schema
 identity/digest, normalization/audit algorithm revisions and validation engine.
@@ -159,7 +157,7 @@ The sanitizer's existing numeric-table normalization and metadata extensions sta
 accepted. Schema-version strings and extra canonical fields retain the schema's
 actual constraints. No canonical schema fork or additional normalization is added.
 
-**Known schema limit:** Docstruct 0.6.3 declares `block.children` as an array without
+**Known schema limit:** Docstruct 0.6.4 declares `block.children` as an array without
 an item schema. Its arbitrary child values therefore are not schema-invalid, even
 when they look like custom blocks. This increment preserves that ADR-0026 behavior
 and tests it explicitly. A stronger recursive block contract needs a Docstruct-owned

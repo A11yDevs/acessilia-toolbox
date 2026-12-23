@@ -734,8 +734,8 @@ def test_publishing_the_992_guard_bumps_pin_and_revision_and_drops_the_old_cache
     from acessilia_toolbox.providers import docstruct_fusion
 
     assert fcand.REVISION == "fusion-candidate/1.0.1"
-    assert fcand.DOCSTRUCT_VERSION == "0.6.3"
-    assert DocstructFusionProvider(descriptor()).versions()["docstruct"] == "0.6.3"
+    assert fcand.DOCSTRUCT_VERSION == "0.6.4"
+    assert DocstructFusionProvider(descriptor()).versions()["docstruct"] == "0.6.4"
 
     case = next(c for c in POSITIVE if c["name"] == "dual-two-page-auto-pick")
     payload = payload_for(case)
@@ -761,4 +761,4 @@ def test_publishing_the_992_guard_bumps_pin_and_revision_and_drops_the_old_cache
     assert current.provenance.cache_hit is False
     assert current.provenance.cache_key != warmed.provenance.cache_key
     assert current.provenance.model_versions["composition"] == "fusion-candidate/1.0.1"
-    assert current.provenance.model_versions["docstruct"] == "0.6.3"
+    assert current.provenance.model_versions["docstruct"] == "0.6.4"
