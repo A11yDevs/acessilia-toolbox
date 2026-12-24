@@ -19,7 +19,7 @@
           "items": {
             "$ref": "#/$defs/PageBlock"
           },
-          "maxLength": 20000,
+          "maxItems": 20000,
           "title": "Blocks",
           "type": "array"
         }
@@ -356,35 +356,6 @@
           "title": "Unstructured Page",
           "type": "boolean"
         },
-        "negation_overlay": {
-          "default": false,
-          "title": "Negation Overlay",
-          "type": "boolean"
-        },
-        "media_inspection": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/MediaInspectionFacts"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "src": {
-          "anyOf": [
-            {
-              "pattern": "^image:sha256:[0-9a-f]{64}$",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Src"
-        },
         "manifest_element_id": {
           "anyOf": [
             {
@@ -603,7 +574,7 @@
     },
     "ElementMetadata": {
       "additionalProperties": false,
-      "description": "The closed list of element metadata the composition reads.\n\nAn absent key is left out. ``null`` is accepted only where the extractor\nwrites it, and comes back as received. The keys under \"Reduced\" travel in a\nreduced form: the caller keeps the original and puts it back.",
+      "description": "The closed list of element metadata the composition reads.\n\nAn absent key is left out. The two keys here travel reduced to the fact the\ncomposition reads and never come back: the caller keeps the original.",
       "properties": {
         "artifact_nature": {
           "anyOf": [
@@ -911,19 +882,6 @@
             }
           ],
           "default": null
-        },
-        "src": {
-          "anyOf": [
-            {
-              "pattern": "^image:sha256:[0-9a-f]{64}$",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Src"
         }
       },
       "title": "ElementMetadata",
@@ -942,7 +900,7 @@
           "items": {
             "$ref": "#/$defs/PageDescriptor"
           },
-          "maxLength": 2000,
+          "maxItems": 2000,
           "title": "Pages",
           "type": "array"
         },
@@ -950,7 +908,7 @@
           "items": {
             "$ref": "#/$defs/PreparedElement"
           },
-          "maxLength": 20000,
+          "maxItems": 20000,
           "title": "Elements",
           "type": "array"
         }
@@ -1169,7 +1127,7 @@
           "items": {
             "$ref": "#/$defs/AssembledPage"
           },
-          "maxLength": 2000,
+          "maxItems": 2000,
           "title": "Pages",
           "type": "array"
         }
@@ -1544,10 +1502,12 @@
           "title": "Owner Id"
         },
         "confidence": {
+          "default": 1.0,
           "title": "Confidence",
           "type": "number"
         },
         "reason": {
+          "default": "",
           "title": "Reason",
           "type": "string"
         }
@@ -1568,6 +1528,7 @@
           "type": "string"
         },
         "text": {
+          "pattern": "\\S",
           "title": "Text",
           "type": "string"
         }
@@ -1622,7 +1583,7 @@
       "items": {
         "$ref": "#/$defs/Conversion"
       },
-      "maxLength": 50000,
+      "maxItems": 50000,
       "title": "Conversions",
       "type": "array"
     },
@@ -1630,7 +1591,7 @@
       "items": {
         "$ref": "#/$defs/RecordedConversion"
       },
-      "maxLength": 40000,
+      "maxItems": 40000,
       "title": "Recorded Conversions",
       "type": "array"
     }

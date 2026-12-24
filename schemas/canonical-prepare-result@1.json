@@ -19,7 +19,7 @@
           "items": {
             "$ref": "#/$defs/PageBlock"
           },
-          "maxLength": 20000,
+          "maxItems": 20000,
           "title": "Blocks",
           "type": "array"
         }
@@ -356,35 +356,6 @@
           "title": "Unstructured Page",
           "type": "boolean"
         },
-        "negation_overlay": {
-          "default": false,
-          "title": "Negation Overlay",
-          "type": "boolean"
-        },
-        "media_inspection": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/MediaInspectionFacts"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "src": {
-          "anyOf": [
-            {
-              "pattern": "^image:sha256:[0-9a-f]{64}$",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Src"
-        },
         "manifest_element_id": {
           "anyOf": [
             {
@@ -575,27 +546,6 @@
       "title": "MathFacts",
       "type": "object"
     },
-    "MediaInspectionFacts": {
-      "additionalProperties": false,
-      "properties": {
-        "artifact_nature": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Artifact Nature"
-        }
-      },
-      "required": [
-        "artifact_nature"
-      ],
-      "title": "MediaInspectionFacts",
-      "type": "object"
-    },
     "MergedList": {
       "additionalProperties": false,
       "description": "A list block made of several items; it keeps the first item's identity.",
@@ -643,7 +593,8 @@
             "letterhead_member",
             "scene_text",
             "empty_list_item",
-            "consumed_by_list"
+            "consumed_by_list",
+            "not_on_a_page"
           ],
           "title": "Reason",
           "type": "string"
@@ -920,10 +871,12 @@
           "title": "Owner Id"
         },
         "confidence": {
+          "default": 1.0,
           "title": "Confidence",
           "type": "number"
         },
         "reason": {
+          "default": "",
           "title": "Reason",
           "type": "string"
         }
@@ -941,9 +894,6 @@
       "const": "canonical-prepare@1",
       "title": "Contract",
       "type": "string"
-    },
-    "binding": {
-      "$ref": "#/$defs/PrepareBinding"
     },
     "source": {
       "$ref": "#/$defs/PrepareSource"
@@ -997,11 +947,13 @@
     },
     "counts": {
       "$ref": "#/$defs/PrepareCounts"
+    },
+    "binding": {
+      "$ref": "#/$defs/PrepareBinding"
     }
   },
   "required": [
     "contract",
-    "binding",
     "source",
     "document",
     "pages",
@@ -1010,7 +962,8 @@
     "omitted",
     "merged_lists",
     "minimal_section",
-    "counts"
+    "counts",
+    "binding"
   ],
   "title": "CanonicalPrepareResult"
 }

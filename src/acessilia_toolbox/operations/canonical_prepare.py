@@ -14,13 +14,47 @@ travel. See ``docs/canonical-prepare.md``.
 from __future__ import annotations
 
 import string
-from collections.abc import Hashable, Iterable
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BeforeValidator, Field, TypeAdapter, model_validator
+import jsonschema
+from docstruct.canonical import (
+    MathEnricher,
+    build_canonical_document,
+    payload_math_variables,
+)
+from docstruct.export.page_text import pages_text
+from docstruct.manifest import document_invariant_findings
+from docstruct.text.implicit_products import mark_implicit_products
+from docstruct.text.latex import bare_latex
+from docstruct.text.math_spans import block_prose, inline_math_entries, inline_math_sources
+from docstruct.text.paragraphs import merge_broken_paragraphs
+from docstruct.validation import validate_against_schema
+from pydantic import (
+    AfterValidator,
+    BeforeValidator,
+    Field,
+    SerializerFunctionWrapHandler,
+    TypeAdapter,
+    model_serializer,
+    model_validator,
+)
 from pydantic.json_schema import SkipJsonSchema
 
-from acessilia_toolbox.core.normalization.models import ElementType, PageDescriptor, Provenance
+from acessilia_toolbox.core.errors import InvalidInputError, ProviderOutputInvalidError
+from acessilia_toolbox.core.normalization.models import (
+    ElementType,
+    ManifestElement,
+    PageDescriptor,
+    Provenance,
+)
+from acessilia_toolbox.operations.canonical_pages import (
+    AssembledDocument,
+    AssemblyTexts,
+    LostElementError,
+    PageTooDenseError,
+    assemble_pages,
+)
 from acessilia_toolbox.operations.docstruct_envelope import (
     Digest,
     EnvelopeDTO,
@@ -28,6 +62,8 @@ from acessilia_toolbox.operations.docstruct_envelope import (
     OmittableDTO,
     PageNumber,
     array,
+    binding_values,
+    digest,
     omitted,
 )
 
@@ -97,13 +133,21 @@ class MediaInspectionFacts(EnvelopeDTO):
     artifact_nature: str | None
 
 
-class TextOwnershipRecord(OmittableDTO):
+class AsReceivedDTO(EnvelopeDTO):
+    """A DTO that is written back with the properties it was given, and no default."""
+
+    @model_serializer(mode="wrap")
+    def only_what_was_set(self, handler: SerializerFunctionWrapHandler) -> Any:
+        return {key: item for key, item in handler(self).items() if key in self.model_fields_set}
+
+
+class TextOwnershipRecord(AsReceivedDTO):
     """Who owns a text read off an image, as ``document.visual.context@1`` decided."""
 
     role: str
     owner_id: str | None = None
-    confidence: float | SkipJsonSchema[None] = omitted()
-    reason: str | SkipJsonSchema[None] = omitted()
+    confidence: float = 1.0
+    reason: str = ""
 
 
 class InlineMathEntry(OmittableDTO):
@@ -114,13 +158,8 @@ class InlineMathEntry(OmittableDTO):
     speech: str | SkipJsonSchema[None] = omitted()
 
 
-class ElementMetadata(EnvelopeDTO):
-    """The closed list of element metadata the composition reads.
-
-    An absent key is left out. ``null`` is accepted only where the extractor
-    writes it, and comes back as received. The keys under "Reduced" travel in a
-    reduced form: the caller keeps the original and puts it back.
-    """
+class SharedMetadata(AsReceivedDTO):
+    """The keys an element and its block share: read here and returned as received."""
 
     # Page and image content.
     artifact_nature: str | None = None
@@ -152,17 +191,23 @@ class ElementMetadata(EnvelopeDTO):
     mathml: str | None = None
     verbalization: str | None = None
     inline_math: list[InlineMathEntry] = Field(default_factory=list)
-    # Marks of an element that becomes no block.
+    # Marks of a page the extractor left without structure.
     blank_page: bool = False
     unstructured_page: bool = False
-    # Reduced.
+
+
+class ElementMetadata(SharedMetadata):
+    """The closed list of element metadata the composition reads.
+
+    An absent key is left out. The two keys here travel reduced to the fact the
+    composition reads and never come back: the caller keeps the original.
+    """
+
     negation_overlay: bool = False
     media_inspection: MediaInspectionFacts | None = None
-    #: An opaque reference to the image, never its bytes or a location.
-    src: Annotated[str, Field(pattern=r"^image:sha256:[0-9a-f]{64}$")] | None = None
 
 
-class BlockMetadata(ElementMetadata):
+class BlockMetadata(SharedMetadata):
     """What a block carries: the received keys and the ones the composition writes."""
 
     # The element the block came from.
@@ -199,9 +244,9 @@ class ElementsStructure(EnvelopeDTO):
     """The accepted elements: the normal path."""
 
     representation: Literal["elements"]
-    pages: Annotated[tuple[PageDescriptor, ...], array(MAX_PAGES), Field(max_length=MAX_PAGES)]
+    pages: Annotated[tuple[PageDescriptor, ...], Field(max_length=MAX_PAGES), array(MAX_PAGES)]
     elements: Annotated[
-        tuple[PreparedElement, ...], array(MAX_ELEMENTS), Field(max_length=MAX_ELEMENTS)
+        tuple[PreparedElement, ...], Field(max_length=MAX_ELEMENTS), array(MAX_ELEMENTS)
     ]
 
     @model_validator(mode="after")
@@ -255,10 +300,10 @@ class PageBlock(OmittableDTO):
 class AssembledPage(EnvelopeDTO):
     page_number: PageNumber
     text: str
-    blocks: Annotated[tuple[PageBlock, ...], array(MAX_ELEMENTS), Field(max_length=MAX_ELEMENTS)]
+    blocks: Annotated[tuple[PageBlock, ...], Field(max_length=MAX_ELEMENTS), array(MAX_ELEMENTS)]
 
 
-AssembledPages = Annotated[tuple[AssembledPage, ...], array(MAX_PAGES), Field(max_length=MAX_PAGES)]
+AssembledPages = Annotated[tuple[AssembledPage, ...], Field(max_length=MAX_PAGES), array(MAX_PAGES)]
 
 
 class PagesStructure(EnvelopeDTO):
@@ -274,7 +319,7 @@ class TextStructure(EnvelopeDTO):
     """Plain text without structure."""
 
     representation: Literal["text"]
-    text: str
+    text: str = Field(pattern=r"\S")
 
 
 Structure = Annotated[
@@ -364,17 +409,25 @@ class CanonicalPrepareRequest(EnvelopeDTO):
     texts: PrepareTexts
     #: Empty in the first call.
     conversions: Annotated[
-        tuple[Conversion, ...], array(MAX_EXPRESSIONS), Field(max_length=MAX_EXPRESSIONS)
+        tuple[Conversion, ...], Field(max_length=MAX_EXPRESSIONS), array(MAX_EXPRESSIONS)
     ]
     recorded_conversions: Annotated[
         tuple[RecordedConversion, ...],
-        array(2 * MAX_ELEMENTS),
         Field(max_length=2 * MAX_ELEMENTS),
+        array(2 * MAX_ELEMENTS),
     ]
 
     @model_validator(mode="after")
     def consistent_conversions(self) -> CanonicalPrepareRequest:
         _unique(((item.display, item.latex) for item in self.conversions), "conversion")
+        # ``math.convert`` does not know whether a formula is displayed.
+        by_latex: dict[str, str] = {}
+        for item in self.conversions:
+            if (
+                item.mathml is not None
+                and by_latex.setdefault(item.latex, item.mathml) != item.mathml
+            ):
+                raise ValueError("one LaTeX has two different MathML conversions")
         _unique(
             ((item.element_id, item.kind) for item in self.recorded_conversions),
             "recorded conversion",
@@ -452,6 +505,7 @@ class OmittedElement(EnvelopeDTO):
         "scene_text",
         "empty_list_item",
         "consumed_by_list",
+        "not_on_a_page",
     ]
 
 
@@ -469,9 +523,10 @@ class PrepareCounts(EnvelopeDTO):
     block_count: int = Field(ge=0)
 
 
-class CanonicalPrepareResult(EnvelopeDTO):
+class _ResultContent(EnvelopeDTO):
+    """Everything ``binding.result_digest`` covers."""
+
     contract: Literal["canonical-prepare@1"]
-    binding: PrepareBinding
     source: PrepareSource
     #: Valid under Docstruct's canonical schema. Without ``metadata``,
     #: ``technical_warnings`` and ``audit``, and with only ``name`` in
@@ -489,6 +544,282 @@ class CanonicalPrepareResult(EnvelopeDTO):
     counts: PrepareCounts
 
 
+class CanonicalPrepareResult(_ResultContent):
+    binding: PrepareBinding
+
+
 CanonicalPrepareResultAdapter: TypeAdapter[CanonicalPrepareResult] = TypeAdapter(
     CanonicalPrepareResult
 )
+
+
+# -- Composition --------------------------------------------------------------
+
+
+class _Conversions(MathEnricher):
+    """The conversions the caller obtained, handed to Docstruct's enrichment.
+
+    A LaTeX without a conversion answers with nothing, as an unavailable
+    provider does: the formula keeps its LaTeX.
+    """
+
+    handles_wire_preparation = True
+
+    def __init__(self, conversions: Iterable[Conversion]) -> None:
+        self._mathml: dict[str, str] = {}
+        self._speech: dict[tuple[bool, str], str] = {}
+        for item in conversions:
+            if item.mathml is not None:
+                self._mathml[item.latex] = item.mathml
+            if item.speech is not None:
+                self._speech[item.display, item.latex] = item.speech
+
+    def normalize(self, latex: str) -> str:
+        return bare_latex(latex)
+
+    def to_mathml(self, latex: str) -> str:
+        return self._mathml.get(latex, "")
+
+    def verbalize(self, latex: str) -> str:
+        return self._speech.get((True, latex), "")
+
+    def verbalize_inline(self, latex: str) -> str:
+        return self._speech.get((False, latex), "")
+
+    def missing(self, display: bool, latex: str) -> set[ConversionKind]:
+        lacking: set[ConversionKind] = set()
+        if latex not in self._mathml:
+            lacking.add("mathml")
+        if (display, latex) not in self._speech:
+            lacking.add("speech")
+        return lacking
+
+
+def _payload(
+    request: CanonicalPrepareRequest,
+    raw: Mapping[str, Any],
+    check_deadline: Callable[[], None],
+) -> tuple[dict[str, Any], AssembledDocument | None]:
+    """What Docstruct builds the document from, and the assembly when it ran here."""
+    structure = request.structure
+    if isinstance(structure, TextStructure):
+        return {"text": merge_broken_paragraphs(structure.text)}, None
+    if isinstance(structure, PagesStructure):
+        return {"text": structure.text, "pages": raw["structure"]["pages"]}, None
+    # The elements are read as received: the DTO only decided they are valid.
+    pages = [PageDescriptor.model_validate(page) for page in raw["structure"]["pages"]]
+    elements = [ManifestElement.model_validate(item) for item in raw["structure"]["elements"]]
+    if findings := document_invariant_findings(pages, elements):
+        raise InvalidInputError("invalid document structure", reason=findings[0][0])
+    check_deadline()
+    texts = request.texts
+    try:
+        assembled = assemble_pages(
+            pages,
+            elements,
+            AssemblyTexts(
+                letterhead=texts.letterhead,
+                scene_text=texts.scene_text,
+                undescribed_picture_with_text=texts.undescribed_picture_with_text,
+                undescribed_picture=texts.undescribed_picture,
+                image_in_page_text=texts.image_in_page_text,
+                table_detected=texts.table_detected,
+                formula_detected=texts.formula_detected,
+            ),
+            check_deadline,
+        )
+    except PageTooDenseError as exc:
+        raise InvalidInputError(
+            "a page has too many pictures and elements", reason="page_too_dense"
+        ) from exc
+    except LostElementError as exc:
+        raise ProviderOutputInvalidError(
+            "the assembly lost an element", reason="element_not_covered"
+        ) from exc
+    return {"text": pages_text(assembled.pages), "pages": assembled.pages}, assembled
+
+
+def _build(
+    request: CanonicalPrepareRequest, payload: dict[str, Any], enricher: MathEnricher | None
+) -> dict[str, Any]:
+    options = request.document
+    return build_canonical_document(
+        payload,
+        title=options.default_title,
+        language=options.language,
+        verbosity=options.verbosity,
+        audience=list(options.audience),
+        source_name=options.source_name,
+        math_enricher=enricher,
+        id_factory=lambda: request.source.document_id,
+    )
+
+
+def _document_blocks(sections: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    """Every block in the order the enrichment visits them."""
+    for section in sections:
+        yield from section["blocks"]
+        yield from _document_blocks(section["children"])
+
+
+def _expressions(
+    sections: list[dict[str, Any]], variables: frozenset[str]
+) -> list[tuple[bool, str, str, set[ConversionKind]]]:
+    """``(display, block id, LaTeX to send, what the block lacks)`` of each expression.
+
+    ``sections`` come from a build without an enricher, so each formula still
+    has the text the enrichment starts from. An inline span is one expression
+    for the whole document, listed where it first appears; a block that already
+    carries its conversion is not converted again, whatever it carries.
+    """
+    found: list[tuple[bool, str, str, set[ConversionKind]]] = []
+    spans: dict[str, set[ConversionKind]] = {}
+    both: set[ConversionKind] = {"mathml", "speech"}
+
+    def to_send(latex: str) -> str:
+        return mark_implicit_products(latex.strip(), variables) if bare_latex(latex) else ""
+
+    for block in _document_blocks(sections):
+        carried = inline_math_entries(block)
+        for text in block_prose(block):
+            for source in inline_math_sources(text):
+                latex = to_send(source)
+                if source not in spans:
+                    spans[source] = set()
+                    found.append((False, block["id"], latex, spans[source]))
+                if source not in carried and latex:
+                    spans[source] |= both
+        if block["type"] == "math":
+            latex = to_send(block["text"])
+            metadata = block.get("metadata") or {}
+            lacking: set[ConversionKind] = set()
+            if latex and not metadata.get("mathml"):
+                lacking.add("mathml")
+            if latex and not metadata.get("verbalization"):
+                lacking.add("speech")
+            found.append((True, block["id"], latex, lacking))
+    return found
+
+
+def _math_facts(
+    request: CanonicalPrepareRequest,
+    sections: list[dict[str, Any]],
+    variables: frozenset[str],
+    conversions: _Conversions,
+) -> MathFacts:
+    expressions = _expressions(sections, variables)
+    if len(expressions) > MAX_EXPRESSIONS:
+        raise InvalidInputError(
+            f"the document exceeds {MAX_EXPRESSIONS} expressions", reason="too_many_expressions"
+        )
+    known = {(display, latex) for display, _, latex, _ in expressions}
+    if any((item.display, item.latex) not in known for item in request.conversions):
+        raise InvalidInputError(
+            "a conversion matches no expression of the document", reason="unused_conversion"
+        )
+    return MathFacts(
+        variables=sorted(variables),
+        expressions=[
+            MathExpression(
+                display=display,
+                block_id=block_id,
+                latex=latex or None,
+                missing=sorted(lacking & conversions.missing(display, latex)),
+            )
+            for display, block_id, latex, lacking in expressions
+        ],
+    )
+
+
+def _recorded_facts(
+    request: CanonicalPrepareRequest, variables: frozenset[str]
+) -> list[RecordedConversionFact]:
+    """Whether the final variables change the LaTeX each conversion was made from."""
+    if not isinstance(request.structure, ElementsStructure):
+        return []
+    texts = {element.id: (element.text or "").strip() for element in request.structure.elements}
+    return [
+        RecordedConversionFact(
+            element_id=item.element_id,
+            kind=item.kind,
+            affected=mark_implicit_products(texts[item.element_id], frozenset(item.variables))
+            != mark_implicit_products(texts[item.element_id], variables),
+        )
+        for item in request.recorded_conversions
+    ]
+
+
+def _refuse(document: Any, schema: dict[str, Any]) -> None:
+    try:
+        jsonschema.validate(document, schema)
+    except jsonschema.ValidationError as exc:
+        raise ProviderOutputInvalidError(
+            "the canonical document violates its schema", keyword=str(exc.validator)
+        ) from None
+
+
+def prepare_canonical(
+    request: CanonicalPrepareRequest,
+    raw: Mapping[str, Any],
+    check_deadline: Callable[[], None],
+) -> CanonicalPrepareResult:
+    """Assemble one document. ``raw`` is the request as received."""
+    if request.source.digest != digest(raw["structure"]):
+        raise InvalidInputError(
+            "the structure does not match its digest", reason="source_digest_mismatch"
+        )
+    payload, assembled = _payload(request, raw, check_deadline)
+    check_deadline()
+    variables = payload_math_variables(payload)
+    conversions = _Conversions(request.conversions)
+    plain = _build(request, payload, None)
+    check_deadline()
+    math = _math_facts(request, plain["sections"], variables, conversions)
+    document = _build(request, payload, conversions)
+    check_deadline()
+
+    minimal = bool(document["technical_warnings"])
+    if minimal:
+        # Docstruct's one warning: it made up a section, in its own language.
+        document["sections"][0]["blocks"][0]["text"] = request.texts.no_text_in_document
+    counts = PrepareCounts(
+        page_count=len(payload.get("pages", [])), block_count=document["audit"]["block_count"]
+    )
+    for key in ("metadata", "technical_warnings", "audit"):
+        del document[key]
+    document["source"] = {"name": document["source"]["name"]}
+    validate_against_schema(document, _refuse)
+    check_deadline()
+
+    content: dict[str, Any] = {
+        "contract": CONTRACT,
+        "source": request.source,
+        "document": document,
+        "pages": None
+        if assembled is None
+        else [AssembledPage.model_validate(page) for page in assembled.pages],
+        "math": math,
+        "recorded_conversions": _recorded_facts(request, variables),
+        "omitted": []
+        if assembled is None
+        else [
+            OmittedElement.model_validate({"element_id": element_id, "reason": reason})
+            for element_id, reason in assembled.omitted
+        ],
+        "merged_lists": []
+        if assembled is None
+        else [
+            MergedList(block_id=block_id, element_ids=element_ids)
+            for block_id, element_ids in assembled.merged_lists
+        ],
+        "minimal_section": minimal,
+        "counts": counts,
+    }
+    wire = _ResultContent(**content).model_dump(mode="json")
+    check_deadline()
+    return CanonicalPrepareResult(
+        **content,
+        binding=PrepareBinding.model_validate(
+            {**binding_values(raw, COMPOSITION), "result_digest": digest(wire)}
+        ),
+    )
