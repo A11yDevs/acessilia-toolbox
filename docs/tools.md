@@ -100,6 +100,13 @@ with Docling, merged effective options (`tier`, `ocr_mode`,
 `formula_enable`, `table_enable`, and optional `page_range`) are recorded
 in `extractor.configuration` and bound into the execution cache key.
 
+The published configurations (`providers-config.yaml` and `deploy/`) keep
+recognition off in the `document.structure.extract` profiles of Docling and
+MinerU, because the core extracts before its first plan.
+`tests/unit/test_extraction_profiles.py` checks them, and a new option fails
+there until it is classified. A deployment with its own file is not covered:
+the `extractor.configuration` of its results shows the options it ran with.
+
 ## OCR
 
 OCR should be independently addressable rather than hidden only inside
