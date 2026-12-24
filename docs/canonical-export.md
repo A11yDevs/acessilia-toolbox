@@ -6,8 +6,9 @@ The [ACP implementation report](reports/256-acp-implementation-report.json) reco
 the implementation revision, local evidence, limitations and pending acceptance.
 It published an integration contract and an internal synchronous composition,
 `acessilia_toolbox.operations.canonical_export.compose`. TXT and HTML are now public
-as [`document.export.canonical@1`](#capability-documentexportcanonical1); DOCX and
-PDF/UA remain internal, and the existing Pandoc AST capabilities retain their
+as [`document.export.canonical@1`](#capability-documentexportcanonical1). DOCX and
+PDF/UA are public as version 2 of their own capabilities, under `canonical-export@2`
+([canonical-render.md](canonical-render.md)), and the Pandoc AST versions retain their
 contracts. No Core consumer is active yet.
 
 The accepted sources are Core
@@ -233,8 +234,7 @@ AST-only endpoints do not acquire a canonical validation claim from this change.
 Requests are strict UTF-8 JSON, at most 96 MiB and depth 64. Duplicate object keys,
 nonfinite numbers and unpaired surrogates fail. Receipts are limited to 100 MiB;
 normalization amplification beyond that fails explicitly (see
-[Size limits](#size-limits)). Binary output limits and execution budgets still
-require agreement before DOCX and PDF/UA are published.
+[Size limits](#size-limits)).
 
 ## Evidence and artifact linkage
 
@@ -348,26 +348,13 @@ Live sidecar and is not an accessibility conformance claim.
 
 For TXT and HTML, the capability identity, provider, labels and size limits are decided
 above. The digest encoding (#632/#908), the SDK bindings (#639), compatibility windows,
-rollout/rollback and historical retained-input recovery remain open. Future slices must add plain-text preparation, PDF/UA authorized bounded
-recovery and property revalidation, scientific DRBench Markdown's separate historical
-bypass, real renderer/accessibility qualification and Core differential acceptance.
+rollout/rollback and historical retained-input recovery remain open. Future
+slices must add plain-text preparation, property revalidation, scientific DRBench
+Markdown's separate historical bypass, real renderer/accessibility qualification and Core differential acceptance.
 No scientific Markdown oracle is routed through this public gate. Core download
 authorization, delivery policy, ZIP packaging and consumer migration remain with
 their owners. Issue #255 and PR #261 are outside this increment.
 
-**PDF/UA authorized bounded recovery is explicitly deferred, not implemented, by
-this increment.** `authorization.recovery` stays `const: "none"` in both
-`canonical-export@1` schemas and the receipt's `transformations` array stays
-`maxItems: 2`; binding Core's existing math-degradation recovery (see Core
-[`libs/core/src/acessilia_core/export/pandoc_exporter.py`](https://github.com/A11yDevs/acessilia/blob/235f9caf378d59a8d528b0a68e59f1f55cb739bc/libs/core/src/acessilia_core/export/pandoc_exporter.py)
-at `235f9caf378d59a8d528b0a68e59f1f55cb739bc`, where `_render_pdf_ua` delegates
-on `ToolboxInvalidInput` to `_recover_pdf_ua_math`, a bounded bisection using
-`degrade_math_to_text` with default budget `_MAX_MATH_BISECT_ATTEMPTS = 8`)
-into this gate's evidence needs a backward-compatible `canonical-export@1`
-revision bump (a new `recovery` enum value and a wider `transformations` bound)
-and maintainer authorization, since it changes a contract already consumed by
-#262/#263's fixtures. Real renderer/accessibility qualification against the
-actual `pdf-ua-render` sidecar (built only via
-`docker/pdf-ua-render.Dockerfile`, a heavy local operation) is likewise
-deferred to a separately authorized increment; this PR's evidence uses the same
-mocked-transport convention as PRs #262 and #263, not a running sidecar.
+**This contract has no recovery:** `authorization.recovery` stays `const: "none"` in both
+`canonical-export@1` schemas. PDF/UA's authorized bounded recovery is in
+[`canonical-export@2`](canonical-render.md#recovery-of-refused-formulas).

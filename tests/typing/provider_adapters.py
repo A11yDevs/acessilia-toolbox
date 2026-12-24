@@ -108,6 +108,8 @@ VERSIONED: tuple[Callable[[ProviderDescriptor], VersionedProviderAdapter], ...] 
     DocstructTextProvider,
     DocstructVisualProvider,
     MathSpeechProvider,
+    PandocDocxProvider,
+    PandocPdfUaProvider,
     PPFormulaNetProvider,
     PyMuPDFProvider,
     RapidLatexOcrProvider,
@@ -117,6 +119,8 @@ VERSIONED_STREAMING: tuple[
     Callable[[ProviderDescriptor], VersionedStreamingProviderAdapter], ...
 ] = (
     DoclingMathProvider,
+    PandocDocxProvider,
+    PandocPdfUaProvider,
     PPFormulaNetProvider,
     PyMuPDFProvider,
     RapidLatexOcrProvider,
@@ -131,5 +135,7 @@ PRE_CACHE_VALIDATING: tuple[Callable[[ProviderDescriptor], PreCacheValidatingAda
     DocstructTablesProvider,
     DocstructTextProvider,
     DocstructVisualProvider,
+    PandocDocxProvider,
+    PandocPdfUaProvider,
     PyMuPDFProvider,
 )

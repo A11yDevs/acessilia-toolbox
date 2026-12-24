@@ -1,0 +1,198 @@
+{
+  "$defs": {
+    "DegradeMath": {
+      "additionalProperties": false,
+      "description": "Show as text the formulas the renderer refuses.",
+      "properties": {
+        "policy": {
+          "const": "degrade_math",
+          "title": "Policy",
+          "type": "string"
+        },
+        "max_attempts": {
+          "maximum": 8,
+          "minimum": 1,
+          "title": "Max Attempts",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "policy",
+        "max_attempts"
+      ],
+      "title": "DegradeMath",
+      "type": "object"
+    },
+    "NoRecovery": {
+      "additionalProperties": false,
+      "properties": {
+        "policy": {
+          "const": "none",
+          "title": "Policy",
+          "type": "string"
+        }
+      },
+      "required": [
+        "policy"
+      ],
+      "title": "NoRecovery",
+      "type": "object"
+    },
+    "RenderAuthorization": {
+      "additionalProperties": false,
+      "properties": {
+        "profile": {
+          "enum": [
+            "docx",
+            "pdf_ua"
+          ],
+          "title": "Profile",
+          "type": "string"
+        },
+        "options": {
+          "$ref": "#/$defs/RenderOptions"
+        },
+        "recovery": {
+          "discriminator": {
+            "mapping": {
+              "degrade_math": "#/$defs/DegradeMath",
+              "none": "#/$defs/NoRecovery"
+            },
+            "propertyName": "policy"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/NoRecovery"
+            },
+            {
+              "$ref": "#/$defs/DegradeMath"
+            }
+          ],
+          "title": "Recovery"
+        }
+      },
+      "required": [
+        "profile",
+        "options",
+        "recovery"
+      ],
+      "title": "RenderAuthorization",
+      "type": "object"
+    },
+    "RenderOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "lang": {
+          "maxLength": 64,
+          "minLength": 2,
+          "title": "Lang",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lang"
+      ],
+      "title": "RenderOptions",
+      "type": "object"
+    },
+    "SourceBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "document_id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Document Id",
+          "type": "string"
+        },
+        "revision": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Revision",
+          "type": "string"
+        },
+        "digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Digest",
+          "type": "string"
+        }
+      },
+      "required": [
+        "document_id",
+        "revision",
+        "digest"
+      ],
+      "title": "SourceBinding",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "contract": {
+      "const": "canonical-export@2",
+      "title": "Contract",
+      "type": "string"
+    },
+    "representation": {
+      "const": "docstruct-canonical-mapping",
+      "title": "Representation",
+      "type": "string"
+    },
+    "source": {
+      "$ref": "#/$defs/SourceBinding"
+    },
+    "document": {
+      "additionalProperties": true,
+      "title": "Document",
+      "type": "object"
+    },
+    "format": {
+      "enum": [
+        "docx",
+        "pdf_ua"
+      ],
+      "title": "Format",
+      "type": "string"
+    },
+    "authorization": {
+      "$ref": "#/$defs/RenderAuthorization"
+    }
+  },
+  "required": [
+    "contract",
+    "representation",
+    "source",
+    "document",
+    "format",
+    "authorization"
+  ],
+  "title": "RenderRequest",
+  "type": "object",
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "format": {
+            "const": "docx"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "authorization": {
+            "properties": {
+              "recovery": {
+                "properties": {
+                  "policy": {
+                    "const": "none"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:a11y-devs:schema:canonical-export-request:2.0.0"
+}

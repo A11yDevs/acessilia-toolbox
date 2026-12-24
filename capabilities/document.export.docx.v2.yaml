@@ -1,0 +1,38 @@
+id: document.export.docx
+version: 2
+description: >-
+  Validate a complete canonical document and render it as a Word (DOCX) document
+  with a pinned toolchain. The document is normalized, audited, checked against
+  the Docstruct schema and filtered by the format's profile, and its Pandoc AST
+  is built here; a refused document produces no file. The file and the
+  receipt that binds it to the source document are stored as artifacts, and the
+  result carries only their references. A Pandoc AST is refused with
+  ``invalid_input``: request version 1 to render one.
+
+input:
+  schema: artifact/canonical-export-request@2
+  media_types:
+    - application/json
+
+output:
+  schema: artifact/canonical-export-result@2
+  media_types:
+    - application/vnd.openxmlformats-officedocument.wordprocessingml.document
+  by_reference: true
+
+execution:
+  deterministic: true
+  idempotent: true
+  cacheable: true
+  timeout_hint_seconds: 180
+  pre_cache_validation: true
+
+semantics:
+  requires:
+    - document_structured
+  produces:
+    - accessible_docx_exported
+
+providers:
+  - id: pandoc-docx
+    version: "1.0+"

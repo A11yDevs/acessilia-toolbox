@@ -49,6 +49,23 @@ takes the API process to about 0.8 GiB of memory. Requests above 16 MiB are serv
 a time in each process, from the read of the body until the files are stored; size the
 host for 2 GiB in each API process. See [Size limits](canonical-export.md#size-limits).
 
+## `document.export.docx@2` and `document.export.pdf_ua@2`
+
+**Name version 1 if you send a Pandoc AST.** A call without a version now reaches
+version 2, which takes a canonical document and refuses an AST with `invalid_input`
+(reason `pandoc_ast_not_accepted`), before rendering:
+
+- REST: add the form field `version=1`. CLI: `--capability-version 1`.
+- MCP: tools always run the highest version, so an AST can no longer be rendered there.
+- The Acessilia SDK names the version in every call and is not affected.
+
+Version 1 of both stays published throughout 0.3.0 and may be withdrawn only in a later
+release, after the Core uses version 2.
+
+Version 2 validates the document as the TXT and HTML export does, builds the AST and, for
+PDF/UA, can show as text only the formulas LaTeX refuses, in one request of up to 600 s.
+The providers and their configuration do not change ([canonical-render.md](canonical-render.md)).
+
 ## Docstruct 0.6.4
 
 The pinned `acessilia-docstruct` moves from 0.6.3 to 0.6.4. Results cached by

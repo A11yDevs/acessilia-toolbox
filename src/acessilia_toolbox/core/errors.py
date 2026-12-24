@@ -56,6 +56,14 @@ class InvalidInputError(ToolboxError):
     http_status = 400
 
 
+class RenderRejectedError(InvalidInputError):
+    """A healthy renderer processed the document and refused its content.
+
+    Distinct from a malformed or oversized body, which no change of the content's
+    formulas can fix. Reported as any other ``invalid_input``.
+    """
+
+
 class UploadTooLargeError(InvalidInputError):
     code = "upload_too_large"
     http_status = 413

@@ -6,22 +6,32 @@ owns the pinned Pandoc and TeX Live toolchain (see ``pandoc_sidecar``).
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, ClassVar
 
-from acessilia_toolbox.providers.pandoc_sidecar import PandocSidecarProvider
+from acessilia_toolbox.operations.canonical_render import MAX_BYTES
+from acessilia_toolbox.providers.pandoc_canonical import CanonicalPandocProvider
 
 PDF_MEDIA_TYPE = "application/pdf"
 PDF_STANDARD = "ua-1"
 
 
-class PandocPdfUaProvider(PandocSidecarProvider):
-    """Calls the pdf-ua-render sidecar to turn a Pandoc JSON AST into PDF/UA."""
+class PandocPdfUaProvider(CanonicalPandocProvider):
+    """Calls the pdf-ua-render sidecar to turn a document into PDF/UA."""
 
     LABEL = "PDF/UA"
     RENDER_PATH = "/render"
     MEDIA_TYPE = PDF_MEDIA_TYPE
     SUFFIX = "pdf"
     MAGIC = b"%PDF-"
+    FORMAT = "pdf_ua"
+    TOTAL_SECONDS = 600.0
+    pre_cache_validated: ClassVar[frozenset[tuple[str, int]]] = frozenset(
+        {("document.export.pdf_ua", 2)}
+    )
+    pre_cache_input_ceiling: ClassVar[Mapping[tuple[str, int], int]] = {
+        ("document.export.pdf_ua", 2): MAX_BYTES
+    }
     # Everything the sidecar reports that shapes the PDF bytes. All of it enters
     # the cache key, so a TeX Live, Pandoc or template change never reuses an old PDF.
     VERSION_KEYS = (

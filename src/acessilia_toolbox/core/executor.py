@@ -42,12 +42,11 @@ from acessilia_toolbox.core.operations import (
     mark_provider_returned,
 )
 from acessilia_toolbox.core.output_validation import OutputValidator
-from acessilia_toolbox.core.pre_cache_validation import validate_before_cache
-from acessilia_toolbox.core.provider import (
-    PreCacheValidatingAdapter,
-    ProviderDescriptor,
-    ProviderRegistry,
+from acessilia_toolbox.core.pre_cache_validation import (
+    execute_validated,
+    validate_before_cache,
 )
+from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
 from acessilia_toolbox.core.request_validation import validate_input
 from acessilia_toolbox.core.result_builder import CapabilityResult, build_result
 from acessilia_toolbox.core.version_constraints import (
@@ -223,9 +222,7 @@ class CapabilityExecutor:
                 parameters=parameters,
             )
         else:
-            extraction = cast(PreCacheValidatingAdapter, dispatch.adapter).execute_validated(
-                validated
-            )
+            extraction = execute_validated(dispatch, validated, operation)
         # The provider call returned, so its execution is over. Whatever fails from
         # here on (a cancellation checkpoint, an invalid document, a version
         # mismatch, storage or cache writes) is ours and does not undo that
