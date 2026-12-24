@@ -24,6 +24,7 @@ class DocstructCanonicalProvider(DocstructEnvelopeProvider):
     composition = COMPOSITION
     request_adapters: ClassVar[Mapping[int, TypeAdapter[Any]]] = {1: CanonicalPrepareRequestAdapter}
     pre_cache_validated = frozenset({(CAPABILITY, 1)})
+    names_invalid_fields = True
 
     def max_request_bytes(self) -> int:
         return canonical_prepare.MAX_REQUEST_BYTES

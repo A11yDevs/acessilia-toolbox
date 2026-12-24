@@ -66,6 +66,7 @@ from acessilia_toolbox.operations.docstruct_envelope import (
     digest,
     omitted,
 )
+from acessilia_toolbox.operations.table_normalize import OutputTableAst
 
 COMPOSITION = "canonical-prepare/1.0.0"
 CONTRACT: Literal["canonical-prepare@1"] = "canonical-prepare@1"
@@ -128,6 +129,21 @@ def _template(field: str) -> AfterValidator:
 
 # -- Metadata -----------------------------------------------------------------
 
+#: Where the extractor found the element inside its own result: a JSON pointer
+#: to one of the collections the Toolbox's providers write, never a location
+#: outside the document. A block carries it without the leading ``#``.
+SourceRef = Annotated[
+    str,
+    Field(
+        pattern=(
+            r"^#?/(?:body|furniture|(?:texts|groups|pictures|tables|key_value_items|form_items"
+            r"|field_regions|field_items|tracks|elements|teleocr)/[0-9]{1,9})$"
+        )
+    ),
+]
+#: A fixed name such as ``model_failed``, never a sentence or an error message.
+Code = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
+
 
 class MediaInspectionFacts(EnvelopeDTO):
     artifact_nature: str | None
@@ -144,10 +160,10 @@ class AsReceivedDTO(EnvelopeDTO):
 class TextOwnershipRecord(AsReceivedDTO):
     """Who owns a text read off an image, as ``document.visual.context@1`` decided."""
 
-    role: str
+    role: Code
     owner_id: str | None = None
     confidence: float = 1.0
-    reason: str = ""
+    reason: Code | Literal[""] = ""
 
 
 class InlineMathEntry(OmittableDTO):
@@ -174,7 +190,7 @@ class SharedMetadata(AsReceivedDTO):
     visual_text_ownership: TextOwnershipRecord | None = None
     vision_description_complete: bool = False
     vision_elements: list[str] = Field(default_factory=list)
-    vision_failure_reason: str | None = None
+    vision_failure_reason: Code | None = None
     vision_institutional_logo: bool | None = None
     # Lists, callouts, headings and tables.
     enumerated: bool | None = None
@@ -185,7 +201,8 @@ class SharedMetadata(AsReceivedDTO):
     callout_type: str | None = None
     #: Kept when a heading's level changes here too, so it is read, not only written.
     original_heading_level: int | None = None
-    table_ast: dict[str, Any] | None = None
+    #: The table tree ``document.table.normalize@1`` answers with, closed at every level.
+    table_ast: OutputTableAst | None = None
     # Formulas.
     equation_number: str | int | None = None
     mathml: str | None = None
@@ -213,7 +230,7 @@ class BlockMetadata(SharedMetadata):
     # The element the block came from.
     manifest_element_id: str | None = None
     raw_label: str | None = None
-    source_ref: str | None = None
+    source_ref: SourceRef | None = None
     parent_id: str | None = None
     confidence: float | None = Field(default=None, ge=0, le=1)
     # What the composition did.
@@ -232,7 +249,7 @@ class PreparedElement(EnvelopeDTO):
     reading_order: int = Field(ge=1)
     hierarchy_level: int = Field(ge=0)
     text: str | None
-    source_ref: str | None
+    source_ref: SourceRef | None
     parent_id: str | None
     page_number: PageNumber | None
     confidence: float | None = Field(ge=0, le=1)
@@ -294,7 +311,7 @@ class PageBlock(OmittableDTO):
     numbering: str | SkipJsonSchema[None] = omitted()
     items: list[str] | SkipJsonSchema[None] = omitted()
     rows: list[list[str]] | SkipJsonSchema[None] = omitted()
-    table_ast: dict[str, Any] | SkipJsonSchema[None] = omitted()
+    table_ast: OutputTableAst | SkipJsonSchema[None] = omitted()
 
 
 class AssembledPage(EnvelopeDTO):

@@ -182,6 +182,7 @@
         "vision_failure_reason": {
           "anyOf": [
             {
+              "pattern": "^[a-z][a-z0-9_]{0,63}$",
               "type": "string"
             },
             {
@@ -290,15 +291,13 @@
         "table_ast": {
           "anyOf": [
             {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/$defs/OutputTableAst"
             },
             {
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Table Ast"
+          "default": null
         },
         "equation_number": {
           "anyOf": [
@@ -383,6 +382,7 @@
         "source_ref": {
           "anyOf": [
             {
+              "pattern": "^#?/(?:body|furniture|(?:texts|groups|pictures|tables|key_value_items|form_items|field_regions|field_items|tracks|elements|teleocr)/[0-9]{1,9})$",
               "type": "string"
             },
             {
@@ -444,6 +444,22 @@
         }
       },
       "title": "BlockMetadata",
+      "type": "object"
+    },
+    "CellMetadata": {
+      "additionalProperties": false,
+      "properties": {
+        "column_index": {
+          "maximum": 999,
+          "minimum": 0,
+          "title": "Column Index",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "column_index"
+      ],
+      "title": "CellMetadata",
       "type": "object"
     },
     "InlineMathEntry": {
@@ -607,6 +623,125 @@
       "title": "OmittedElement",
       "type": "object"
     },
+    "OutputCell": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "header": {
+          "title": "Header",
+          "type": "boolean"
+        },
+        "scope": {
+          "enum": [
+            "none",
+            "row",
+            "col",
+            "rowgroup",
+            "colgroup"
+          ],
+          "title": "Scope",
+          "type": "string"
+        },
+        "rowspan": {
+          "maximum": 10000,
+          "minimum": 1,
+          "title": "Rowspan",
+          "type": "integer"
+        },
+        "colspan": {
+          "maximum": 1000,
+          "minimum": 1,
+          "title": "Colspan",
+          "type": "integer"
+        },
+        "metadata": {
+          "$ref": "#/$defs/CellMetadata",
+          "title": "Metadata"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "OutputCell",
+      "type": "object"
+    },
+    "OutputMetadata": {
+      "additionalProperties": false,
+      "properties": {
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "warnings"
+      ],
+      "title": "OutputMetadata",
+      "type": "object"
+    },
+    "OutputRow": {
+      "additionalProperties": false,
+      "properties": {
+        "cells": {
+          "items": {
+            "$ref": "#/$defs/OutputCell"
+          },
+          "title": "Cells",
+          "type": "array"
+        }
+      },
+      "required": [
+        "cells"
+      ],
+      "title": "OutputRow",
+      "type": "object"
+    },
+    "OutputTableAst": {
+      "additionalProperties": false,
+      "properties": {
+        "caption": {
+          "title": "Caption",
+          "type": "string"
+        },
+        "header": {
+          "items": {
+            "$ref": "#/$defs/OutputRow"
+          },
+          "title": "Header",
+          "type": "array"
+        },
+        "body": {
+          "items": {
+            "$ref": "#/$defs/OutputRow"
+          },
+          "minItems": 1,
+          "title": "Body",
+          "type": "array"
+        },
+        "footer": {
+          "items": {
+            "$ref": "#/$defs/OutputRow"
+          },
+          "title": "Footer",
+          "type": "array"
+        },
+        "metadata": {
+          "$ref": "#/$defs/OutputMetadata",
+          "title": "Metadata"
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "title": "OutputTableAst",
+      "type": "object"
+    },
     "PageBlock": {
       "additionalProperties": false,
       "description": "A block of an assembled page, before the canonical document is built.",
@@ -685,9 +820,8 @@
           "type": "array"
         },
         "table_ast": {
-          "additionalProperties": true,
-          "title": "Table Ast",
-          "type": "object"
+          "$ref": "#/$defs/OutputTableAst",
+          "title": "Table Ast"
         }
       },
       "required": [
@@ -855,6 +989,7 @@
       "description": "Who owns a text read off an image, as ``document.visual.context@1`` decided.",
       "properties": {
         "role": {
+          "pattern": "^[a-z][a-z0-9_]{0,63}$",
           "title": "Role",
           "type": "string"
         },
@@ -876,9 +1011,18 @@
           "type": "number"
         },
         "reason": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_]{0,63}$",
+              "type": "string"
+            },
+            {
+              "const": "",
+              "type": "string"
+            }
+          ],
           "default": "",
-          "title": "Reason",
-          "type": "string"
+          "title": "Reason"
         }
       },
       "required": [

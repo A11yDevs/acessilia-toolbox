@@ -49,9 +49,24 @@ Every property is required unless said otherwise, and an unknown one is refused.
 `element.metadata` is a closed list: the keys the composition reads, in
 `ElementMetadata` of
 [`canonical_prepare.py`](../src/acessilia_toolbox/operations/canonical_prepare.py).
-Any other key is refused, and the error names it. Image bytes, crops, local paths
-and error details are therefore never sent. The caller keeps them and puts them
-back by `manifest_element_id`.
+Any other key is refused, so the keys that hold image bytes, crops, local paths
+and error details cannot be sent. The caller keeps them and puts them back by
+`manifest_element_id`.
+
+The same holds inside the values that are returned as received:
+
+- `table_ast` is the tree `document.table.normalize@1` answers with, closed at
+  every level: table, row, cell and their `metadata`. The caller sends only
+  these properties. The block's own `table_ast` follows the same shape.
+- `source_ref` is a reference into the extraction, such as `#/texts/12`, or
+  `/texts/12` in a block. A file path, a URL or a data URI is refused.
+- `vision_failure_reason` and the `role` and `reason` of `visual_text_ownership`
+  are codes such as `model_failed`, never a message.
+
+The other strings are text, labels or identifiers, such as `text`, `raw_label`,
+table cells, captions and warnings, callout titles, `artifact_nature` and the ids.
+They are returned as sent and their content is not inspected, so the caller must
+not put a path or an error message in them.
 
 `negation_overlay` and `media_inspection` travel reduced to the fact that is
 read, and never come back in a block.
@@ -106,7 +121,8 @@ among 19,800 paragraphs on one page. A real 599-element document takes 0.2 s.
 
 | Condition | Code | HTTP |
 | --- | --- | --- |
-| Malformed JSON, unknown or invalid field, broken references, unsupported template | `invalid_input` | 400 |
+| Unknown or invalid field (`fields`: where the first five are, never their values) | `invalid_input` | 400 |
+| Malformed JSON, broken references, unsupported template | `invalid_input` | 400 |
 | `structure` differs from its digest (`reason: source_digest_mismatch`) | `invalid_input` | 400 |
 | A conversion no expression uses (`reason: unused_conversion`) | `invalid_input` | 400 |
 | Too many expressions (`reason: too_many_expressions`) | `invalid_input` | 400 |

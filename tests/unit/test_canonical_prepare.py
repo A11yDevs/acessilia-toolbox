@@ -429,6 +429,115 @@ def test_what_the_contract_refuses(path: str, value: Any) -> None:
         execute(_with(path, value))
 
 
+TREE = {"body": [{"cells": [{"text": "a", "metadata": {"column_index": 0}}, {"text": "b"}]}]}
+OUTSIDE = [
+    "/srv/private/report.pdf",
+    "file:///srv/report.pdf",
+    "C:\\report.pdf",
+    "http://internal-host/texts/1",
+    "data:image/png;base64,AA==",
+    "#/texts/1/../../srv",
+    "/texts/1\n/srv",
+]
+
+
+def _pages_with(change: dict[str, Any], metadata: dict[str, Any]) -> dict[str, Any]:
+    """The pages of a table document, sent back with ``change`` in its block."""
+    table = element("t", "table", "a b", source_ref="#/tables/0", metadata={"table_ast": TREE})
+    pages = run(request(elements(table)))["pages"]
+    block = pages[0]["blocks"][0]
+    assert block["metadata"]["source_ref"] == "/tables/0"
+    block.update(change)
+    block["metadata"].update(metadata)
+    return request({"representation": "pages", "text": "", "pages": pages})
+
+
+def _refused(body: dict[str, Any]) -> InvalidInputError:
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(body, REQUEST_SCHEMA)
+    with pytest.raises(InvalidInputError) as caught:
+        execute(body)
+    assert caught.value.message == "invalid canonical-prepare request"
+    return caught.value
+
+
+@pytest.mark.parametrize("value", OUTSIDE)
+def test_a_source_reference_points_only_inside_the_extraction(value: str) -> None:
+    error = _refused(_with("structure/elements/0/source_ref", value))
+    assert error.details == {"fields": ["structure.elements.0.source_ref"]}
+
+    error = _refused(_pages_with({}, {"source_ref": value}))
+    assert error.details == {"fields": ["structure.pages.0.blocks.0.metadata.source_ref"]}
+
+
+@pytest.mark.parametrize(
+    "value", ["#/texts/12", "/pictures/3", "#/body", "#/elements/4", "#/teleocr/0"]
+)
+def test_the_references_the_providers_write_are_accepted(value: str) -> None:
+    result = run(request(elements(element("a", source_ref=value))))
+    [block] = result["pages"][0]["blocks"]
+    assert block["metadata"]["source_ref"] == value.removeprefix("#")
+
+
+@pytest.mark.parametrize(
+    ("tree", "where"),
+    [
+        ({**TREE, "region_crop": "/srv/private/crop.png"}, "region_crop"),
+        ({**TREE, "metadata": {"vision_failure_detail": "x"}}, "metadata.vision_failure_detail"),
+        ({"body": [{"cells": [{"text": "a"}], "src": "data:,"}]}, "body.0.src"),
+        ({"body": [{"cells": [{"text": "a", "src": "data:,"}]}]}, "body.0.cells.0.src"),
+        (
+            {"body": [{"cells": [{"text": "a", "metadata": {"column_index": 0, "path": "/srv"}}]}]},
+            "body.0.cells.0.metadata.path",
+        ),
+    ],
+    ids=["table", "table-metadata", "row", "cell", "cell-metadata"],
+)
+def test_a_table_tree_is_closed_at_every_level(tree: dict[str, Any], where: str) -> None:
+    error = _refused(_with(f"{METADATA}/table_ast", tree))
+    assert f"structure.elements.0.metadata.table_ast.{where}" in error.details["fields"]
+
+    error = _refused(_pages_with({"table_ast": tree}, {}))
+    assert f"structure.pages.0.blocks.0.table_ast.{where}" in error.details["fields"]
+
+    error = _refused(_pages_with({}, {"table_ast": tree}))
+    assert f"structure.pages.0.blocks.0.metadata.table_ast.{where}" in error.details["fields"]
+
+
+def test_a_paragraph_cannot_carry_paths_bytes_or_error_details() -> None:
+    paragraph = element(
+        "p",
+        source_ref="/srv/private/report.pdf",
+        metadata={
+            "table_ast": {
+                "region_crop": "/srv/private/crop.png",
+                "src": "data:image/png;base64,AA==",
+                "vision_failure_detail": "http://internal-host",
+            },
+            "vision_failure_reason": "timeout at http://internal-host",
+        },
+    )
+    error = _refused(request(elements(paragraph)))
+
+    metadata = "structure.elements.0.metadata"
+    assert len(error.details["fields"]) == 5
+    assert "structure.elements.0.source_ref" in error.details["fields"]
+    assert f"{metadata}.vision_failure_reason" in error.details["fields"]
+    shown = json.dumps(error.to_payload())
+    assert not [text for text in ("private", "base64", "internal-host") if text in shown]
+
+
+def test_an_error_names_the_unknown_key_and_hides_one_that_is_not_a_name() -> None:
+    body = _with(METADATA, {"region_crop": "/srv/a.png", "/srv/private.png": 1, "k" * 65: 1})
+    error = _refused(body)
+    metadata = "structure.elements.0.metadata"
+    assert error.details == {"fields": [f"{metadata}.region_crop", f"{metadata}.?"]}
+
+    body = request(elements(element("a")))
+    del body["structure"]["elements"][0]["text"]
+    assert _refused(body).details == {"fields": ["structure.elements.0.text"]}
+
+
 @pytest.mark.parametrize(
     ("body", "reason"),
     [
