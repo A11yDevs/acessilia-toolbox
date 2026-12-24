@@ -46,7 +46,7 @@ class DoclingProvider:
     def effective_options(
         self, parameters: Mapping[str, Any] | None = None
     ) -> dict[str, Any]:
-        """Merge docling-serve defaults, descriptor config and request parameters."""
+        """Merge the adapter's defaults, descriptor config and request parameters."""
         return _effective_options(self.descriptor, parameters)
 
     def execute(
@@ -247,12 +247,24 @@ _FORWARDABLE_PARAMS = (
 
 _DOCLING_BOOL_PARAMS = frozenset({"do_table_structure", "do_formula_enrichment"})
 
-# docling-serve defaults relevant to structural extraction (#169): table
-# structure stays enabled until table.recognize@2 (#170), while formula
-# enrichment remains off so specialized math.recognize providers compete.
+# The options of a structural extraction (#169): table structure stays enabled
+# until table.recognize@2 (#170), while formula enrichment remains off so
+# specialized math.recognize providers compete. They are sent, not left to the
+# sidecar: docling-serve has a configurable default pipeline, which could be
+# "vlm", and the recorded options have to be the requested ones (#352).
 _DOCLING_DEFAULT_OPTIONS: dict[str, Any] = {
     "do_table_structure": True,
     "do_formula_enrichment": False,
+    "pipeline": "standard",
+}
+
+# Enrichments that recognize or describe content with a model. An extraction
+# never asks for them, and neither a request nor a descriptor can (#352).
+_DOCLING_DISABLED_ENRICHMENTS: dict[str, Any] = {
+    "do_code_enrichment": False,
+    "do_picture_classification": False,
+    "do_picture_description": False,
+    "do_chart_extraction": False,
 }
 
 
@@ -284,18 +296,21 @@ def _effective_options(
     descriptor: ProviderDescriptor,
     parameters: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
-    """Merge docling-serve defaults with canonical explicit descriptor/request options."""
-    return {**_DOCLING_DEFAULT_OPTIONS, **_resolve_explicit_options(descriptor, parameters)}
+    """Every option the extraction runs with: ours, then the descriptor's and the request's."""
+    return {
+        **_DOCLING_DEFAULT_OPTIONS,
+        **_resolve_explicit_options(descriptor, parameters),
+        **_DOCLING_DISABLED_ENRICHMENTS,
+    }
 
 
 def _convert_params(
     descriptor: ProviderDescriptor,
     parameters: Mapping[str, Any] | None,
 ) -> dict[str, str]:
-    """Serialize canonical explicit options into docling-serve multipart fields."""
-    explicit = _resolve_explicit_options(descriptor, parameters)
+    """Serialize the effective options into docling-serve multipart fields."""
     merged: dict[str, str] = {}
-    for key, value in explicit.items():
+    for key, value in _effective_options(descriptor, parameters).items():
         if isinstance(value, bool):
             merged[key] = "true" if value else "false"
         else:

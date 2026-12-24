@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, ClassVar
 
 import httpx
 import pytest
@@ -776,6 +776,29 @@ class TestDoclingChemProvider:
 
 
 class TestConvertParams:
+    #: What every extraction sends, whatever the descriptor and the request say (#352).
+    ALWAYS: ClassVar[dict[str, str]] = {
+        "do_table_structure": "true",
+        "do_formula_enrichment": "false",
+        "pipeline": "standard",
+        "do_code_enrichment": "false",
+        "do_picture_classification": "false",
+        "do_picture_description": "false",
+        "do_chart_extraction": "false",
+    }
+
+    def test_defaults_are_sent(self) -> None:
+        desc = descriptor(id="docling", capabilities=["document.structure.extract"])
+        assert _convert_params(desc, None) == self.ALWAYS
+
+    def test_enrichments_cannot_be_turned_on(self) -> None:
+        desc = descriptor(
+            id="docling",
+            capabilities=["document.structure.extract"],
+            config={"do_picture_description": True},
+        )
+        assert _convert_params(desc, {"do_code_enrichment": True}) == self.ALWAYS
+
     def test_config_default_applied(self) -> None:
         desc = descriptor(
             id="docling",
@@ -783,7 +806,7 @@ class TestConvertParams:
             config={"table_mode": "accurate"},
         )
         params = _convert_params(desc, None)
-        assert params == {"table_mode": "accurate"}
+        assert params == {**self.ALWAYS, "table_mode": "accurate"}
 
     def test_request_overrides_config(self) -> None:
         desc = descriptor(
@@ -792,7 +815,7 @@ class TestConvertParams:
             config={"table_mode": "accurate"},
         )
         params = _convert_params(desc, {"table_mode": "fast"})
-        assert params == {"table_mode": "fast"}
+        assert params == {**self.ALWAYS, "table_mode": "fast"}
 
     def test_unknown_keys_ignored(self) -> None:
         desc = descriptor(
@@ -800,15 +823,15 @@ class TestConvertParams:
             capabilities=["document.structure.extract"],
         )
         params = _convert_params(desc, {"evil_param": "x", "table_mode": "fast"})
-        assert params == {"table_mode": "fast"}
+        assert params == {**self.ALWAYS, "table_mode": "fast"}
 
     def test_bool_serialized(self) -> None:
         desc = descriptor(
             id="docling",
             capabilities=["document.structure.extract"],
         )
-        params = _convert_params(desc, {"do_table_structure": True})
-        assert params == {"do_table_structure": "true"}
+        params = _convert_params(desc, {"do_table_structure": False})
+        assert params == {**self.ALWAYS, "do_table_structure": "false"}
 
     def test_vlm_pipeline_forwarded(self) -> None:
         desc = descriptor(
@@ -818,7 +841,11 @@ class TestConvertParams:
         params = _convert_params(
             desc, {"pipeline": "vlm", "vlm_engine": "granitedocling"}
         )
-        assert params == {"pipeline": "vlm", "vlm_engine": "granitedocling"}
+        assert params == {
+            **self.ALWAYS,
+            "pipeline": "vlm",
+            "vlm_engine": "granitedocling",
+        }
 
 
 # ---------------------------------------------------------------------------
