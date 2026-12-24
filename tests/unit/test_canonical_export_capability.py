@@ -10,6 +10,7 @@ import importlib.util
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,7 @@ from acessilia_toolbox.core.errors import (
     UnsupportedMediaTypeError,
 )
 from acessilia_toolbox.core.executor import CapabilityExecutor
+from acessilia_toolbox.core.operations import Operation
 from acessilia_toolbox.core.provider import ProviderRegistry
 from acessilia_toolbox.operations import canonical_export as export
 from acessilia_toolbox.providers import create_adapter, docstruct_export
@@ -419,54 +421,117 @@ def test_a_request_over_the_previous_ceiling_is_exported(store):
     assert document["receipt"]["size_bytes"] > 33 * 1024 * 1024
 
 
-def test_large_exports_take_turns(store, monkeypatch):
+class SlowStore(FilesystemArtifactStore):
+    """Counts the exports between the parse of their body and their last write."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(root)
+        self.guard, self.inside, self.seen = threading.Lock(), 0, []
+
+    def entered(self) -> None:
+        with self.guard:
+            self.inside += 1
+            self.seen.append(self.inside)
+
+    def put(self, payload: bytes, **kwargs: Any):
+        # Long enough for another export to overlap if nothing held it back.
+        threading.Event().wait(0.05)
+        ref = super().put(payload, **kwargs)
+        if kwargs.get("media_type") == "application/json":  # the receipt is the last one
+            with self.guard:
+                self.inside -= 1
+        return ref
+
+
+def large_requests(monkeypatch) -> None:
     monkeypatch.setattr(docstruct_export, "LARGE_REQUEST_BYTES", 0)
-    compose, guard, running, seen = export.compose_request, threading.Lock(), [0], []
-    overlap = threading.Event()
 
-    def recorded(request, **kwargs):
-        with guard:
-            running[0] += 1
-            seen.append(running[0])
-            if running[0] > 1:
-                overlap.set()
-        overlap.wait(0.05)
-        try:
-            return compose(request, **kwargs)
-        finally:
-            with guard:
-                running[0] -= 1
 
-    monkeypatch.setattr(docstruct_export, "compose_request", recorded)
-    runner, payload = executor(store), body(request_for())
+def distinct(number: int) -> bytes:
+    value = request_for("html")
+    value["document"]["title"] = f"Document {number}"
+    return body(value)
+
+
+@pytest.mark.parametrize("large", [True, False])
+def test_a_large_export_keeps_its_turn_from_the_parse_until_it_is_stored(
+    tmp_path, monkeypatch, large
+):
+    if large:
+        large_requests(monkeypatch)
+    store, parse = SlowStore(tmp_path / "store"), docstruct_export.parse_request
+
+    def parsed(payload):
+        store.entered()
+        return parse(payload)
+
+    monkeypatch.setattr(docstruct_export, "parse_request", parsed)
+    runner = executor(store)
     with ThreadPoolExecutor(4) as pool:
-        results = list(pool.map(lambda _: run(runner, payload), range(4)))
-    assert seen == [1, 1, 1, 1]
-    assert len({result.document["artifact"]["artifact_id"] for result in results}) == 1
+        results = list(
+            pool.map(lambda n: run(runner, distinct(n), no_cache=True), range(4))
+        )
+    assert len({result.document["artifact"]["artifact_id"] for result in results}) == 4
+    # The small ones do overlap, so the count can tell the difference.
+    assert (max(store.seen) == 1) is large
+
+
+def test_the_turn_ends_on_a_cache_hit_and_on_every_failure(store, monkeypatch):
+    large_requests(monkeypatch)
+    turn = docstruct_export._LARGE_TURN
+    cache = MemoryCache()
+    runner = executor(store, cache=cache)
+    assert not run(runner, distinct(1)).provenance.cache_hit
+    assert not turn.locked()
+    assert run(runner, distinct(1)).provenance.cache_hit
+    assert not turn.locked()
+
+    with pytest.raises(export.CanonicalExportError):
+        run(runner, b"{}")
+    assert not turn.locked()
+
+    def broken(*_args, **_kwargs):
+        assert turn.locked()
+        raise OSError("disk full")
+
+    monkeypatch.setattr(store, "put", broken)
+    with pytest.raises(OSError, match="disk full"):
+        run(runner, distinct(2))
+    assert not turn.locked()
 
 
 def test_a_large_export_that_gets_no_turn_is_refused_and_a_small_one_runs(store, monkeypatch):
     descriptor = PROVIDERS.get("docstruct-export").model_copy(update={"timeout_seconds": 0.01})
-    adapter = DocstructExportProvider(descriptor)
-    payload = body(request_for())
-
-    def validate():
-        return adapter.validate_request(CAPABILITY, 1, payload, media_type="application/json")
-
+    runner = CapabilityExecutor(
+        CAPABILITIES, PROVIDERS, lambda _: DocstructExportProvider(descriptor), store=store
+    )
+    monkeypatch.setattr(
+        docstruct_export, "parse_request", lambda _: pytest.fail("parsed without a turn")
+    )
     with docstruct_export._LARGE_TURN:
-        validate()
-        monkeypatch.setattr(docstruct_export, "LARGE_REQUEST_BYTES", 0)
-        with pytest.raises(ProviderUnavailableError, match="retry later"):
-            validate()
-    # The wait before parsing is taken from the wait before rendering.
-    with adapter._turn(1, 5.0) as remaining:
-        assert 4.0 < remaining <= 5.0
-        with pytest.raises(ProviderUnavailableError), adapter._turn(1, 0.0):
-            pytest.fail("two large exports ran together")
-    # A refusal inside the turn gives it back.
-    with pytest.raises(export.CanonicalExportError):
-        adapter.validate_request(CAPABILITY, 1, b"{}", media_type="application/json")
-    assert not docstruct_export._LARGE_TURN.locked()
+        with monkeypatch.context() as patch:
+            large_requests(patch)
+            with pytest.raises(ProviderUnavailableError, match="retry later"):
+                run(runner, distinct(1))
+        monkeypatch.undo()
+        assert run(executor(store), distinct(1)).status == "succeeded"
+
+
+def test_a_cancellation_ends_the_wait_for_a_turn(store, monkeypatch):
+    large_requests(monkeypatch)
+    operation = Operation("op", "task", None, CAPABILITY)
+    with docstruct_export._LARGE_TURN, ThreadPoolExecutor(1) as pool:
+        waiting = pool.submit(run, executor(store), distinct(1), operation=operation)
+        with pytest.raises(FutureTimeoutError):
+            waiting.result(0.1)
+        operation.cancel_event.set()
+        with pytest.raises(OperationCancelledError):
+            waiting.result(5)
+
+
+def test_a_request_over_the_ceiling_is_refused_without_a_turn(store):
+    with docstruct_export._LARGE_TURN, pytest.raises(PayloadTooLargeError):
+        run(executor(store), b" " * (export.MAX_BYTES + 1))
 
 
 # --- Cache identity --------------------------------------------------------------
