@@ -9,7 +9,7 @@ It published an integration contract and an internal synchronous composition,
 as [`document.export.canonical@1`](#capability-documentexportcanonical1). DOCX and
 PDF/UA are public as version 2 of their own capabilities, under `canonical-export@2`
 ([canonical-render.md](canonical-render.md)), and the Pandoc AST versions retain their
-contracts. No Core consumer is active yet.
+contracts. The Core renders its TXT and HTML files through this capability since 0.3.71.
 
 The accepted sources are Core
 [ADR-0026](https://github.com/A11yDevs/acessilia/blob/f5ee6c730158d0244be738ac91a797dc280e01b1/docs/adr/0026-strict-canonical-export-gate.md)
@@ -349,9 +349,9 @@ Live sidecar and is not an accessibility conformance claim.
 For TXT and HTML, the capability identity, provider, labels and size limits are decided
 above. The digest encoding (#632/#908), the SDK bindings (#639), compatibility windows,
 rollout/rollback and historical retained-input recovery remain open. Future
-slices must add plain-text preparation, property revalidation, scientific DRBench
-Markdown's separate historical bypass, real renderer/accessibility qualification and Core differential acceptance.
-No scientific Markdown oracle is routed through this public gate. Core download
+slices must add plain-text preparation, property revalidation, real
+renderer/accessibility qualification and Core differential acceptance. The Core's benchmark
+Markdown is not among them: it is being retired, not moved here. Core download
 authorization, delivery policy, ZIP packaging and consumer migration remain with
 their owners. Issue #255 and PR #261 are outside this increment.
 
