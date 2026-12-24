@@ -58,10 +58,11 @@ structural (#169): `do_formula_enrichment` defaults to `false` so
 specialized `math.recognize` providers handle formulas, while
 `do_table_structure` (`true`) and `table_mode` (`accurate` in
 `providers-config.yaml`) remain enabled until `table.recognize@2` (#170).
-Explicitly configured or requested allow-listed options are serialized on
-the wire; `do_table_structure` and `do_formula_enrichment` reflect
-`docling-serve`'s defaults when omitted from descriptor config and request
-parameters. The merged effective options are recorded in
+The adapter sends every option it runs with, its own defaults included, so
+none depends on how the sidecar was configured: `docling-serve` lets a
+deployment choose another default pipeline. `pipeline` defaults to
+`standard`, and code, picture and chart enrichment are always sent as
+`false` and cannot be requested. The merged effective options are recorded in
 `extractor.configuration` in the normalized manifest and bound into the
 execution cache key.
 
@@ -100,6 +101,27 @@ structure (`table_enable: true`) stays on until `table.recognize@2`
 with Docling, merged effective options (`tier`, `ocr_mode`,
 `formula_enable`, `table_enable`, and optional `page_range`) are recorded
 in `extractor.configuration` and bound into the execution cache key.
+
+### Recognition before the core's first plan
+
+The core extracts before its first plan, when content may be obtained but not
+recognized. What the published `document.structure.extract` profiles
+(`providers-config.yaml` and `deploy/`) guarantee is not the same for both
+providers:
+
+- **Docling** is asked not to recognize: the request turns the enrichments off
+  and names the standard pipeline.
+- **MinerU** does recognize formulas while it runs, because the `basic` tier has
+  no switch for it. The guarantee is about the result: a block-level formula
+  comes back as a region, without its LaTeX. A formula inside a sentence is an
+  exception and keeps its LaTeX, since dropping it would remove part of the
+  sentence and it has no region of its own to be recognized later.
+
+`tests/unit/test_extraction_profiles.py` checks the published options, the
+request sent to Docling and the document returned for MinerU, on fake sidecars.
+A new option fails there until it is classified. A deployment with its own file
+is not covered: the `extractor.configuration` of its results shows the options it
+ran with.
 
 ## OCR
 
