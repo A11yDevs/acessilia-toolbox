@@ -131,14 +131,18 @@ are the peak resident memory of the whole API process, which starts at about 100
 | Four, distinct, at the same time | 1.4 GiB | 21 s |
 | Four, with a store 3 s slower for each file | 1.2 GiB | 46 s |
 
-**Size the host for 1.5 GiB in each API process**: the Compose files set no memory limit
+**Size the host for 2 GiB in each API process.** The highest peak measured was 1.4 GiB,
+with one kind of document. The Compose files set no memory limit
 for the Toolbox, and the turn is not shared between processes or replicas.
 
 Smaller requests do not take a turn. A request that waits does hold one of the
 process's execution slots (`TOOLBOX_MAX_CONCURRENT_EXECUTIONS`, 4 by default), so four
 large exports leave no slot for a fifth request, which gets the usual retryable `503`.
 The wait does not count as execution time. A request that waits longer than the
-provider's timeout is refused with `503`, and may be retried.
+provider's timeout is refused with `503`, and may be retried. That refusal comes after the
+Toolbox admitted the call, so the SDK does not send it again by itself: in the Core, a
+new job fails if the export was its TXT or HTML, and the document must be submitted again.
+It takes a queue of large exports longer than the timeout (60 s by default).
 
 The document's top-level `metadata` holds a second copy of every page, plus workflow
 data that must not leave the Core. No renderer reads it, and the schema does not require

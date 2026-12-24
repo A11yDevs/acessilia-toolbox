@@ -47,7 +47,7 @@ requests and receipts valid under 1.0.0 stay valid.
 A request may have up to 96 MiB and a receipt up to 100 MiB. An HTML export at the limit
 takes the API process to about 0.8 GiB of memory. Requests above 16 MiB are served one at
 a time in each process, from the read of the body until the files are stored; size the
-host for 1.5 GiB in each API process. See [Size limits](canonical-export.md#size-limits).
+host for 2 GiB in each API process. See [Size limits](canonical-export.md#size-limits).
 
 ## Docstruct 0.6.4
 
