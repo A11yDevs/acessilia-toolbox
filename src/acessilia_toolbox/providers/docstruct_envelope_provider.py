@@ -68,6 +68,8 @@ class DocstructEnvelopeProvider:
     request_adapters: ClassVar[Mapping[int, TypeAdapter[Any]]]
     #: The capability versions whose request this adapter validates before the cache.
     pre_cache_validated: ClassVar[frozenset[tuple[str, int]]]
+    #: Whether a refused request's error lists the invalid fields.
+    names_invalid_fields: ClassVar[bool] = False
 
     def max_request_bytes(self) -> int | None:
         """The capability's own byte limit, or ``None`` for the shared one."""
@@ -131,8 +133,7 @@ class DocstructEnvelopeProvider:
         started = perf_counter()
         if capability_id != self.capability:
             raise ProviderExecutionError(
-                f"unsupported {self.label} capability/version: "
-                f"{capability_id}@{capability_version}"
+                f"unsupported {self.label} capability/version: {capability_id}@{capability_version}"
             )
         adapter = self.request_adapter_for(capability_version)
         if media_type != "application/json":
@@ -141,7 +142,11 @@ class DocstructEnvelopeProvider:
             raise InvalidInputError(f"{self.label} accepts no execution parameters")
 
         raw, request = parse_envelope(
-            payload, adapter, self.label, max_bytes=self.max_request_bytes()
+            payload,
+            adapter,
+            self.label,
+            max_bytes=self.max_request_bytes(),
+            name_fields=self.names_invalid_fields,
         )
         return ValidatedRequest(
             capability_id,
