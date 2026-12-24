@@ -649,6 +649,14 @@ not part of the body and is needed when the result reports it
 (`pdf.render@3`). A validator without that keyword keeps the published call and
 never receives it.
 
+An adapter whose requests need much more memory than their size can also define
+`admission(capability_id, version, input_bytes, check)`, a context manager from
+which it may refuse a request or make it wait. The executor enters it before the
+body is read into memory and leaves it once the result is stored, on a cache hit,
+an error and a cancellation too. An adapter that waits calls `check()` meanwhile,
+which raises once the operation is cancelled. `document.export.canonical@1` uses
+it for its [large requests](canonical-export.md#memory-and-concurrency).
+
 The configuration is refused at startup when a declared capability has a
 configured provider whose adapter registers no validator, or when a cacheable
 capability takes an `artifact/<name>-request@N` input without declaring the
