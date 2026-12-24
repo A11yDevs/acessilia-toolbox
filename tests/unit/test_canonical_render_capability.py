@@ -380,6 +380,35 @@ def test_a_short_time_goes_straight_to_the_document_without_formulas(
     assert recovery["stopped_by"] == "time"
 
 
+@pytest.mark.parametrize(
+    "build,renders", [("build_pandoc_ast", 0), ("degrade_math_to_text", 1)], ids=["first", "retry"]
+)
+def test_a_cancel_while_the_ast_is_built_starts_no_render(
+    store, sidecar, monkeypatch, tmp_path, build, renders
+):
+    operation = Operation(
+        operation_id="op", task_id="t", attempt_id=None, capability_id="document.export.pdf_ua"
+    )
+    operation.provider_call = ProviderCallEvidence()  # type: ignore[attr-defined]
+    sidecar.refused = {"x_{0}"}
+    original = getattr(render, build)
+
+    def cancel_after_building(*args: Any, **kwargs: Any) -> Any:
+        built = original(*args, **kwargs)
+        operation.cancel_event.set()
+        return built
+
+    monkeypatch.setattr(render, build, cancel_after_building)
+    with pytest.raises(OperationCancelledError):
+        run(
+            executor(store),
+            request_for(formulas=8, recovery=RECOVER),
+            operation=operation,
+        )
+    assert len(sidecar.renders) == renders
+    assert stored_files(tmp_path) == []
+
+
 def test_a_cancel_stops_before_the_next_render(store, sidecar, tmp_path):
     operation = Operation(
         operation_id="op", task_id="t", attempt_id=None, capability_id="document.export.pdf_ua"

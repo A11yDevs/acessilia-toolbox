@@ -1,0 +1,38 @@
+id: document.canonical.prepare
+version: 1
+description: >-
+  Assemble the canonical document in one deterministic call, without any model
+  and without calling another capability: turn the accepted elements into pages
+  of blocks, build the sections, and report the formulas that still need a
+  conversion and every element without a block of its own. It also takes pages
+  assembled earlier, or plain text. The caller decides which elements enter,
+  converts the formulas and calls once more with the results, provides the
+  localized texts, and keeps the image bytes and the metadata this contract
+  does not name (A11yDevs/acessilia#804).
+
+input:
+  schema: artifact/canonical-prepare-request@1
+  media_types:
+    - application/json
+
+output:
+  schema: artifact/canonical-prepare-result@1
+  media_types:
+    - application/json
+
+execution:
+  deterministic: true
+  idempotent: true
+  cacheable: true
+  timeout_hint_seconds: 30
+  pre_cache_validation: true
+
+semantics:
+  requires:
+    - structured
+  produces:
+    - canonical_document_prepared
+
+providers:
+  - id: docstruct-canonical
+    version: "1.0.0+"

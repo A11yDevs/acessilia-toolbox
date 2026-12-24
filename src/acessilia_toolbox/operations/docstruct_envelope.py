@@ -10,6 +10,7 @@ computed over the request JSON *as received*.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from functools import partial
 from importlib.metadata import version
@@ -22,6 +23,7 @@ from pydantic import (
     Field,
     SerializerFunctionWrapHandler,
     TypeAdapter,
+    ValidationError,
     model_serializer,
     model_validator,
 )
@@ -38,6 +40,10 @@ PINNED_DOCSTRUCT_VERSION = "0.6.4"
 PROVIDER_VERSION = "1.0.0"
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
 MAX_EXECUTION_SECONDS = 30.0
+#: How much of an invalid request its error names.
+MAX_REPORTED_FIELDS = 5
+MAX_FIELD_STEPS = 16
+_PLAIN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 
 Id = Annotated[str, Field(min_length=1, max_length=MAX_ID_LENGTH)]
 PageNumber = Annotated[int, Field(ge=1)]
@@ -96,12 +102,48 @@ def _reject_constant(value: str) -> None:
     raise ValueError("non-finite JSON constant")
 
 
+def _shown(part: str | int) -> str:
+    """One step of a path; a key that is not a plain name may be a value, so it is hidden."""
+    return str(part) if isinstance(part, int) or _PLAIN_NAME.fullmatch(part) else "?"
+
+
+def _invalid_fields(raw: Any, error: ValidationError) -> list[str]:
+    """Where the first invalid fields are, such as ``structure.elements.0.text``.
+
+    Only names and positions: never the value, nor the validator's message.
+    """
+    paths: list[str] = []
+    for item in error.errors(include_url=False, include_context=False, include_input=False):
+        path: list[str] = []
+        current = raw
+        for part in item["loc"]:
+            try:
+                current = current[part]
+            except (KeyError, IndexError, TypeError):
+                if part != item["loc"][-1] or item["type"] != "missing":
+                    # A union's tag, which is no step of the request.
+                    continue
+            path.append(_shown(part))
+        shown = ".".join(path[:MAX_FIELD_STEPS])
+        if shown and shown not in paths:
+            paths.append(shown)
+        if len(paths) == MAX_REPORTED_FIELDS:
+            break
+    return paths
+
+
 def parse_envelope(
-    payload: bytes, adapter: TypeAdapter[Any], label: str, *, max_bytes: int | None = None
+    payload: bytes,
+    adapter: TypeAdapter[Any],
+    label: str,
+    *,
+    max_bytes: int | None = None,
+    name_fields: bool = False,
 ) -> tuple[dict[str, Any], Any]:
     """Decode and strictly validate a request; return it as received and as a DTO.
 
     ``max_bytes`` is the capability's own limit; ``MAX_REQUEST_BYTES`` when omitted.
+    ``name_fields`` lists the invalid fields in the error's ``fields`` detail.
     """
     limit = MAX_REQUEST_BYTES if max_bytes is None else max_bytes
     if len(payload) > limit:
@@ -115,7 +157,12 @@ def parse_envelope(
         # Lone surrogates have no UTF-8 identity and ``1e999`` decodes to infinity;
         # neither could be bound or echoed.
         canonical_json(raw, allow_nan=False).encode("utf-8")
-        return raw, adapter.validate_python(raw)
+        try:
+            return raw, adapter.validate_python(raw)
+        except ValidationError as exc:
+            fields = _invalid_fields(raw, exc) if name_fields else []
+            details = {"fields": fields} if fields else {}
+            raise InvalidInputError(f"invalid {label} request", **details) from exc
     except (ValueError, RecursionError) as exc:
         raise InvalidInputError(f"invalid {label} request") from exc
 

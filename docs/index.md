@@ -41,6 +41,7 @@ toolbox.
 | [unicode-repair.md](unicode-repair.md)               | Bounded Unicode repair and negation-overlay reattachment: `document.text.repair_unicode@1` |
 | [structure-repair.md](structure-repair.md)           | Bounded structural detection and repair operations: `document.structure.repair@1` |
 | [structure-arrange.md](structure-arrange.md)         | Initial structure in one call, with page routing, ids, slides, reading order and facts: `document.structure.arrange@1` |
+| [canonical-prepare.md](canonical-prepare.md)         | Pages and canonical document in one call, with what each formula still lacks: `document.canonical.prepare@1` |
 | [visual-context.md](visual-context.md) | Visual text ownership and description deduplication: `document.visual.context@1` |
 | [table-normalize.md](table-normalize.md) | Garble assessment, backfill, normalization and reread metrics: `document.table.normalize@1`, and `@2` with the complete span extent and the batch materialized-cell ceiling |
 | [text-repetition-guard.md](text-repetition-guard.md) | Bounded one-pass repetition guard: `document.text.guard_repetition@1` (deprecated, #194) |

@@ -25,6 +25,9 @@ class PandocPdfUaProvider(CanonicalPandocProvider):
     SUFFIX = "pdf"
     MAGIC = b"%PDF-"
     FORMAT = "pdf_ua"
+    #: The search by halves starts only with room for three renders (3 x 180 s), so this is
+    #: that and 60 s for the first one. Nine renders of a 5-page document with 16 formulas
+    #: took 42 s on the deployed renderer, 7.3 s at most each.
     TOTAL_SECONDS = 600.0
     pre_cache_validated: ClassVar[frozenset[tuple[str, int]]] = frozenset(
         {("document.export.pdf_ua", 2)}

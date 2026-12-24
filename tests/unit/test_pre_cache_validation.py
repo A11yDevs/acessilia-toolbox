@@ -20,6 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 from tests.fixtures.docstruct_envelope import payload as envelope_payload
 from tests.fixtures.docstruct_envelope import sample as envelope_sample
+from tests.unit import test_canonical_prepare as prepare_cases
 from tests.unit import test_fusion_candidate_capability as candidate_cases
 from tests.unit import test_fusion_compare as compare_cases
 from tests.unit import test_structure_arrange as arrange_cases
@@ -48,6 +49,7 @@ from acessilia_toolbox.core.provider import (
     ValidatedRequest,
 )
 from acessilia_toolbox.operations import (
+    canonical_prepare,
     docstruct_envelope,
     fusion_candidate,
     structure_arrange,
@@ -73,6 +75,7 @@ CANDIDATE = "document.fusion.candidate"
 TABLES = "document.table.normalize"
 VISUAL = "document.visual.context"
 ARRANGE = "document.structure.arrange"
+PREPARE = "document.canonical.prepare"
 
 
 class MemoryCache:
@@ -191,6 +194,15 @@ CASES = [
             arrange_cases.request(arrange_cases.structure(arrange_cases.element("a")))
         ),
         _shrink(structure_arrange, "MAX_REQUEST_BYTES"),
+        UploadTooLargeError,
+        413,
+    ),
+    Case(
+        PREPARE,
+        lambda: envelope_payload(
+            prepare_cases.request(prepare_cases.elements(prepare_cases.element("a")))
+        ),
+        _shrink(canonical_prepare, "MAX_REQUEST_BYTES"),
         UploadTooLargeError,
         413,
     ),
@@ -358,6 +370,7 @@ VALIDATED_BEFORE_THE_CACHE = {
         COMPARE,
         STRUCTURE,
         ARRANGE,
+        PREPARE,
         REPETITION,
         NORMALIZE,
         UNICODE,

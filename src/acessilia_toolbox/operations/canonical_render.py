@@ -199,8 +199,6 @@ def _render(
     request: RenderRequest, ast: dict[str, Any], backend: RenderBackend
 ) -> tuple[bytes, RecoveryReport]:
     source = _wire(ast)
-    if len(source) > MAX_AST_BYTES:
-        raise PayloadTooLargeError(f"the Pandoc AST exceeds {MAX_AST_BYTES} bytes")
     total = count_math_nodes(ast)
     recovery = request.authorization.recovery
 
@@ -215,22 +213,22 @@ def _render(
             rejection=why,
         )
 
+    def send(wire: bytes) -> bytes:
+        if len(wire) > MAX_AST_BYTES:
+            raise PayloadTooLargeError(f"the Pandoc AST exceeds {MAX_AST_BYTES} bytes")
+        # Last, since building a large AST takes time: a render cannot be interrupted.
+        backend.check_cancelled()
+        return backend.render(wire)
+
     try:
-        return backend.render(source), report(0, frozenset(), "complete", None)
+        return send(source), report(0, frozenset(), "complete", None)
     except RenderRejectedError as refusal:
         if total == 0 or not isinstance(recovery, DegradeMath):
             raise
         rejection = refusal.details["rejection"]
 
-    def render(degraded: frozenset[int]) -> bytes:
-        backend.check_cancelled()
-        candidate = _degraded(ast, degraded)
-        if len(candidate) > MAX_AST_BYTES:
-            raise PayloadTooLargeError(f"the Pandoc AST exceeds {MAX_AST_BYTES} bytes")
-        return backend.render(candidate)
-
     recovered = MathRecovery(
-        render,
+        lambda degraded: send(_degraded(ast, degraded)),
         total=total,
         suspects=unconverted_math_indices(ast, target_format=request.format),
         max_attempts=recovery.max_attempts,

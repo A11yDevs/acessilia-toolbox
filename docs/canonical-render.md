@@ -95,6 +95,12 @@ file is delivered with `stopped_by: "time"` and is not cached, since another req
 do better; repeating the same operation id returns the recorded result. If there is no
 accepted file yet, the export fails with `provider_timeout`.
 
+The limit is a ceiling. The search by halves starts only with room for three renders,
+540 s, and the other 60 s are for the first render. On the deployed renderer, nine
+renders of a 5-page document with 16 formulas took 42 s: 2.7 to 3.7 s for each refused one
+and 7.3 s for each accepted one. With less than 540 s, a refused document would go straight
+to the version with every formula as text.
+
 **A client must wait longer than 600 s**, and so must any proxy on the way. The request
 holds one execution slot meanwhile. A cancel takes effect before the next render; the
 one already running is not interrupted.
