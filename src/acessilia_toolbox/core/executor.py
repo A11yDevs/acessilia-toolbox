@@ -8,8 +8,10 @@ normalizes the output and records provenance.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import ExitStack
 from typing import Any, BinaryIO, cast
 
+from acessilia_toolbox.core.admission import admission
 from acessilia_toolbox.core.artifact import (
     ArtifactRef,
     ArtifactStore,
@@ -98,6 +100,37 @@ class CapabilityExecutor:
         no_cache: bool = False,
         operation: CancellableOperation | None = None,
     ) -> CapabilityResult:
+        # Outlives the call below, whose frame keeps the request and its output.
+        with ExitStack() as admitted:
+            return self._execute(
+                capability_id,
+                payload,
+                filename=filename,
+                media_type=media_type,
+                provider_id=provider_id,
+                capability_version=capability_version,
+                parameters=parameters,
+                language=language,
+                no_cache=no_cache,
+                operation=operation,
+                admitted=admitted,
+            )
+
+    def _execute(
+        self,
+        capability_id: str,
+        payload: bytes | BinaryIO,
+        *,
+        filename: str,
+        media_type: str,
+        provider_id: str | None = None,
+        capability_version: int | None = None,
+        parameters: Mapping[str, Any] | None = None,
+        language: str = "pt-BR",
+        no_cache: bool = False,
+        operation: CancellableOperation | None = None,
+        admitted: ExitStack[bool | None],
+    ) -> CapabilityResult:
         # Everything in this guard happens before any provider call: the
         # manifest, input and cache preparation, the cache read and the final
         # cancellation checkpoint. A failure proven here started no provider
@@ -126,6 +159,7 @@ class CapabilityExecutor:
                 ensure_not_cancelled(operation)
                 raise
             ensure_not_cancelled(operation)
+            admitted.enter_context(admission(dispatch, manifest, payload, operation))
             # Before any cache access: a hit must not outlive the request contract.
             payload, validated = validate_before_cache(
                 dispatch,

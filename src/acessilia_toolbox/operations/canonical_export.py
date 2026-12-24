@@ -44,8 +44,9 @@ REVISION = "canonical-export/1.1.0"
 DOCSTRUCT_VERSION = "0.6.4"
 #: Pictures travel inside the document as ``data:`` URIs. Case 006 (42 slides) is
 #: 0.15 MB without them and 16.5 MB with its 37 pictures embedded as 160 dpi PNG
-#: crops; see "Size limits" in docs/canonical-export.md.
-MAX_BYTES = 32 * 1024 * 1024
+#: crops, and 50 clean scanned pages take 58 MiB; see "Size limits" in
+#: docs/canonical-export.md.
+MAX_BYTES = 96 * 1024 * 1024
 #: The receipt carries the whole normalized document, which normalization can make
 #: larger than the request (numeric tables gain an AST).
 MAX_RECEIPT_BYTES = MAX_BYTES + 4 * 1024 * 1024

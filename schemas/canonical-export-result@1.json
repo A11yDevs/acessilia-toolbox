@@ -52,7 +52,7 @@
         "size_bytes": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 37748736
+          "maximum": 104857600
         }
       }
     }

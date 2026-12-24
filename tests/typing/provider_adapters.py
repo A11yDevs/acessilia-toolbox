@@ -22,6 +22,7 @@ from acessilia_toolbox.providers import (
     DoclingOcrProvider,
     DoclingProvider,
     DocstructArrangeProvider,
+    DocstructCanonicalProvider,
     DocstructExportProvider,
     DocstructFusionProvider,
     DocstructMathProvider,
@@ -79,6 +80,7 @@ STREAMING: tuple[Callable[[ProviderDescriptor], StreamingProviderAdapter], ...] 
 )
 BYTE_ONLY: tuple[Callable[[ProviderDescriptor], ProviderAdapter], ...] = (
     DocstructArrangeProvider,
+    DocstructCanonicalProvider,
     DocstructExportProvider,
     DocstructFusionProvider,
     DocstructMathProvider,

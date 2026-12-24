@@ -31,6 +31,7 @@ release removes (issue #N).
 | Unicode repair | [`document.text.repair_unicode@1`](unicode-repair.md)  | docstruct-text (bounded batch, in-process) | [implemented] |
 | Structure repair | [`document.structure.repair@1`](structure-repair.md) | docstruct-structure (bounded batch, in-process) | [implemented] |
 | Structure arrangement | [`document.structure.arrange@1`](structure-arrange.md) | docstruct-arrange (in-process) | [implemented] |
+| Canonical assembly | [`document.canonical.prepare@1`](canonical-prepare.md) | docstruct-canonical (in-process) | [implemented] |
 | Visual context | [`document.visual.context@1`](visual-context.md) | docstruct-visual (in-process) | [implemented] |
 | Table normalization | [`document.table.normalize@1`](table-normalize.md), [`@2`](table-normalize.md#version-2) | docstruct-tables (in-process) | [implemented] |
 | Inline math | [`document.math.mark_inline@1`](inline-math.md) | docstruct-math (in-process, PyMuPDF span extraction) | [implemented] |
