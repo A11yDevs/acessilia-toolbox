@@ -706,3 +706,16 @@ def test_raw_text_guard_does_not_skip_extraction_failures(monkeypatch, tmp_path,
     monkeypatch.setattr(checker.subprocess, "run", run)
     with pytest.raises(type(failure)):
         checker.raw_text_errors(tmp_path / "input.pdf")
+
+
+@pytest.mark.parametrize(
+    ("text", "accepted"),
+    [
+        ("antes\nTabela 1 - Limites\ndepois", True),
+        ("Tabela 1: Tabela 1 - Limites", False),
+        ("antes\ndepois", False),
+    ],
+)
+def test_smoke_check_wants_the_caption_without_an_added_number(text: str, accepted: bool) -> None:
+    errors = _smoke_check().caption_errors(text, ["Tabela 1 - Limites"])
+    assert (errors == []) is accepted

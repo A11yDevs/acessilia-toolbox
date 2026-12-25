@@ -28,7 +28,11 @@ The raw Poppler extraction must have no hyphenated word at a line end and no
 non-whitespace C0 control characters. Requires ``pdftotext``; extraction errors
 fail the build rather than skipping the guard.
 
-Usage: ``smoke_check.py PDF [--require-double-struck] [--require-lists] [EXPECTED_ALT ...]``.
+With ``--caption=TEXT`` (table-smoke.json), the raw text must have TEXT as a whole
+line: the table's caption is printed, without a number that LaTeX added to it.
+
+Usage: ``smoke_check.py PDF [--require-double-struck] [--require-lists] [--caption=TEXT]
+[EXPECTED_ALT ...]``.
 """
 
 import re
@@ -234,17 +238,25 @@ def text_extraction_errors(text: str) -> list[str]:
     return errors
 
 
-def raw_text_errors(path: Path) -> list[str]:
+def caption_errors(text: str, captions: list[str]) -> list[str]:
+    """Each caption that is not a whole line of the raw text."""
+    lines = {line.strip() for line in text.splitlines()}
+    return [f"table caption is not a line of its own: {c!r}" for c in captions if c not in lines]
+
+
+def raw_text_errors(path: Path, captions: list[str] | None = None) -> list[str]:
     """Fail closed if the raw extractor is absent, fails or emits invalid UTF-8."""
     result = subprocess.run(
         ["pdftotext", "-raw", "-enc", "UTF-8", str(path), "-"],
         check=True, capture_output=True, timeout=60,
     )
-    return text_extraction_errors(result.stdout.decode("utf-8"))
+    text = result.stdout.decode("utf-8")
+    return text_extraction_errors(text) + caption_errors(text, captions or [])
 
 
 REQUIRE_DOUBLE_STRUCK = "--require-double-struck"
 REQUIRE_LISTS = "--require-lists"
+CAPTION = "--caption="
 
 
 if __name__ == "__main__":
@@ -252,7 +264,11 @@ if __name__ == "__main__":
     options = sys.argv[2:]
     require_double_struck = REQUIRE_DOUBLE_STRUCK in options
     require_lists = REQUIRE_LISTS in options
-    expected_alts = [arg for arg in options if arg not in (REQUIRE_DOUBLE_STRUCK, REQUIRE_LISTS)]
+    captions = [arg.removeprefix(CAPTION) for arg in options if arg.startswith(CAPTION)]
+    expected_alts = [
+        arg for arg in options
+        if arg not in (REQUIRE_DOUBLE_STRUCK, REQUIRE_LISTS) and not arg.startswith(CAPTION)
+    ]
     texts = formula_alternate_texts(pdf)
     for expected in expected_alts or [EXPECTED]:
         if expected not in texts:
@@ -272,7 +288,7 @@ if __name__ == "__main__":
     errors = list_numbering_errors(
         list_numbering_values(pdf), require_lists=require_lists
     )
-    errors.extend(raw_text_errors(Path(sys.argv[1])))
+    errors.extend(raw_text_errors(Path(sys.argv[1]), captions))
     if errors:
         sys.exit("\n".join(errors))
     print("smoke: formula alternate text present, math text layer has U+2260 and base letters")

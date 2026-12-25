@@ -211,7 +211,9 @@ $endif$
 \setlength{\tabcolsep}{4pt}
 \setlength{\extrarowheight}{2pt}
 \usepackage{caption}
-\captionsetup[table]{position=above}
+% The caption's text already carries its own number, as headings do below: with
+% LaTeX's label, "Tabela 1 - Chuva" would be read "Tabela 1: Tabela 1 - Chuva".
+\captionsetup[table]{position=above,labelformat=empty,labelsep=none}
 
 % The article class numbers every \section, but the documents we rebuild carry
 % their own heading text, so an extra "1", "1.1" would be read before each

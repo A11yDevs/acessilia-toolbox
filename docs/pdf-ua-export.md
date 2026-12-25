@@ -104,6 +104,13 @@ to number its sections can opt in through the AST metadata, with
 {"meta": {"numbersections": {"t": "MetaBool", "c": true}}, …}
 ```
 
+### Table captions
+
+A table's caption is printed above it as written. The template turns LaTeX's own label off
+(`labelformat=empty`), because the text already carries the document's number: "Tabela 1 -
+Chuva" would otherwise read "Tabela 1: Tabela 1 - Chuva". Pandoc prints the caption's
+blocks, not its short form.
+
 ## Response
 
 The PDF is never inlined. The executor stores it in the artifact store and the
