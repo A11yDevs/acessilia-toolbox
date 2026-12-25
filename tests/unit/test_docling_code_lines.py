@@ -9,10 +9,16 @@ import httpx
 import pymupdf
 import pytest
 
+from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import ProviderDescriptor
 from acessilia_toolbox.providers import pymupdf_pdf
 from acessilia_toolbox.providers.docling import DoclingProvider, _convert_params
-from acessilia_toolbox.providers.docling_code_lines import _compared, restore_code_lines
+from acessilia_toolbox.providers.docling_code_lines import (
+    _lines,
+    _Piece,
+    _same_text,
+    restore_code_lines,
+)
 
 HEIGHT = 842.0
 SOURCE = [
@@ -81,7 +87,85 @@ def test_what_docling_changes_in_the_text_does_not_stop_it() -> None:
     """A hyphen it dropped at a line end comes back; its straight quotes are the same text."""
     lines = ["tar --exclude-", "vcs 'a'"]
     assert _restored(_document("tar --excludevcs 'a'"), _pdf(lines)) == "\n".join(lines)
-    assert _compared("\u2018a\u2019 \ufb01le") == _compared("'a' file")
+    with pymupdf.open() as pdf:
+        page = pdf.new_page(width=595, height=HEIGHT)
+        writer = pymupdf.TextWriter(page.rect)
+        for index, line in enumerate(["print(\u201ca\u201d)", "x = 'b'"]):
+            writer.append((72, 100 + 12 * index), line, font=pymupdf.Font("cour"), fontsize=10)
+        writer.write_text(page)
+        curly = bytes(pdf.tobytes())
+    plain = ['print("a")', "x = 'b'"]
+    assert _restored(_document(_joined(plain)), curly) == "\n".join(plain)
+
+
+@pytest.mark.parametrize(
+    ("source", "delivered", "same"),
+    [
+        ("\u2018a\u2019 \ufb01le", "'a' file", True),
+        ("ab-\ncd", "abcd", True),
+        ("ab-\ncd", "ab- cd", True),
+        ("a --b", "a --b", True),
+        ("x = -1", "x = 1", False),
+        ("x = 1", "x = -1", False),
+        ("a-b\nc", "ab c", False),
+        ("a--\nb", "a- b", True),
+        ("a--\nb", "a b", False),
+        ("a", "ab", False),
+    ],
+)
+def test_only_a_hyphen_at_a_line_end_may_be_missing(
+    source: str, delivered: str, same: bool
+) -> None:
+    assert _same_text(source, delivered) is same
+
+
+def _piece(text: str, middle: float, *, left: float = 0.0, height: float = 10.0) -> _Piece:
+    top, bottom = middle - height / 2, middle + height / 2
+    return _Piece(text, left, left + 6.0 * len(text), top, bottom, 10.0, (0.6,) * len(text))
+
+
+def test_pieces_without_height_do_not_break_the_lines() -> None:
+    flat = [_piece(text, y, height=0.0) for text, y in (("a", 5.0), ("b", 17.0), ("c", 29.0))]
+    assert _lines([*flat, _piece("d", 5.0, left=12.0, height=0.0)]) == ["a d", "b", "c"]
+
+
+def test_an_offset_inside_a_line_adds_no_blank_lines() -> None:
+    """A raised character just out of its line's reach is not the distance between lines."""
+    pieces = [_piece("a", 0.0), _piece("b", 12.0), _piece("2", 9.0, left=6.0, height=4.0)]
+    lines = _lines([*pieces, _piece("c", 24.0), _piece("d", 36.0)])
+    assert "" not in lines
+
+
+def test_a_glyph_of_another_width_keeps_the_indentation() -> None:
+    wide = _piece("x -> y = 1", 12.0, left=24.0)
+    wide = wide._replace(widths=(1.0, *wide.widths[1:]))
+    assert _lines([_piece("def f(x):", 0.0), wide]) == ["def f(x):", "    x -> y = 1"]
+
+
+@pytest.mark.parametrize("prov", [["not a region"], [{"page_no": 1, "bbox": {"l": "?"}}]])
+def test_a_listing_that_fails_does_not_stop_the_next(prov: list[Any]) -> None:
+    document = _document(_joined(SOURCE))
+    document["texts"].insert(0, {"label": "code", "text": "a b", "prov": prov})
+    assert restore_code_lines(document, _pdf(SOURCE)) is True
+    assert [item["text"] for item in document["texts"]] == ["a b", "\n".join(SOURCE)]
+
+
+def test_an_error_in_one_listing_is_contained(monkeypatch: pytest.MonkeyPatch) -> None:
+    from acessilia_toolbox.providers import docling_code_lines
+
+    real, calls = docling_code_lines._source_text, []
+
+    def fails_once(*args: Any) -> str | None:
+        calls.append(args)
+        if len(calls) == 1:
+            raise RuntimeError("broken region")
+        return real(*args)
+
+    monkeypatch.setattr(docling_code_lines, "_source_text", fails_once)
+    document = _document(_joined(SOURCE))
+    document["texts"].insert(0, {"label": "code", "text": "a b", "prov": []})
+    assert restore_code_lines(document, _pdf(SOURCE)) is True
+    assert document["texts"][1]["text"] == "\n".join(SOURCE)
 
 
 @pytest.mark.parametrize(
@@ -112,8 +196,7 @@ def test_without_pymupdf_the_text_stays(monkeypatch: pytest.MonkeyPatch) -> None
     assert _restored(_document(_joined(SOURCE)), pdf) == _joined(SOURCE)
 
 
-@pytest.mark.parametrize("stream", [False, True], ids=["bytes", "stream"])
-def test_the_extraction_delivers_the_lines(stream: bool) -> None:
+def _adapter() -> DoclingProvider:
     descriptor = ProviderDescriptor.model_validate({
         "id": "docling", "version": "1.32", "endpoint": "http://docling-serve:5001",
         "capabilities": ["document.structure.extract"], "timeout_seconds": 5.0,
@@ -129,14 +212,40 @@ def test_the_extraction_delivers_the_lines(stream: bool) -> None:
     adapter._client = lambda timeout=None: httpx.Client(  # type: ignore[method-assign]
         transport=httpx.MockTransport(answer), base_url=adapter.base_url
     )
-    pdf = _pdf(SOURCE)
-    extraction = adapter.execute(
-        "document.structure.extract",
-        io.BytesIO(pdf) if stream else pdf,
-        filename="a.pdf",
-        media_type="application/pdf",
+    return adapter
+
+
+def _extract(adapter: DoclingProvider, payload: bytes | io.BytesIO) -> ExtractionResult:
+    return adapter.execute(
+        "document.structure.extract", payload, filename="a.pdf", media_type="application/pdf"
     )
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["bytes", "stream"])
+def test_the_extraction_delivers_the_lines(stream: bool) -> None:
+    adapter, pdf = _adapter(), _pdf(SOURCE)
+    extraction = _extract(adapter, io.BytesIO(pdf) if stream else pdf)
+    assert extraction.cache_write_allowed is True
     assert [item.text for item, _ in extraction.document.iterate_items()] == ["\n".join(SOURCE)]
     # The step is in the cache key and in the record, and is not sent to docling-serve.
     assert adapter.effective_options()["code_lines"] == extraction.configuration["code_lines"]
-    assert "code_lines" not in _convert_params(descriptor, None)
+    assert "code_lines" not in _convert_params(adapter.descriptor, None)
+
+
+def test_a_step_that_could_not_run_is_not_cached(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The next instance may have PyMuPDF, or room to stage the PDF."""
+    pdf = _pdf(SOURCE)
+
+    def no_space(*args: Any, **kwargs: Any) -> None:
+        raise OSError("no space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pymupdf_pdf.tempfile, "TemporaryDirectory", no_space)
+        assert _extract(_adapter(), io.BytesIO(pdf)).cache_write_allowed is False
+    monkeypatch.setattr(pymupdf_pdf, "fitz", None)
+    assert _extract(_adapter(), pdf).cache_write_allowed is False
+
+
+@pytest.mark.parametrize("pdf", [_pdf([]), _pdf(["other text"]), b"not a pdf"])
+def test_a_document_without_the_lines_is_cached(pdf: bytes) -> None:
+    assert _extract(_adapter(), pdf).cache_write_allowed is True

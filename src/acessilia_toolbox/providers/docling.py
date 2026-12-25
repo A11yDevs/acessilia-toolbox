@@ -78,8 +78,9 @@ class DoclingProvider:
             document = self._convert(client, payload, filename, media_type, params)
             versions = self._server_versions(client)
 
-        if media_type == "application/pdf":
-            restore_code_lines(document, payload)
+        cache_write_allowed = media_type != "application/pdf" or restore_code_lines(
+            document, payload
+        )
 
         reported_version = _pick_version(versions, "")
         components = _components(versions)
@@ -101,6 +102,7 @@ class DoclingProvider:
                 **dict(parameters or {}),
                 **effective,
             },
+            cache_write_allowed=cache_write_allowed,
         )
 
     def reported_versions(self) -> dict[str, str] | None:
