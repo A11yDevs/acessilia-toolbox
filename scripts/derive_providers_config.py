@@ -55,6 +55,8 @@ HEADER = (
     "# do not edit by hand. Every provider except the optional sidecars whose\n"
     "# Compose profile is off. Optional sidecars: {optional}.\n"
     "# Profiles enabled for this file: {enabled}.\n"
+    "# PRIVACY: edge-tts sends the text of the document to Microsoft\n"
+    "# (docs/audio-synthesize.md says how to turn it off).\n"
 )
 
 

@@ -426,9 +426,11 @@ providers:
       - text/plain
 
   # edge-tts: cloud-based neural TTS via Microsoft Edge speech service.
+  # PRIVACY: it sends the text of the document to Microsoft. To turn it off, see
+  # "Turning edge-tts off" in docs/audio-synthesize.md.
   # Provides 1:1 parity with the legacy core executor (Acessilia #73).
   - id: edge-tts
-    version: "6.1"
+    version: "7.3.1"
     transport: in_process
     timeout_seconds: 300
     capabilities:

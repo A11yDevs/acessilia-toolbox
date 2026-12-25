@@ -33,6 +33,24 @@ Following the architectural principles of the Acessilia ecosystem:
 `edge-tts` communicates with Microsoft's speech service via WebSockets, requiring
 no local neural model weights (~70KB Python package).
 
+> **Privacy.** `edge-tts` sends the text of the document to Microsoft. The server must
+> reach `speech.platform.bing.com`. Decide whether your documents may leave the server,
+> and tell your users, before you serve this provider.
+
+#### Turning `edge-tts` off
+
+No new image is needed. Mount a copy of `deploy/providers-config.default.yaml` without the
+`edge-tts` entry, point `TOOLBOX_COMPOSE_PROVIDERS_CONFIG` at it (staging and local; the
+production Compose file mounts its own) and recreate the container. A request for
+`edge-tts` then fails with `provider_not_found`, and no text leaves the server.
+`piper-tts` still serves WAV; the Acessilia Core needs MP3, so it delivers no audio.
+
+#### Version
+
+`version` in the provider file is the `edge-tts` release the deployment expects, not a
+version of the adapter, which has none of its own. The result records the installed
+release (`toolchain.edge_tts`), and the capability refuses one older than 6.1.
+
 The published image includes it. Elsewhere, install the optional `audio` extra:
 
 ```bash
@@ -119,7 +137,7 @@ Execute via REST:
 curl -X POST http://localhost:8000/v1/capabilities/audio.synthesize:execute \
   -F "file=@capitulo1.txt;type=text/plain" \
   -F 'parameters={"voice":"pt_BR-faber-medium"}' \
-  -F "provider_id=piper-tts"
+  -F "provider=piper-tts"
 ```
 
 The response contains the execution metadata and the binary artifact ID. The audio

@@ -31,6 +31,24 @@ Seguindo os princípios arquiteturais do ecossistema Acessilia:
 O `edge-tts` comunica-se com o serviço de voz da Microsoft via WebSockets, sem demandar
 pesos de modelos neurais locais (pacote Python de ~70KB).
 
+> **Privacidade.** O `edge-tts` envia o texto do documento à Microsoft. O servidor precisa
+> alcançar `speech.platform.bing.com`. Decida se os seus documentos podem sair do servidor,
+> e avise os usuários, antes de servir este provedor.
+
+#### Como desligar o `edge-tts`
+
+Não é preciso uma imagem nova. Monte uma cópia de `deploy/providers-config.default.yaml`
+sem a entrada `edge-tts`, aponte `TOOLBOX_COMPOSE_PROVIDERS_CONFIG` para ela (homologação e
+local; o Compose de produção monta o próprio arquivo) e recrie o contêiner. Um pedido ao
+`edge-tts` passa a falhar com `provider_not_found`, e nenhum texto sai do servidor. O
+`piper-tts` continua servindo WAV; o Core do Acessilia precisa de MP3 e fica sem áudio.
+
+#### Versão
+
+`version`, no arquivo de provedores, é a versão do `edge-tts` que a implantação espera, e
+não uma versão do adaptador, que não tem versão própria. O resultado registra a versão
+instalada (`toolchain.edge_tts`), e a capacidade recusa uma anterior à 6.1.
+
 A imagem publicada já o inclui. Fora dela, instale o extra opcional `audio`:
 
 ```bash
@@ -117,7 +135,7 @@ Execução via REST:
 curl -X POST http://localhost:8000/v1/capabilities/audio.synthesize:execute \
   -F "file=@capitulo1.txt;type=text/plain" \
   -F 'parameters={"voice":"pt_BR-faber-medium"}' \
-  -F "provider_id=piper-tts"
+  -F "provider=piper-tts"
 ```
 
 A resposta contém os metadados de execução e o ID do artefato binário. O arquivo
