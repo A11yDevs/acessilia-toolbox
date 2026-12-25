@@ -12,7 +12,6 @@ from typing import Any
 import httpx
 import pytest
 from tests.unit.test_edge_tts_provider import make_descriptor as edge_descriptor
-from tests.unit.test_piper_tts_provider import FAKE_WAV_HEADER
 from tests.unit.test_piper_tts_provider import make_descriptor as piper_descriptor
 
 from acessilia_toolbox.core.capability import CapabilityRegistry
@@ -40,11 +39,11 @@ def synthesis_case(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> SynthesisCase:
     synthesized: list[str] = []
+    audio = b"ID3_MOCK_AUDIO"
     if request.param == "edge-tts":
         edge = ModuleType("edge_tts")
         monkeypatch.setattr(edge, "__version__", "6.1.12", raising=False)
         monkeypatch.setitem(sys.modules, "edge_tts", edge)
-        audio = b"ID3_MOCK_AUDIO"
 
         def synthesize(self: EdgeTtsProvider, **kwargs: Any) -> bytes:
             synthesized.extend(kwargs["chunks"])
@@ -61,7 +60,7 @@ def synthesis_case(
         if request.url.path == "/synthesize":
             synthesized.extend(parse_qs(request.content.decode("utf-8"))["text"])
             return httpx.Response(
-                200, content=FAKE_WAV_HEADER, headers={"content-type": "audio/wav"}
+                200, content=audio, headers={"content-type": "audio/mpeg"}
             )
         pytest.fail(f"unexpected Piper request: {request.url.path}")
 
@@ -70,7 +69,7 @@ def synthesis_case(
 
     monkeypatch.setattr(PiperTtsProvider, "_client", client)
     return SynthesisCase(
-        PiperTtsProvider(piper_descriptor()), synthesized, FAKE_WAV_HEADER, "audio/wav"
+        PiperTtsProvider(piper_descriptor()), synthesized, audio, "audio/mpeg"
     )
 
 

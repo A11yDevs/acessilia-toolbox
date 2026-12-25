@@ -640,9 +640,24 @@ def check_piper_tts(base_url: str, timeout: float, request: HttpRequester) -> st
         raise SmokeCheckError(f"POST /synthesize: invalid WAV payload: {exc}") from exc
     if frames <= 0 or rate <= 0:
         raise SmokeCheckError(f"POST /synthesize: empty WAV audio (frames={frames}, rate={rate})")
+    mp3 = request(
+        "POST",
+        f"{base_url}/synthesize",
+        body=form + b"&format=mp3",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        timeout=timeout,
+    )
+    _require_status(mp3, 200, "POST /synthesize format=mp3")
+    if not mp3.header("content-type").startswith("audio/mpeg"):
+        raise SmokeCheckError(
+            f"POST /synthesize format=mp3: unexpected content-type {mp3.header('content-type')!r}"
+        )
+    # An MPEG audio frame starts with 11 set bits; the encoder writes no ID3 tag.
+    if len(mp3.body) < 2 or mp3.body[0] != 0xFF or mp3.body[1] & 0xE0 != 0xE0:
+        raise SmokeCheckError("POST /synthesize format=mp3: the body is not an MPEG audio stream")
     return (
         f"piper={piper_ver} (header={header_ver}), wav={len(resp.body)}B "
-        f"({frames} frames @ {rate}Hz)"
+        f"({frames} frames @ {rate}Hz), mp3={len(mp3.body)}B"
     )
 
 

@@ -433,11 +433,14 @@ def _fake_router(
                 ("GET", "/version"): _json_resp(
                     {"version": "1.2.0", "piper": "1.3.0", "engine": "piper-onnx"}
                 ),
-                ("POST", "/synthesize"): smoke.HttpResponse(
-                    200,
-                    {"content-type": "audio/wav", "x-piper-version": "1.3.0"},
-                    _valid_wav_bytes(),
-                ),
+                ("POST", "/synthesize"): [
+                    smoke.HttpResponse(
+                        200,
+                        {"content-type": "audio/wav", "x-piper-version": "1.3.0"},
+                        _valid_wav_bytes(),
+                    ),
+                    smoke.HttpResponse(200, {"content-type": "audio/mpeg"}, b"\xff\xf3\x44"),
+                ],
             },
             "piper=1.3.0",
         ),
@@ -711,6 +714,20 @@ def test_mineru_inline_middle_json_and_polling_error_paths() -> None:
                 ),
             },
             "missing X-Piper-Version",
+        ),
+        # piper-tts: a sidecar that ignores format=mp3 and answers WAV fails.
+        (
+            "piper-tts",
+            {
+                ("GET", "/health"): _json_resp({"status": "ok"}),
+                ("GET", "/version"): _json_resp({"piper": "1.3.0", "engine": "piper-onnx"}),
+                ("POST", "/synthesize"): smoke.HttpResponse(
+                    200,
+                    {"content-type": "audio/wav", "x-piper-version": "1.3.0"},
+                    _valid_wav_bytes(),
+                ),
+            },
+            "format=mp3: unexpected content-type",
         ),
     ],
 )

@@ -178,3 +178,27 @@ def test_shipped_config_declares_each_storage_backend_once() -> None:
     )
     assert "s3" in transports, "the S3 artifact store must stay configured"
     assert "in_process" in transports, "the filesystem failover must stay configured"
+
+
+@pytest.mark.parametrize(
+    ("value", "served"), [(None, False), ("", False), ("false", False), ("true", True)]
+)
+@pytest.mark.parametrize(
+    "path", ["providers-config.yaml", "deploy/providers-config.default.yaml"]
+)
+def test_edge_tts_is_served_only_when_the_deployment_turns_it_on(
+    monkeypatch: pytest.MonkeyPatch, path: str, value: str | None, served: bool
+) -> None:
+    """edge-tts sends the text to Microsoft; piper-tts is always there."""
+    monkeypatch.delenv("TOOLBOX_EDGE_TTS_ENABLED", raising=False)
+    if value is not None:
+        monkeypatch.setenv("TOOLBOX_EDGE_TTS_ENABLED", value)
+    registry = ProviderRegistry.from_file(PROJECT_ROOT / path)
+    ids = {d.id for d in registry.for_capability("audio.synthesize")}
+    assert ids == ({"edge-tts", "piper-tts"} if served else {"piper-tts"})
+
+
+def test_invalid_enabled_switch_is_refused() -> None:
+    entry = {"id": "x", "capabilities": ["audio.synthesize"], "enabled": "maybe"}
+    with pytest.raises(ConfigurationError, match="'enabled' must be true or false"):
+        ProviderRegistry.from_mapping({"providers": [entry]})

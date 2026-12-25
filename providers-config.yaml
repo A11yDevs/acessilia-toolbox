@@ -426,8 +426,10 @@ providers:
       - text/plain
 
   # edge-tts: cloud-based neural TTS via Microsoft Edge speech service.
-  # Provides 1:1 parity with the legacy core executor (Acessilia #73).
+  # Sends the text of the document to Microsoft, so it is off unless the
+  # deployment sets TOOLBOX_EDGE_TTS_ENABLED=true; piper-tts is the primary provider.
   - id: edge-tts
+    enabled: ${TOOLBOX_EDGE_TTS_ENABLED:-false}
     version: "6.1"
     transport: in_process
     timeout_seconds: 300
@@ -440,7 +442,7 @@ providers:
       default_voice: pt-BR-FranciscaNeural
       default_language: pt-BR
 
-  # piper-tts: local offline neural TTS via Piper sidecar container (HTTP).
+  # piper-tts: primary provider; local offline neural TTS via Piper sidecar container (HTTP).
   - id: piper-tts
     version: "1.2"
     transport: http
@@ -454,6 +456,7 @@ providers:
       - text/markdown
     config:
       default_voice: pt_BR-faber-medium
+      default_format: mp3
       default_language: pt-BR
 
   - id: pure-chem

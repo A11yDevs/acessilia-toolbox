@@ -1,7 +1,7 @@
 """Piper neural TTS sidecar server.
 
 Provides a fast HTTP API for local, offline text-to-speech synthesis via Piper and ONNX.
-Produces standard WAV audio streams for consumption by the Acessilia Toolbox.
+Produces WAV or MP3 audio for consumption by the Acessilia Toolbox.
 """
 
 from __future__ import annotations
@@ -12,9 +12,10 @@ import os
 import threading
 import urllib.request
 import wave
+from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, Form, HTTPException, Response
 
@@ -29,6 +30,9 @@ except Exception:
 
 MODELS_DIR = Path(os.getenv("PIPER_MODELS_DIR", "/models"))
 DEFAULT_VOICE = os.getenv("PIPER_DEFAULT_VOICE", "pt_BR-faber-medium")
+
+#: Constant bit rate of the MP3: mono speech at the 16-22 kHz of the Piper voices.
+MP3_BIT_RATE_KBPS = 64
 
 _loaded_voices: dict[str, Any] = {}
 _model_lock = threading.Lock()
@@ -79,7 +83,7 @@ def _get_voice(voice_name: str) -> Any:
             return _loaded_voices[voice_name]
 
         try:
-            from piper.voice import PiperVoice
+            from piper_tts.voice import PiperVoice
         except ImportError as exc:
             raise HTTPException(
                 status_code=503, detail="piper-tts library not installed"
@@ -111,6 +115,41 @@ def _get_voice(voice_name: str) -> Any:
                 status_code=500,
                 detail=f"Failed to load voice model '{voice_name}': {exc}",
             ) from exc
+
+
+def _encode_wav(chunks: Iterator[Any], sample_rate: int) -> bytes:
+    """Write the synthesized chunks as one PCM WAV file."""
+    wav_io = io.BytesIO()
+    with wave.open(wav_io, "wb") as wav_file:
+        wav_file.setframerate(sample_rate)
+        wav_file.setsampwidth(2)
+        wav_file.setnchannels(1)
+        for chunk in chunks:
+            wav_file.writeframes(chunk.audio_int16_bytes)
+    return wav_io.getvalue()
+
+
+def _encode_mp3(chunks: Iterator[Any], sample_rate: int) -> tuple[bytes, float]:
+    """Encode the synthesized chunks as one MP3 stream; returns it and its seconds.
+
+    Each sentence is encoded as it is spoken, so a long document never holds its
+    PCM audio in memory, and a single encoder leaves no gap between sentences.
+    """
+    import lameenc
+
+    encoder = lameenc.Encoder()
+    encoder.set_bit_rate(MP3_BIT_RATE_KBPS)
+    encoder.set_in_sample_rate(sample_rate)
+    encoder.set_channels(1)
+    encoder.silence()
+    encoded = bytearray()
+    pcm_bytes = 0
+    for chunk in chunks:
+        pcm = chunk.audio_int16_bytes
+        pcm_bytes += len(pcm)
+        encoded += encoder.encode(pcm)
+    encoded += encoder.flush()
+    return bytes(encoded), pcm_bytes / (2 * sample_rate)
 
 
 @asynccontextmanager
@@ -148,6 +187,7 @@ def synthesize(
     length_scale: Annotated[float | None, Form()] = None,
     noise_scale: Annotated[float | None, Form()] = None,
     noise_w: Annotated[float | None, Form()] = None,
+    format: Annotated[Literal["wav", "mp3"], Form()] = "wav",
 ):
     clean_text = text.strip()
     if not clean_text:
@@ -158,7 +198,7 @@ def synthesize(
     syn_config = None
     if any(v is not None for v in (speaker_id, length_scale, noise_scale, noise_w)):
         try:
-            from piper.config import SynthesisConfig
+            from piper_tts.config import SynthesisConfig
             syn_kwargs: dict[str, Any] = {}
             if speaker_id is not None:
                 syn_kwargs["speaker_id"] = speaker_id
@@ -175,19 +215,19 @@ def synthesize(
                 exc,
             )
 
-    wav_io = io.BytesIO()
+    headers = {"X-Piper-Version": PIPER_VERSION, "X-Piper-Engine": "piper-onnx"}
+    sample_rate = piper_voice.config.sample_rate
     try:
-        with _inference_lock, wave.open(wav_io, "wb") as wav_file:
-            piper_voice.synthesize_wav(clean_text, wav_file, syn_config=syn_config)
+        with _inference_lock:
+            chunks = piper_voice.synthesize(clean_text, syn_config=syn_config)
+            if format == "mp3":
+                audio, seconds = _encode_mp3(chunks, sample_rate)
+                headers["X-Audio-Duration-Seconds"] = f"{seconds:.3f}"
+            else:
+                audio = _encode_wav(chunks, sample_rate)
     except Exception as exc:
         LOG.exception("Synthesis error: %s", exc)
         raise HTTPException(status_code=500, detail=f"Synthesis failed: {exc}") from exc
 
-    return Response(
-        content=wav_io.getvalue(),
-        media_type="audio/wav",
-        headers={
-            "X-Piper-Version": PIPER_VERSION,
-            "X-Piper-Engine": "piper-onnx",
-        },
-    )
+    media_type = "audio/mpeg" if format == "mp3" else "audio/wav"
+    return Response(content=audio, media_type=media_type, headers=headers)

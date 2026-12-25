@@ -163,10 +163,12 @@ def check_catalogue(capabilities: CapabilityRegistry, providers: ProviderRegistr
 
 
 def load_catalogue(
-    capabilities_dir: Path, providers_config: Path
+    capabilities_dir: Path, providers_config: Path, *, include_disabled: bool = False
 ) -> tuple[CapabilityRegistry, ProviderRegistry]:
     """Load both registries and check them, for every composition point."""
     capabilities = CapabilityRegistry.from_directory(capabilities_dir)
-    providers = ProviderRegistry.from_file(providers_config)
+    providers = ProviderRegistry.from_file(
+        providers_config, include_disabled=include_disabled
+    )
     check_catalogue(capabilities, providers)
     return capabilities, providers
