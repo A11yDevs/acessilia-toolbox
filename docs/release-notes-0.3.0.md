@@ -77,6 +77,15 @@ Version 2 validates the document as the TXT and HTML export does, builds the AST
 PDF/UA, can show as text only the formulas LaTeX refuses, in one request of up to 600 s.
 The providers and their configuration do not change ([canonical-render.md](canonical-render.md)).
 
+## Code listings read by Docling keep their lines
+
+`document.structure.extract` with Docling returned each code listing as one line. For a PDF
+with a text layer, the listing now has the lines, the indentation and the blank lines of the
+page, when the PDF has the same characters as Docling's text (whitespace, line-end hyphens
+and Docling's own replacements aside). In every other case, a scanned page for one, the text
+stays as Docling gave it. The recorded options gain `code_lines`, so earlier cached
+extractions are not reused.
+
 ## Docstruct 0.6.5
 
 The pinned `acessilia-docstruct` moves from 0.6.4 to 0.6.5. A canonical document with a

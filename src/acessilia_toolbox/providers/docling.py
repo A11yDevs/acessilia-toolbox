@@ -21,6 +21,10 @@ from acessilia_toolbox.core.errors import (
 )
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
+from acessilia_toolbox.providers.docling_code_lines import (
+    CODE_LINES_VERSION,
+    restore_code_lines,
+)
 from acessilia_toolbox.providers.docling_document import DoclingServeDocument
 from acessilia_toolbox.providers.http_support import format_http_error
 
@@ -46,8 +50,14 @@ class DoclingProvider:
     def effective_options(
         self, parameters: Mapping[str, Any] | None = None
     ) -> dict[str, Any]:
-        """Merge the adapter's defaults, descriptor config and request parameters."""
-        return _effective_options(self.descriptor, parameters)
+        """Merge the adapter's defaults, descriptor config and request parameters.
+
+        ``code_lines`` is the adapter's own step and is not sent to docling-serve.
+        """
+        return {
+            **_effective_options(self.descriptor, parameters),
+            "code_lines": CODE_LINES_VERSION,
+        }
 
     def execute(
         self,
@@ -67,6 +77,10 @@ class DoclingProvider:
         with self._client() as client:
             document = self._convert(client, payload, filename, media_type, params)
             versions = self._server_versions(client)
+
+        cache_write_allowed = media_type != "application/pdf" or restore_code_lines(
+            document, payload
+        )
 
         reported_version = _pick_version(versions, "")
         components = _components(versions)
@@ -88,6 +102,7 @@ class DoclingProvider:
                 **dict(parameters or {}),
                 **effective,
             },
+            cache_write_allowed=cache_write_allowed,
         )
 
     def reported_versions(self) -> dict[str, str] | None:
