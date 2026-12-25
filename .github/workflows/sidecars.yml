@@ -153,6 +153,30 @@ jobs:
           docker run -d --pull=never --name "${CONTAINER}" -p "127.0.0.1:${PORT}:${PORT}" "${IMAGE_ID}"
           python3 scripts/smoke_sidecar.py --sidecar "${SIDECAR}" --base-url "http://127.0.0.1:${PORT}"
 
+      - name: Check the PDF/UA-1 conformance of the smoke PDFs
+        # The rendered files, not the sidecar's API, against the release that
+        # docker/verapdf-validate.Dockerfile pins.
+        if: matrix.sidecar.name == 'pdf-ua-render'
+        env:
+          IMAGE_ID: ${{ steps.smoke.outputs.image_id }}
+          VERAPDF: verapdf/cli:v1.30.2@sha256:d5ee329657cf9bc4b2400392dd54c7d0a0ce9980ff6fa2da5590eebeec007cdb
+        run: |
+          set -euo pipefail
+          OUT="$(mktemp -d)"
+          chmod 755 "${OUT}"
+          trap 'docker rm -f pdf-ua-conformance >/dev/null 2>&1 || true' EXIT
+          docker run -d --pull=never --name pdf-ua-conformance -p 127.0.0.1:5007:5007 "${IMAGE_ID}"
+          curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://127.0.0.1:5007/health
+          for name in smoke table-smoke; do
+            curl -fsS -o "${OUT}/${name}.pdf" \
+              -F "file=@docker/pdf-ua-render/${name}.json;type=application/json" \
+              http://127.0.0.1:5007/render
+          done
+          REPORT="$(docker run --rm -v "${OUT}:/data:ro" "${VERAPDF}" --flavour ua1 --format text \
+            /data/smoke.pdf /data/table-smoke.pdf)" || { echo "${REPORT}"; exit 1; }
+          echo "${REPORT}"
+          test "$(grep -c '^PASS ' <<< "${REPORT}")" -eq 2
+
       - name: Publish verified image
         id: publish
         if: env.PUSH == 'true'
