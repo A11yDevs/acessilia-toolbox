@@ -21,6 +21,18 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "sidecars.yml"
 
 
+def _valid_mp3_response(
+    *, cut: int = 0, extra: bytes = b"", seconds: str = "0.250"
+) -> smoke.HttpResponse:
+    """Ten 64 kbit/s MPEG-2 Layer III frames at 22,050 Hz: 208 bytes and 26 ms each."""
+    body = (b"\xff\xf3\x80\xc4" + bytes(204)) * 10 + extra
+    return smoke.HttpResponse(
+        200,
+        {"content-type": "audio/mpeg", "x-audio-duration-seconds": seconds},
+        body[: len(body) - cut],
+    )
+
+
 def _valid_wav_bytes() -> bytes:
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
@@ -439,7 +451,7 @@ def _fake_router(
                         {"content-type": "audio/wav", "x-piper-version": "1.3.0"},
                         _valid_wav_bytes(),
                     ),
-                    smoke.HttpResponse(200, {"content-type": "audio/mpeg"}, b"\xff\xf3\x44"),
+                    _valid_mp3_response(),
                 ],
             },
             "piper=1.3.0",
@@ -729,6 +741,29 @@ def test_mineru_inline_middle_json_and_polling_error_paths() -> None:
             },
             "format=mp3: unexpected content-type",
         ),
+        *[
+            (
+                "piper-tts",
+                {
+                    ("GET", "/health"): _json_resp({"status": "ok"}),
+                    ("GET", "/version"): _json_resp({"piper": "1.3.0", "engine": "piper-onnx"}),
+                    ("POST", "/synthesize"): [
+                        smoke.HttpResponse(
+                            200,
+                            {"content-type": "audio/wav", "x-piper-version": "1.3.0"},
+                            _valid_wav_bytes(),
+                        ),
+                        mp3,
+                    ],
+                },
+                error,
+            )
+            for mp3, error in (
+                (_valid_mp3_response(cut=1), "its last frame is cut"),
+                (_valid_mp3_response(extra=b"junk"), "no MPEG frame at byte"),
+                (_valid_mp3_response(seconds="9.000"), "of frames for 9.000s of speech"),
+            )
+        ],
     ],
 )
 def test_smoke_checks_reject_invalid_or_broken_responses(
