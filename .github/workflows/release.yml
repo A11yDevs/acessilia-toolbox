@@ -89,7 +89,9 @@ jobs:
           unexpected |= {name for name in installed if name.startswith("nvidia-")}
           if unexpected:
               raise SystemExit(f"Pacotes inesperados na imagem: {unexpected}")
-          print("Pacotes validados: nenhum runtime ML na imagem.")
+          # The default MP3 provider runs in process, and only an import proves it.
+          import edge_tts
+          print(f"Pacotes validados: nenhum runtime ML na imagem; edge-tts {edge_tts.__version__}.")
           PY
 
       - name: Smoke test API health

@@ -104,7 +104,7 @@ The output metadata complies with `schemas/audio-export@1.json`:
   "chunk_count": 3,
   "toolchain": {
     "provider": "edge-tts",
-    "edge_tts": "6.1.12"
+    "edge_tts": "7.3.1"
   }
 }
 ```

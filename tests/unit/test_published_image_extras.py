@@ -17,11 +17,16 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.mark.parametrize(
     "path",
-    [".github/workflows/delivery.yml", ".github/workflows/release.yml", "docker-compose.yml"],
+    [
+        ".github/workflows/ci.yml",
+        ".github/workflows/delivery.yml",
+        ".github/workflows/release.yml",
+        "docker-compose.yml",
+    ],
 )
 def test_every_image_build_installs_the_audio_extra(path: str) -> None:
     builds = re.findall(
-        r"TOOLBOX_EXTRAS[=:]\s*(\S+)", (ROOT / path).read_text(encoding="utf-8")
+        r"TOOLBOX_EXTRAS[=:]\s*[\"']?([\w,-]+)", (ROOT / path).read_text(encoding="utf-8")
     )
     assert builds
     assert all("audio" in extras.split(",") for extras in builds), builds

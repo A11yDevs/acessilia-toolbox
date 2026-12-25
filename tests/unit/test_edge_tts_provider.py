@@ -141,6 +141,31 @@ class TestEdgeTtsProvider:
         for c in chunks:
             assert len(c) <= 250
 
+    def test_the_installed_edge_tts_accepts_what_the_provider_sends(self, monkeypatch) -> None:
+        """The real package, with only its connection to Microsoft replaced."""
+        edge_tts = pytest.importorskip("edge_tts")
+        sent: list[tuple[str, str, str, str]] = []
+
+        async def stream(self):  # type: ignore[no-untyped-def]
+            config = self.tts_config
+            sent.append((config.voice, config.rate, config.volume, config.pitch))
+            yield {"type": "audio", "data": b"mp3"}
+            yield {"type": "SentenceBoundary", "offset": 0, "duration": 1, "text": "x"}
+
+        monkeypatch.setattr(edge_tts.Communicate, "stream", stream)
+
+        result = EdgeTtsProvider(make_descriptor()).execute(
+            "audio.synthesize",
+            b"Bom dia.",
+            filename="doc.txt",
+            media_type="text/plain",
+            parameters={"rate": 1.2, "volume": 0.8, "pitch": 10},
+        )
+
+        assert result.outputs[0].data == b"mp3"
+        assert [values[1:] for values in sent] == [("+20%", "-20%", "+10Hz")]
+        assert "FranciscaNeural" in sent[0][0]
+
     def test_synthesize_success_mocked(self) -> None:
         provider = EdgeTtsProvider(make_descriptor())
 
