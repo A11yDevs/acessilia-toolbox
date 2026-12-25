@@ -1227,7 +1227,7 @@ def test_empty_ids_are_rejected_everywhere_the_id_fragment_applies():
         input_digest="sha256:" + "a" * 64,
         versions=ops.FusionVersions(
             composition=COMPOSITION,
-            docstruct="0.6.4",
+            docstruct="0.6.5",
             provider="1.1.0",
             strategy="default/1",
         ),
@@ -1461,7 +1461,7 @@ def test_unpinned_docstruct_is_provider_unavailable(monkeypatch):
     monkeypatch.setattr(
         docstruct_fusion,
         "require_docstruct_pin",
-        Mock(side_effect=ProviderUnavailableError("unpinned", expected="0.6.4", installed="9.9.9")),
+        Mock(side_effect=ProviderUnavailableError("unpinned", expected="0.6.5", installed="9.9.9")),
     )
     with pytest.raises(ProviderUnavailableError) as exc_info:
         execute(valid)
@@ -1481,7 +1481,7 @@ def test_unpinned_docstruct_still_reports_an_invalid_request_as_the_request_erro
     monkeypatch.setattr(
         docstruct_fusion,
         "require_docstruct_pin",
-        Mock(side_effect=ProviderUnavailableError("unpinned", expected="0.6.4", installed="9.9.9")),
+        Mock(side_effect=ProviderUnavailableError("unpinned", expected="0.6.5", installed="9.9.9")),
     )
     provider = DocstructFusionProvider(descriptor())
 
