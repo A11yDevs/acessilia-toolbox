@@ -98,7 +98,7 @@ WORKDIR /app
 # text layer, and (for the default smoke) that its lists are tagged with
 # PDF 1.7 ListNumbering values. Raw pdftotext must also have no split words
 # at line ends and no non-whitespace control characters, and the table's caption
-# as written, without a number added by LaTeX.
+# as written, without a number added by LaTeX, in a Caption element of its Table.
 COPY --chown=appuser:appuser docker/pdf-ua-render/smoke.json \
     docker/pdf-ua-render/table-smoke.json docker/pdf-ua-render/smoke_check.py /tmp/
 RUN luaotfload-tool --update && \

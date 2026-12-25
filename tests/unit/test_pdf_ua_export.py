@@ -719,3 +719,27 @@ def test_raw_text_guard_does_not_skip_extraction_failures(monkeypatch, tmp_path,
 def test_smoke_check_wants_the_caption_without_an_added_number(text: str, accepted: bool) -> None:
     errors = _smoke_check().caption_errors(text, ["Tabela 1 - Limites"])
     assert (errors == []) is accepted
+
+
+def _table_pdf(first_row: str, table_kids: str) -> bytes:
+    return (
+        f"1 0 obj <</Type /StructElem /S /Table /K [{table_kids}] >> endobj "
+        "2 0 obj <</Type /StructElem /S /Caption /K <</Type /MCR /Pg 9 0 R /MCID 0>> >> endobj "
+        "3 0 obj <</Type /StructElem /S /TR /K 4 0 R >> endobj "
+        f"4 0 obj <</Type /StructElem /S /{first_row} /K <</Type /MCR /MCID 1>> >> endobj"
+    ).encode()
+
+
+@pytest.mark.parametrize(
+    ("first_row", "table_kids", "tables"),
+    [
+        ("TH", "2 0 R 3 0 R", 1),
+        ("TH", "3 0 R", 0),
+        ("TD", "2 0 R 3 0 R", 0),
+        ("TH", "3 0 R 2 0 R", 0),
+    ],
+)
+def test_smoke_check_wants_the_caption_tagged_before_the_header_row(
+    first_row: str, table_kids: str, tables: int
+) -> None:
+    assert _smoke_check().captioned_tables(_table_pdf(first_row, table_kids)) == tables

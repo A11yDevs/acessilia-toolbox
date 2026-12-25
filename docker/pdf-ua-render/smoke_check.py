@@ -30,6 +30,8 @@ fail the build rather than skipping the guard.
 
 With ``--caption=TEXT`` (table-smoke.json), the raw text must have TEXT as a whole
 line: the table's caption is printed, without a number that LaTeX added to it.
+Each one also needs a Table whose first child is a Caption, followed by the header
+row. veraPDF does not report a caption tagged as a header cell.
 
 Usage: ``smoke_check.py PDF [--require-double-struck] [--require-lists] [--caption=TEXT]
 [EXPECTED_ALT ...]``.
@@ -244,6 +246,29 @@ def caption_errors(text: str, captions: list[str]) -> list[str]:
     return [f"table caption is not a line of its own: {c!r}" for c in captions if c not in lines]
 
 
+def captioned_tables(pdf: bytes) -> int:
+    """Tables whose first child is a Caption and whose next one is a row of TH cells."""
+    elements: dict[bytes, tuple[bytes, list[bytes]]] = {}
+    for number, body in re.findall(rb"(\d+)\s+0\s+obj(.*?)endobj", pdf, re.S):
+        kind = re.search(rb"/S\s*/(\w+)", body)
+        if kind is None or not re.search(rb"/Type\s*/StructElem\b", body):
+            continue
+        # /K is one reference or an array; page and content references are dictionaries.
+        plain = re.sub(rb"<<[^<>]*>>", b"", body.strip()[2:])
+        kids = re.search(rb"/K\s*(\[[^\]]*\]|\d+\s+0\s+R)", plain)
+        found = re.findall(rb"(\d+)\s+0\s+R", kids.group(1)) if kids else []
+        elements[number] = (kind.group(1), found)
+
+    def kinds(kids: list[bytes]) -> list[bytes]:
+        return [elements[kid][0] for kid in kids if kid in elements]
+
+    count = 0
+    for kind, kids in elements.values():
+        if kind == b"Table" and kinds(kids)[:2] == [b"Caption", b"TR"]:
+            count += set(kinds(elements[kids[1]][1])) == {b"TH"}
+    return count
+
+
 def raw_text_errors(path: Path, captions: list[str] | None = None) -> list[str]:
     """Fail closed if the raw extractor is absent, fails or emits invalid UTF-8."""
     result = subprocess.run(
@@ -289,6 +314,8 @@ if __name__ == "__main__":
         list_numbering_values(pdf), require_lists=require_lists
     )
     errors.extend(raw_text_errors(Path(sys.argv[1]), captions))
+    if (tagged := captioned_tables(pdf)) < len(captions):
+        errors.append(f"tables with a Caption before their header row: {tagged} of {len(captions)}")
     if errors:
         sys.exit("\n".join(errors))
     print("smoke: formula alternate text present, math text layer has U+2260 and base letters")
