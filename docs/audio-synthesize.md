@@ -33,7 +33,7 @@ Following the architectural principles of the Acessilia ecosystem:
 `edge-tts` communicates with Microsoft's speech service via WebSockets, requiring
 no local neural model weights (~70KB Python package).
 
-Install with the optional `audio` extra:
+The published image includes it. Elsewhere, install the optional `audio` extra:
 
 ```bash
 pip install "acessilia-toolbox[audio]"

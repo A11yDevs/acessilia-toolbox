@@ -116,9 +116,9 @@ docker compose -f docker-compose.staging.yml up -d
 # Basic build (API only)
 docker build -t acessilia-toolbox:local .
 
-# Build with extras (storage + cache + pdf + media + math)
+# Build with extras (storage + cache + pdf + media + audio)
 docker build \
-  --build-arg TOOLBOX_EXTRAS="api,storage,cache,pdf,media" \
+  --build-arg TOOLBOX_EXTRAS="api,storage,cache,pdf,media,audio" \
   -t acessilia-toolbox:local .
 
 # Run

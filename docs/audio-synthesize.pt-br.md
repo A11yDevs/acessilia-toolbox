@@ -31,7 +31,7 @@ Seguindo os princípios arquiteturais do ecossistema Acessilia:
 O `edge-tts` comunica-se com o serviço de voz da Microsoft via WebSockets, sem demandar
 pesos de modelos neurais locais (pacote Python de ~70KB).
 
-Instale com o extra opcional `audio`:
+A imagem publicada já o inclui. Fora dela, instale o extra opcional `audio`:
 
 ```bash
 pip install "acessilia-toolbox[audio]"
