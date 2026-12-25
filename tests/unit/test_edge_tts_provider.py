@@ -229,7 +229,9 @@ class TestEdgeTtsProvider:
         from acessilia_toolbox.providers.storage import FilesystemArtifactStore
 
         cap_registry = CapabilityRegistry.from_directory(Path("capabilities"))
-        prov_registry = ProviderRegistry.from_file(Path("providers-config.yaml"))
+        prov_registry = ProviderRegistry.from_file(
+            Path("providers-config.yaml"), include_disabled=True
+        )
         store = FilesystemArtifactStore(tmp_path / "artifacts")
 
         executor = CapabilityExecutor(

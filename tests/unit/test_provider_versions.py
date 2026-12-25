@@ -50,7 +50,7 @@ def capabilities() -> CapabilityRegistry:
 
 
 def providers(**versions: str) -> ProviderRegistry:
-    registry = ProviderRegistry.from_file(ROOT / "providers-config.yaml")
+    registry = ProviderRegistry.from_file(ROOT / "providers-config.yaml", include_disabled=True)
     return ProviderRegistry(
         [
             descriptor.model_copy(update={"version": versions[descriptor.id]})
@@ -783,9 +783,6 @@ def test_piper_uses_synthesis_header_version_and_refreshes_reused_adapter(
     tmp_path: Path,
 ) -> None:
     """P1-05: X-Piper-Version header overrides pre-probe; reused adapter refreshes /version."""
-    import io
-    import wave
-
     import httpx
 
     from acessilia_toolbox.core.errors import ProviderExecutionError
@@ -793,13 +790,7 @@ def test_piper_uses_synthesis_header_version_and_refreshes_reused_adapter(
     from acessilia_toolbox.providers.piper_tts_provider import PiperTtsProvider
     from acessilia_toolbox.providers.storage import FilesystemArtifactStore
 
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(22050)
-        wf.writeframes(b"\x00\x00" * 100)
-    wav_bytes = buf.getvalue()
+    mp3_bytes = b"\xff\xf3\x44\x00"
 
     state = {"probe": "1.3.0", "header": "1.1.0"}
 
@@ -808,8 +799,8 @@ def test_piper_uses_synthesis_header_version_and_refreshes_reused_adapter(
             return httpx.Response(200, json={"version": state["probe"], "piper": state["probe"]})
         return httpx.Response(
             200,
-            content=wav_bytes,
-            headers={"X-Piper-Version": state["header"], "content-type": "audio/wav"},
+            content=mp3_bytes,
+            headers={"X-Piper-Version": state["header"], "content-type": "audio/mpeg"},
         )
 
     desc = providers().get("piper-tts").model_copy(update={"endpoint": "http://piper-tts:5012"})
@@ -1051,9 +1042,6 @@ def test_piper_real_sidecar_format_caches_and_detects_engine_voice_and_version_d
     tmp_path: Path,
 ) -> None:
     """R1: real /version payload + /synthesize headers cache stably and detect drift."""
-    import io
-    import wave
-
     import httpx
 
     from acessilia_toolbox.core.errors import ProviderExecutionError
@@ -1061,13 +1049,7 @@ def test_piper_real_sidecar_format_caches_and_detects_engine_voice_and_version_d
     from acessilia_toolbox.providers.piper_tts_provider import PiperTtsProvider
     from acessilia_toolbox.providers.storage import FilesystemArtifactStore
 
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(22050)
-        wf.writeframes(b"\x00\x00" * 100)
-    wav_bytes = buf.getvalue()
+    mp3_bytes = b"\xff\xf3\x44\x00"
 
     posts = 0
     state: dict[str, object] = {
@@ -1097,11 +1079,11 @@ def test_piper_real_sidecar_format_caches_and_detects_engine_voice_and_version_d
         posts += 1
         return httpx.Response(
             200,
-            content=wav_bytes,
+            content=mp3_bytes,
             headers={
                 "X-Piper-Version": state["header_version"],
                 "X-Piper-Engine": state["header_engine"],
-                "content-type": "audio/wav",
+                "content-type": "audio/mpeg",
             },
         )
 

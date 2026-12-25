@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from urllib.parse import parse_qs
+
 import httpx
 import pytest
 
@@ -98,7 +100,9 @@ class TestPiperTtsProvider:
                 content_str = request.content.decode("utf-8")
                 assert "text=" in content_str
                 assert "voice=" in content_str
-                return httpx.Response(200, content=FAKE_WAV_HEADER)
+                return httpx.Response(
+                    200, content=FAKE_WAV_HEADER, headers={"content-type": "audio/wav"}
+                )
             return httpx.Response(404)
 
         provider = provider_with(handler)
@@ -107,7 +111,11 @@ class TestPiperTtsProvider:
             b"Texto para falar em voz alta via sidecar Docker.",
             filename="documento.txt",
             media_type="text/plain",
-            parameters={"voice": "pt_BR-edresson-low", "length_scale": 1.1},
+            parameters={
+                "voice": "pt_BR-edresson-low",
+                "length_scale": 1.1,
+                "format": "wav",
+            },
         )
 
         assert result.backend == "piper-tts"
@@ -124,6 +132,65 @@ class TestPiperTtsProvider:
         assert output.filename == "documento.wav"
         assert output.media_type == "audio/wav"
         assert output.payload == FAKE_WAV_HEADER
+
+    def test_mp3_is_the_default_format(self) -> None:
+        forms: list[dict[str, list[str]]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            forms.append(parse_qs(request.content.decode("utf-8")))
+            return httpx.Response(
+                200,
+                content=b"\xff\xf3\x44\x00",
+                headers={
+                    "content-type": "audio/mpeg",
+                    "X-Piper-Version": "1.9.2",
+                    "X-Audio-Duration-Seconds": "4.807",
+                },
+            )
+
+        result = provider_with(handler).execute(
+            "audio.synthesize", b"Texto.", filename="documento.txt", media_type="text/plain"
+        )
+
+        assert forms[0]["format"] == ["mp3"]
+        assert result.document["media_type"] == "audio/mpeg"
+        assert result.document["duration_seconds"] == 4.807
+        assert result.outputs[0].filename == "documento.mp3"
+        assert result.outputs[0].media_type == "audio/mpeg"
+
+    def test_missing_duration_is_left_out(self) -> None:
+        """``audio-export@1`` takes a number or no field, never null."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200, content=b"\xff\xf3", headers={"content-type": "audio/mpeg"}
+            )
+
+        result = provider_with(handler).execute(
+            "audio.synthesize", b"Texto.", filename="a.txt", media_type="text/plain"
+        )
+        assert "duration_seconds" not in result.document
+
+    def test_sidecar_that_ignores_the_format_is_refused(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200, content=FAKE_WAV_HEADER, headers={"content-type": "audio/wav"}
+            )
+
+        with pytest.raises(ProviderExecutionError, match="expected audio/mpeg"):
+            provider_with(handler).execute(
+                "audio.synthesize", b"Texto.", filename="a.txt", media_type="text/plain"
+            )
+
+    def test_unknown_format_is_rejected(self) -> None:
+        with pytest.raises(InvalidInputError, match="format must be one of"):
+            PiperTtsProvider(make_descriptor()).execute(
+                "audio.synthesize",
+                b"Texto.",
+                filename="a.txt",
+                media_type="text/plain",
+                parameters={"format": "ogg"},
+            )
 
     def test_sidecar_400_raises_invalid_input(self) -> None:
         def handler(request: httpx.Request) -> httpx.Response:

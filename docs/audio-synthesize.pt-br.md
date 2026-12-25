@@ -23,15 +23,24 @@ Seguindo os princípios arquiteturais do ecossistema Acessilia:
 
 | Provedor | Transporte | Formato de Saída | Offline / Local | Motor |
 |---|---|---|---|---|
-| `edge-tts` | `in_process` | `audio/mpeg` (MP3) | Não (API Nuvem) | Microsoft Edge Speech Service |
-| `piper-tts` | `http` (sidecar) | `audio/wav` (WAV) | Sim (100% Offline) | Piper ONNX Runtime |
+| `piper-tts` (principal) | `http` (sidecar) | `audio/mpeg` (MP3, padrão) ou `audio/wav` | Sim (100% Offline) | Piper ONNX Runtime |
+| `edge-tts` (desligado por padrão) | `in_process` | `audio/mpeg` (MP3) | Não (API Nuvem) | Microsoft Edge Speech Service |
+
+O `piper-tts` fala o documento no próprio servidor. O `edge-tts` envia o texto à
+Microsoft; por isso, uma implantação só o serve com `TOOLBOX_EDGE_TTS_ENABLED=true` no
+`.env`. A Toolbox nunca troca um pelo outro: o pedido nomeia o provedor, uma falha do
+Piper é informada como falha, e um pedido ao `edge-tts` desligado falha com
+`provider_not_found`.
 
 ### 1. `edge-tts` (In-Process)
 
 O `edge-tts` comunica-se com o serviço de voz da Microsoft via WebSockets, sem demandar
 pesos de modelos neurais locais (pacote Python de ~70KB).
 
-Instale com o extra opcional `audio`:
+Antes de ligá-lo, decida se seus documentos podem sair do servidor, avise os usuários e
+libere o acesso do servidor a `speech.platform.bing.com`. Depois defina
+`TOOLBOX_EDGE_TTS_ENABLED=true`, recrie o contêiner e instale o extra opcional `audio` na
+imagem (argumento de build `TOOLBOX_EXTRAS`) ou no ambiente:
 
 ```bash
 pip install "acessilia-toolbox[audio]"
@@ -80,10 +89,16 @@ PIPER_TTS_PORT=5012
 |---|---|---|---|
 | `voice` | `str` | `pt_BR-faber-medium` | Nome do modelo de voz em `/models` (ex.: `pt_BR-edresson-low`) |
 | `language` | `str` | `pt-BR` | Tag de idioma |
+| `format` | `str` | `mp3` | `mp3` (64 kbit/s, mono) ou `wav` |
 | `speaker_id` | `int` | `null` | ID do locutor em modelos multi-speaker |
 | `length_scale` | `float` | `null` | Escala de velocidade/duração (ex.: `1.1` para mais lento, `0.9` mais rápido) |
 | `noise_scale` | `float` | `null` | Escala de ruído de fonemas (padrão `0.667`) |
 | `noise_w` | `float` | `null` | Escala de largura de ruído de fonemas (padrão `0.8`) |
+
+O sidecar codifica o MP3 frase por frase em um único fluxo; assim, um documento longo não
+mantém o áudio sem compressão na memória. Ele fala um documento por vez: um pedido espera
+o anterior, e a espera conta no limite de 300 segundos. Em uma máquina de 4 núcleos, um
+texto de 10.265 caracteres (12 minutos de áudio) levou 25 segundos.
 
 ---
 
@@ -117,7 +132,7 @@ Execução via REST:
 curl -X POST http://localhost:8000/v1/capabilities/audio.synthesize:execute \
   -F "file=@capitulo1.txt;type=text/plain" \
   -F 'parameters={"voice":"pt_BR-faber-medium"}' \
-  -F "provider_id=piper-tts"
+  -F "provider=piper-tts"
 ```
 
 A resposta contém os metadados de execução e o ID do artefato binário. O arquivo
