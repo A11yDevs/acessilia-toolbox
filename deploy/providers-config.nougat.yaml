@@ -348,6 +348,7 @@ providers:
   - application/json
   - text/plain
 - id: edge-tts
+  enabled: ${TOOLBOX_EDGE_TTS_ENABLED:-false}
   version: '6.1'
   transport: in_process
   timeout_seconds: 300
@@ -372,6 +373,7 @@ providers:
   - text/markdown
   config:
     default_voice: pt_BR-faber-medium
+    default_format: mp3
     default_language: pt-BR
 - id: pure-chem
   version: 1.0.0

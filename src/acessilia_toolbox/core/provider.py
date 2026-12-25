@@ -233,6 +233,20 @@ class PreCacheValidatingAdapter(_ProviderMetadata, Protocol):
     def execute_validated(self, request: ValidatedRequest) -> Any: ...
 
 
+def _parse_enabled(value: Any, *, source: str) -> bool:
+    """The ``enabled`` switch of an entry: a boolean, or the text a variable holds."""
+    if isinstance(value, bool):
+        return value
+    lowered = str(value).strip().lower()
+    if lowered in {"1", "true"}:
+        return True
+    if lowered in {"0", "false"}:
+        return False
+    raise ConfigurationError(
+        f"provider 'enabled' must be true or false, got {value!r}: {source}", source=source
+    )
+
+
 class ProviderRegistry:
     """Index of registered providers and the capabilities they implement."""
 
@@ -249,7 +263,12 @@ class ProviderRegistry:
         self._by_id[descriptor.id] = descriptor
 
     @classmethod
-    def from_file(cls, path: Path) -> ProviderRegistry:
+    def from_file(cls, path: Path, *, include_disabled: bool = False) -> ProviderRegistry:
+        """Load the registry; an entry with ``enabled: false`` is left out.
+
+        ``include_disabled`` keeps those entries, for the published contract,
+        which describes every provider a deployment may turn on.
+        """
         if not path.is_file():
             raise ConfigurationError(
                 f"provider configuration not found: {path}", path=str(path)
@@ -260,10 +279,18 @@ class ProviderRegistry:
             raise ConfigurationError(
                 f"invalid YAML in {path}: {exc}", path=str(path)
             ) from exc
-        return cls.from_mapping(raw or {}, source=str(path))
+        return cls.from_mapping(
+            raw or {}, source=str(path), include_disabled=include_disabled
+        )
 
     @classmethod
-    def from_mapping(cls, raw: Mapping[str, Any], *, source: str = "<memory>") -> ProviderRegistry:
+    def from_mapping(
+        cls,
+        raw: Mapping[str, Any],
+        *,
+        source: str = "<memory>",
+        include_disabled: bool = False,
+    ) -> ProviderRegistry:
         entries = raw.get("providers")
         if not isinstance(entries, list):
             raise ConfigurationError(
@@ -277,13 +304,16 @@ class ProviderRegistry:
                 raise ConfigurationError(
                     f"each provider entry must be a mapping: {source}", source=source
                 )
+            fields = expand_env(entry)
+            enabled = _parse_enabled(fields.pop("enabled", True), source=source)
             try:
-                descriptor = ProviderDescriptor.model_validate(expand_env(entry))
+                descriptor = ProviderDescriptor.model_validate(fields)
             except ValidationError as exc:
                 raise ConfigurationError(
                     f"invalid provider entry in {source}: {exc}", source=source
                 ) from exc
-            registry.register(descriptor)
+            if enabled or include_disabled:
+                registry.register(descriptor)
         return registry
 
     def get(self, provider_id: str) -> ProviderDescriptor:

@@ -609,6 +609,35 @@ def check_mineru(base_url: str, timeout: float, request: HttpRequester) -> str:
     return f"pages={len(pages)}, keys={sorted(middle_json)}"
 
 
+#: MPEG-2 Layer III, the format of speech at 16 to 24 kHz: kbit/s and Hz by header index.
+_MP3_BIT_RATES = (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
+_MP3_SAMPLE_RATES = (22050, 24000, 16000)
+_MP3_FRAME_SAMPLES = 576
+
+
+def _mp3_seconds(body: bytes) -> float:
+    """Duration of an MP3 whose frames follow one another up to its last byte.
+
+    A truncated stream, or one with other bytes between frames, is refused.
+    """
+    position, seconds = 0, 0.0
+    while position < len(body):
+        header = body[position : position + 4]
+        # Sync word, MPEG-2, Layer III; the last bit of the byte only tells of a checksum.
+        if len(header) < 4 or header[0] != 0xFF or header[1] & 0xFE != 0xF2:
+            raise SmokeCheckError(f"invalid MP3 payload: no MPEG frame at byte {position}")
+        bit_rate, sample_rate = header[2] >> 4, header[2] >> 2 & 3
+        if not 0 < bit_rate < len(_MP3_BIT_RATES) or sample_rate == len(_MP3_SAMPLE_RATES):
+            raise SmokeCheckError(f"invalid MP3 payload: bad frame header at byte {position}")
+        rate = _MP3_SAMPLE_RATES[sample_rate]
+        padding = header[2] >> 1 & 1
+        position += _MP3_FRAME_SAMPLES // 8 * _MP3_BIT_RATES[bit_rate] * 1000 // rate + padding
+        seconds += _MP3_FRAME_SAMPLES / rate
+    if position != len(body) or not seconds:
+        raise SmokeCheckError("invalid MP3 payload: the stream is empty or its last frame is cut")
+    return seconds
+
+
 def check_piper_tts(base_url: str, timeout: float, request: HttpRequester) -> str:
     version = _get_json(request, base_url, "/version", timeout=min(30.0, timeout), label="/version")
     piper_ver = _require_non_empty_str(version, "piper", "/version")
@@ -640,9 +669,31 @@ def check_piper_tts(base_url: str, timeout: float, request: HttpRequester) -> st
         raise SmokeCheckError(f"POST /synthesize: invalid WAV payload: {exc}") from exc
     if frames <= 0 or rate <= 0:
         raise SmokeCheckError(f"POST /synthesize: empty WAV audio (frames={frames}, rate={rate})")
+    mp3 = request(
+        "POST",
+        f"{base_url}/synthesize",
+        body=form + b"&format=mp3",
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        timeout=timeout,
+    )
+    _require_status(mp3, 200, "POST /synthesize format=mp3")
+    if not mp3.header("content-type").startswith("audio/mpeg"):
+        raise SmokeCheckError(
+            f"POST /synthesize format=mp3: unexpected content-type {mp3.header('content-type')!r}"
+        )
+    seconds = _mp3_seconds(mp3.body)
+    try:
+        spoken = float(mp3.header("x-audio-duration-seconds"))
+    except ValueError as exc:
+        raise SmokeCheckError("POST /synthesize format=mp3: no duration header") from exc
+    # The encoder pads the start and the end, by less than a tenth of a second.
+    if not 0 <= seconds - spoken < 0.2:
+        raise SmokeCheckError(
+            f"POST /synthesize format=mp3: {seconds:.3f}s of frames for {spoken:.3f}s of speech"
+        )
     return (
         f"piper={piper_ver} (header={header_ver}), wav={len(resp.body)}B "
-        f"({frames} frames @ {rate}Hz)"
+        f"({frames} frames @ {rate}Hz), mp3={len(mp3.body)}B ({seconds:.2f}s)"
     )
 
 
