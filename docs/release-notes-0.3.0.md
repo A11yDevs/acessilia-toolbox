@@ -66,6 +66,25 @@ Version 2 validates the document as the TXT and HTML export does, builds the AST
 PDF/UA, can show as text only the formulas LaTeX refuses, in one request of up to 600 s.
 The providers and their configuration do not change ([canonical-render.md](canonical-render.md)).
 
+## Docstruct 0.6.6
+
+The pinned `acessilia-docstruct` moves from 0.6.5 to 0.6.6. The caption of a table now
+reaches DOCX and PDF/UA; before, only TXT and HTML had it. TXT and HTML do not change. No
+contract, schema or composition revision changes.
+
+**Update the Core and the PDF renderer first.**
+
+- The Core in use must already be running 0.3.83 or newer (A11yDevs/acessilia#1303). An
+  older one refuses the canonical document, the exports, the fusion candidates and the text
+  normalization of this release.
+- The `pdf-ua-render` sidecar must be the one of this release. With an older one, a caption
+  that has its own number gets a second one from LaTeX, and is tagged as a column header.
+
+The order of deployment, the rollback and the separation between cache and retained
+results are the ones described below for 0.6.4, with these versions: the Toolbox can
+return to 0.6.5 while the Core stays, and the Core must not go below 0.3.83 while this
+Toolbox is running or while a job retains a fusion candidate made under 0.6.6.
+
 ## Docstruct 0.6.5
 
 The pinned `acessilia-docstruct` moves from 0.6.4 to 0.6.5. A canonical document with a

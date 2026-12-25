@@ -204,6 +204,25 @@ def test_the_file_is_the_one_an_ast_caller_would_get(store, sidecar, output_form
     assert names[document["artifact"]["artifact_id"]] == f"apostila.{suffix}"
 
 
+@pytest.mark.parametrize("output_format", ["docx", "pdf_ua"])
+def test_a_table_caption_reaches_the_renderer_where_it_is_printed(store, sidecar, output_format):
+    """In the caption's blocks: Pandoc prints no short caption (A11yDevs/acessilia#1302)."""
+    value = request_for(output_format)
+    value["document"]["sections"][0]["blocks"].append(
+        {
+            "id": "rain",
+            "type": "table",
+            "table_ast": {"caption": "Tabela 1", "body": [{"cells": [{"text": "chuva"}]}]},
+        }
+    )
+
+    run(executor(store), value)
+
+    words = [{"t": "Str", "c": "Tabela"}, {"t": "Space"}, {"t": "Str", "c": "1"}]
+    tables = [b for b in json.loads(sidecar.renders[0])["blocks"] if b["t"] == "Table"]
+    assert tables[-1]["c"][1] == [None, [{"t": "Plain", "c": words}]]
+
+
 @pytest.mark.parametrize("output_format,refused", [("docx", None), ("pdf_ua", "x_{1}")])
 def test_published_schemas_describe_real_requests_and_results(
     store, sidecar, output_format, refused
