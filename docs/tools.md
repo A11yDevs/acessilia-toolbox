@@ -66,6 +66,12 @@ deployment choose another default pipeline. `pipeline` defaults to
 `extractor.configuration` in the normalized manifest and bound into the
 execution cache key.
 
+Docling joins the lines of every region with a space, code included. For a PDF, the
+adapter reads each code listing again from the PDF's own text layer (PyMuPDF) and keeps
+its lines, indentation and blank lines when both texts have the same characters. It
+recognizes nothing: a scanned page keeps Docling's text. The option `code_lines` records
+the step; it is not sent to `docling-serve`.
+
 Potential capabilities:
 
 ``` text
