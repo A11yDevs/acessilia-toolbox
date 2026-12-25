@@ -28,15 +28,16 @@ The raw Poppler extraction must have no hyphenated word at a line end and no
 non-whitespace C0 control characters. Requires ``pdftotext``; extraction errors
 fail the build rather than skipping the guard.
 
-With ``--caption=TEXT`` (table-smoke.json), the raw text must have TEXT as a whole
-line: the table's caption is printed, without a number that LaTeX added to it.
-Each one also needs a Table whose first child is a Caption, followed by the header
-row. veraPDF does not report a caption tagged as a header cell.
+With ``--caption=TEXT``, once for each captioned table (table-smoke.json), the raw
+text must have TEXT as a whole line, once: the caption is printed, without a number
+that LaTeX added to it. In the structure tree, read by Poppler, TEXT must be in the
+only Caption of its Table, which is the first child and comes before the header row.
+veraPDF does not report a caption tagged as a header cell.
 
 With ``--contains=TEXT`` (the default smoke), TEXT must be in the raw text: the end of
 a code line wider than the page, which the page edge would cut.
 
-Usage: ``smoke_check.py PDF [--require-double-struck] [--require-lists] [--caption=TEXT]
+Usage: ``smoke_check.py PDF [--require-double-struck] [--require-lists] [--caption=TEXT ...]
 [--contains=TEXT] [EXPECTED_ALT ...]``.
 """
 
@@ -244,9 +245,13 @@ def text_extraction_errors(text: str) -> list[str]:
 
 
 def caption_errors(text: str, captions: list[str]) -> list[str]:
-    """Each caption that is not a whole line of the raw text."""
-    lines = {line.strip() for line in text.splitlines()}
-    return [f"table caption is not a line of its own: {c!r}" for c in captions if c not in lines]
+    """Each caption that is not exactly one whole line of the raw text."""
+    lines = [line.strip() for line in text.splitlines()]
+    return [
+        f"table caption is not exactly one line of its own: {c!r}"
+        for c in captions
+        if lines.count(c) != 1
+    ]
 
 
 def missing_text_errors(text: str, wanted: list[str]) -> list[str]:
@@ -254,27 +259,56 @@ def missing_text_errors(text: str, wanted: list[str]) -> list[str]:
     return [f"not in the text layer: {each!r}" for each in wanted if each not in text]
 
 
-def captioned_tables(pdf: bytes) -> int:
-    """Tables whose first child is a Caption and whose next one is a row of TH cells."""
-    elements: dict[bytes, tuple[bytes, list[bytes]]] = {}
-    for number, body in re.findall(rb"(\d+)\s+0\s+obj(.*?)endobj", pdf, re.S):
-        kind = re.search(rb"/S\s*/(\w+)", body)
-        if kind is None or not re.search(rb"/Type\s*/StructElem\b", body):
-            continue
-        # /K is one reference or an array; page and content references are dictionaries.
-        plain = re.sub(rb"<<[^<>]*>>", b"", body.strip()[2:])
-        kids = re.search(rb"/K\s*(\[[^\]]*\]|\d+\s+0\s+R)", plain)
-        found = re.findall(rb"(\d+)\s+0\s+R", kids.group(1)) if kids else []
-        elements[number] = (kind.group(1), found)
+def structure_tables(outline: str) -> list[list[tuple[str, str, set[str]]]]:
+    """The tables in ``pdfinfo -struct-text``: for each child, its type, its text and the
+    types of its own children. Poppler indents each element under its parent."""
+    tables: list[list[tuple[str, str, set[str]]]] = []
+    table: int | None = None
+    child = 0
+    for line in outline.splitlines():
+        depth = len(line) - len(line.lstrip())
+        text = line.strip()
+        element = re.match(r"([A-Z]\w*)\b", text)
+        if table is not None and element and depth <= table:
+            table = None
+        if table is None:
+            if element and element.group(1) == "Table":
+                table, child = depth, 0
+                tables.append([])
+        elif element:
+            child = child or depth
+            if depth == child:
+                tables[-1].append((element.group(1), "", set()))
+            elif depth == child + (child - table):
+                tables[-1][-1][2].add(element.group(1))
+        elif text.startswith('"') and tables[-1]:
+            kind, before, kinds = tables[-1][-1]
+            tables[-1][-1] = (kind, before + text[1:].removesuffix('"'), kinds)
+    return tables
 
-    def kinds(kids: list[bytes]) -> list[bytes]:
-        return [elements[kid][0] for kid in kids if kid in elements]
 
-    count = 0
-    for kind, kids in elements.values():
-        if kind == b"Table" and kinds(kids)[:2] == [b"Caption", b"TR"]:
-            count += set(kinds(elements[kids[1]][1])) == {b"TH"}
-    return count
+def caption_structure_errors(outline: str, captions: list[str]) -> list[str]:
+    """The captioned tables must be the expected ones, in order, each with one Caption that
+    is its first child, holds the caption's text and is followed by a row of header cells."""
+    tables = [t for t in structure_tables(outline) if any(kind == "Caption" for kind, *_ in t)]
+    found = [
+        " ".join(text.split()) for table in tables for kind, text, _ in table if kind == "Caption"
+    ]
+    if found != captions:
+        return [f"text of the Caption elements: {found}, not {captions}"]
+    return [
+        f"not a Caption followed by a header row: {caption!r}"
+        for caption, table in zip(captions, tables, strict=True)
+        if [kind for kind, *_ in table[:2]] != ["Caption", "TR"] or table[1][2] != {"TH"}
+    ]
+
+
+def structure_outline(path: Path) -> str:
+    """The structure tree with its text, as Poppler reads it."""
+    result = subprocess.run(
+        ["pdfinfo", "-struct-text", str(path)], check=True, capture_output=True, timeout=60
+    )
+    return result.stdout.decode("utf-8", errors="replace")
 
 
 def raw_text_errors(
@@ -331,8 +365,8 @@ if __name__ == "__main__":
         list_numbering_values(pdf), require_lists=require_lists
     )
     errors.extend(raw_text_errors(Path(sys.argv[1]), captions, wanted))
-    if (tagged := captioned_tables(pdf)) < len(captions):
-        errors.append(f"tables with a Caption before their header row: {tagged} of {len(captions)}")
+    if captions:
+        errors.extend(caption_structure_errors(structure_outline(Path(sys.argv[1])), captions))
     if errors:
         sys.exit("\n".join(errors))
     print("smoke: formula alternate text present, math text layer has U+2260 and base letters")

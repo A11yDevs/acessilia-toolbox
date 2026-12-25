@@ -97,8 +97,8 @@ WORKDIR /app
 # is embedded with \neq as U+2260 and math letters as base letters in the
 # text layer, and (for the default smoke) that its lists are tagged with
 # PDF 1.7 ListNumbering values. Raw pdftotext must also have no split words
-# at line ends and no non-whitespace control characters, and the table's caption
-# as written, without a number added by LaTeX, in a Caption element of its Table.
+# at line ends and no non-whitespace control characters, and the tables' captions
+# as written, without a number added by LaTeX, each in the Caption of its Table.
 # The default smoke has a code line wider than the page, and its last word must
 # be in the text.
 COPY --chown=appuser:appuser docker/pdf-ua-render/smoke.json \
@@ -115,7 +115,8 @@ RUN luaotfload-tool --update && \
         --lua-filter=/app/filters/formula_alt.lua \
         -V lang=pt-BR -o /tmp/smoke-table.pdf /tmp/table-smoke.json && \
     python /tmp/smoke_check.py /tmp/smoke-table.pdf "--caption=Tabela 1 - Limites" \
-        "t igual a 2 mais h no cabeçalho" "x diferente de um na célula" && \
+        "--caption=Tabela 2 - Valores de n" \
+        "t igual a 2 mais h no cabeçalho" "x diferente de um na célula" "n na legenda" && \
     printf '%s' '{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"ok"}]}]}' \
         | pandoc --from json --to docx --standalone --sandbox --metadata lang=pt-BR \
             -o /tmp/smoke.docx && \
