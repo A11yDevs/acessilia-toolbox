@@ -162,7 +162,7 @@ class TestEdgeTtsProvider:
             parameters={"rate": 1.2, "volume": 0.8, "pitch": 10},
         )
 
-        assert result.outputs[0].data == b"mp3"
+        assert result.outputs[0].payload == b"mp3"
         assert [values[1:] for values in sent] == [("+20%", "-20%", "+10Hz")]
         assert "FranciscaNeural" in sent[0][0]
 
