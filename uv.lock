@@ -9,10 +9,10 @@ resolution-markers = [
 
 [[package]]
 name = "acessilia-docstruct"
-version = "0.6.4"
-source = { url = "https://github.com/A11yDevs/acessilia/releases/download/docstruct-v0.6.4/acessilia_docstruct-0.6.4-py3-none-any.whl" }
+version = "0.6.5"
+source = { url = "https://github.com/A11yDevs/acessilia/releases/download/docstruct-v0.6.5/acessilia_docstruct-0.6.5-py3-none-any.whl" }
 wheels = [
-    { url = "https://github.com/A11yDevs/acessilia/releases/download/docstruct-v0.6.4/acessilia_docstruct-0.6.4-py3-none-any.whl", hash = "sha256:4ad1a6acb2b7d11bbe7018b7109573550bf6e518824b028dd1b90e90578837e4" },
+    { url = "https://github.com/A11yDevs/acessilia/releases/download/docstruct-v0.6.5/acessilia_docstruct-0.6.5-py3-none-any.whl", hash = "sha256:5cf3d790719bad5c7d6da73ce64f9dd40ffdd074a2f15c2e95e17787db856985" },
 ]
 
 [package.metadata]
@@ -82,7 +82,7 @@ storage = [
 
 [package.metadata]
 requires-dist = [
-    { name = "acessilia-docstruct", url = "https://github.com/A11yDevs/acessilia/releases/download/docstruct-v0.6.4/acessilia_docstruct-0.6.4-py3-none-any.whl" },
+    { name = "acessilia-docstruct", url = "https://github.com/A11yDevs/acessilia/releases/download/docstruct-v0.6.5/acessilia_docstruct-0.6.5-py3-none-any.whl" },
     { name = "acessilia-toolbox", extras = ["api", "storage", "cache", "pdf", "media", "music", "audio"], marker = "extra == 'dev'" },
     { name = "boto3", marker = "extra == 'storage'", specifier = ">=1.34" },
     { name = "edge-tts", marker = "extra == 'audio'", specifier = ">=6.1.12" },

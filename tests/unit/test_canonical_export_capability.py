@@ -196,6 +196,52 @@ def test_code_inside_a_callout_keeps_its_whitespace_and_dollars(store, block_typ
     assert f"<pre><code>{escaped}</code></pre></aside>" in documents["html"]
 
 
+UNEVEN = {
+    "id": "uneven",
+    "type": "table",
+    "table_ast": {
+        "header": [{"cells": [{"text": "Product"}, {"text": "Price"}, {"text": "Amount"}]}],
+        "body": [
+            {"cells": [{"text": "pen"}, {"text": "10"}]},
+            {"cells": [{"text": "ink"}, {"text": "20"}, {"text": "4"}, {"text": "extra"}]},
+        ],
+    },
+}
+FLAT_CODE = {"id": "flat", "type": "code", "text": "import os\nimport sys\nimport json"}
+
+
+@pytest.mark.parametrize("output_format", ["txt", "html"])
+@pytest.mark.parametrize(
+    ("block", "finding", "words"),
+    [
+        (
+            UNEVEN,
+            "table_ast.{section_name} with inconsistent width in {block_id} (row {row_index})",
+            ["Product", "Price", "Amount", "pen", "10", "ink", "20", "4", "extra"],
+        ),
+        (
+            FLAT_CODE,
+            "Inconsistent code indentation in {block_id}",
+            ["import os", "import sys", "import json"],
+        ),
+    ],
+    ids=["uneven-table", "flat-code"],
+)
+def test_content_that_looks_misread_is_exported_and_named_in_the_receipt(
+    store, output_format, block, finding, words
+):
+    value = request_for(output_format)
+    value["document"]["sections"][0]["blocks"].append(block)
+
+    document = run(executor(store), body(value)).document
+
+    text = store.get(document["artifact"]["artifact_id"]).decode("utf-8")
+    assert [word for word in words if word not in text] == []
+    receipt = json.loads(store.get(document["receipt"]["artifact_id"]))
+    found = [item for item in receipt["warnings"] if item["message_id"] == finding]
+    assert found and {item["parameters"]["block_id"] for item in found} == {block["id"]}
+
+
 # --- Labels ----------------------------------------------------------------------
 
 

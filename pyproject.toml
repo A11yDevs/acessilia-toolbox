@@ -34,7 +34,7 @@ dependencies = [
     # GitHub Release; the #sha256 fragment makes pip verify the download even
     # without the lock file. To move to a new release, follow
     # docs/dev-workflow.md, section 6 "Updating docstruct".
-    "acessilia-docstruct @ https://github.com/A11yDevs/acessilia/releases/download/docstruct-v0.6.4/acessilia_docstruct-0.6.4-py3-none-any.whl#sha256=4ad1a6acb2b7d11bbe7018b7109573550bf6e518824b028dd1b90e90578837e4",
+    "acessilia-docstruct @ https://github.com/A11yDevs/acessilia/releases/download/docstruct-v0.6.5/acessilia_docstruct-0.6.5-py3-none-any.whl#sha256=5cf3d790719bad5c7d6da73ce64f9dd40ffdd074a2f15c2e95e17787db856985",
 ]
 
 [project.optional-dependencies]

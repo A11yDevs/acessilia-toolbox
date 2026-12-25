@@ -66,6 +66,24 @@ Version 2 validates the document as the TXT and HTML export does, builds the AST
 PDF/UA, can show as text only the formulas LaTeX refuses, in one request of up to 600 s.
 The providers and their configuration do not change ([canonical-render.md](canonical-render.md)).
 
+## Docstruct 0.6.5
+
+The pinned `acessilia-docstruct` moves from 0.6.4 to 0.6.5. A canonical document with a
+table of uneven rows, or with a code block without indentation, is now exported, and the
+receipt names the finding under `warnings`. 0.6.4 refused the whole document. In TXT, a
+table header that labels no complete row now has its own lines; part of its text could be
+lost before. No contract, schema or composition revision changes.
+
+**Update the Core first.** The Core in use must already be running 0.3.78 or newer
+(A11yDevs/acessilia#1290). An older one refuses the canonical document, the exports, the
+fusion candidates and the text normalization of this release. It should also have
+A11yDevs/acessilia#1297, which shows the warning to a user who gave no e-mail.
+
+The order of deployment, the rollback and the separation between cache and retained
+results are the ones described below for 0.6.4, with these versions: the Toolbox can
+return to 0.6.4 while the Core stays, and the Core must not go below 0.3.78 while this
+Toolbox is running or while a job retains a fusion candidate made under 0.6.5.
+
 ## Docstruct 0.6.4
 
 The pinned `acessilia-docstruct` moves from 0.6.3 to 0.6.4. Results cached by
