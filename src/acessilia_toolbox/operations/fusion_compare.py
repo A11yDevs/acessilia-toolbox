@@ -68,6 +68,7 @@ insertions, or ``should_judge=false`` with a reason.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -77,7 +78,7 @@ from typing import Annotated, Any, Literal, Self, cast
 from docstruct.fusion.noise import is_legitimate_text
 from docstruct.fusion.page_select import page_norm
 from docstruct.fusion.page_select import ratio as page_ratio
-from docstruct.fusion.similarity import Box, is_duplicate, ordered_box, pair_block
+from docstruct.fusion.similarity import Box, iou, is_duplicate, ordered_box, pair_block
 from docstruct.fusion.skeleton import skeleton_reading_order
 from docstruct.geometry import OrientedBox
 from docstruct.tables.ast import analyze_table_complexity
@@ -103,7 +104,7 @@ DOCSTRUCT_VERSION = version("acessilia-docstruct")
 #: The pinned Docstruct release the published algorithms come from. A runtime
 #: outside the pin is a provider-unavailable condition, not a bad request.
 DOCSTRUCT_PIN = "0.6.5"
-PROVIDER_VERSION = "1.1.0"
+PROVIDER_VERSION = "1.1.1"
 COMPOSITION: Literal["fusion-compare/1.0.0"] = "fusion-compare/1.0.0"
 
 CONTRACT: Literal["fusion-compare@1"] = "fusion-compare@1"
@@ -885,6 +886,13 @@ def _run_table_select(request: FusionCompareRequest, params: StrategyParams) -> 
 def _run_rescue_omitted(
     request: FusionCompareRequest, params: StrategyParams
 ) -> RescueOmittedResult:
+    """Return eligible secondary-only text insertions in donor reading order.
+
+    Repeated normalized text is suppressed when its normalized boxes overlap
+    at least ``params.min_iou``. If page size is unavailable, identical valid
+    boxes with the same known coordinate origin are also duplicates. Donors
+    without usable geometry are preserved, including adjacent repetitions.
+    """
     pages: list[RescuePageResult] = []
     for page in request.pages:
         current = page.primary_elements
@@ -894,6 +902,7 @@ def _run_rescue_omitted(
         matches = _match_positions(donors, page.secondary_size, current, page.primary_size, params)
 
         insertions: list[RescueInsertion] = []
+        scheduled: dict[str, list[tuple[Box | None, BoundingBox | None]]] = {}
         #: index in ``current`` after which the next insertion goes (-1: page start)
         anchor = -1
         for index, donor in enumerate(donors):
@@ -903,6 +912,62 @@ def _run_rescue_omitted(
                 continue
             if not _omitted(donor, page_text, parent_types, params):
                 continue
+
+            text = " ".join((donor.text or "").casefold().split())
+            original_box = donor.bbox
+            valid_original_box = False
+            if original_box is not None and original_box.coord_origin in (
+                "TOPLEFT",
+                "BOTTOMLEFT",
+            ):
+                left, top, right, bottom = OrientedBox(
+                    original_box.left,
+                    original_box.top,
+                    original_box.right,
+                    original_box.bottom,
+                    original_box.coord_origin,
+                ).top_down()
+                valid_original_box = left < right and top < bottom
+
+            # A normalized box is evidence for deduplication only when its
+            # original geometry is valid in its declared coordinate system.
+            box = (
+                _normalised_box(original_box, page.secondary_size)
+                if valid_original_box
+                else None
+            )
+            previous = scheduled.get(text, [])
+
+            duplicate = any(
+                (
+                    box is not None
+                    and previous_box is not None
+                    and (
+                        (overlap := iou(box, previous_box)) >= params.min_iou
+                        or math.isclose(
+                            overlap,
+                            params.min_iou,
+                            rel_tol=0.0,
+                            abs_tol=1e-15,
+                        )
+                    )
+                )
+                or (
+                    page.secondary_size is None
+                    and valid_original_box
+                    and previous_original_box is not None
+                    and previous_original_box == original_box
+                )
+                for previous_box, previous_original_box in previous
+            )
+
+            if duplicate:
+                continue
+
+            scheduled.setdefault(text, []).append(
+                (box, original_box if valid_original_box else None)
+            )
+
             insertions.append(
                 RescueInsertion(
                     after_primary_id=current[anchor].id if anchor >= 0 else None,

@@ -955,6 +955,381 @@ def test_rescue_omitted_finds_secondary_only_text_and_anchors_it():
     }
 
 
+def test_rescue_omitted_skips_duplicate_blocks():
+    text = "A legitimate paragraph restored from the document."
+
+    req = request_for(
+        "rescue_omitted",
+        [
+            page(
+                1,
+                primary=[],
+                secondary=[
+                    element("d1", text, bbox=box(10, 10, 50, 20)),
+                    element("d2", text, bbox=box(10, 10, 50, 20)),
+                ],
+                primary_size=STANDARD_SIZE,
+                secondary_size=STANDARD_SIZE,
+            )
+        ],
+    )
+
+    result = execute(payload(req)).document
+    insertions = result["pages"][0]["insertions"]
+
+    assert len(insertions) == 1
+    assert insertions[0]["source_element_id"] == "d1"
+
+
+@pytest.mark.parametrize(
+    ("coord_origin", "valid_bbox", "inverted_bbox"),
+    [
+        ("TOPLEFT", (10, 20, 30, 40), (10, 40, 30, 20)),
+        # BOTTOMLEFT y grows upward: these coordinates normalize to the same
+        # top-left page rectangle as the TOPLEFT pair above.
+        ("BOTTOMLEFT", (10, 80, 30, 60), (10, 60, 30, 80)),
+    ],
+)
+def test_rescue_omitted_preserves_inverted_box_matching_valid_box_with_page_size(
+    coord_origin, valid_bbox, inverted_bbox
+):
+    text = "A legitimate paragraph restored from the document."
+
+    def oriented_box(coordinates):
+        left, top, right, bottom = coordinates
+        return {
+            "left": left,
+            "top": top,
+            "right": right,
+            "bottom": bottom,
+            "coord_origin": coord_origin,
+        }
+
+    req = request_for(
+        "rescue_omitted",
+        [
+            page(
+                1,
+                primary=[],
+                secondary=[
+                    element("valid", text, bbox=oriented_box(valid_bbox)),
+                    element("inverted", text, bbox=oriented_box(inverted_bbox)),
+                ],
+                primary_size=STANDARD_SIZE,
+                secondary_size=STANDARD_SIZE,
+            )
+        ],
+    )
+
+    insertions = execute(payload(req)).document["pages"][0]["insertions"]
+
+    assert len(insertions) == 2
+    assert [item["source_element_id"] for item in insertions] == ["valid", "inverted"]
+
+
+@pytest.mark.parametrize(
+    ("second_right", "expected_ids"),
+    [
+        (13, ["d1", "d2"]),  # IoU 3/11, below 0.3 beyond rounding error.
+        (12, ["d1"]),  # Exact IoU 0.3 normalizes just below; inclusive threshold deduplicates.
+        (10, ["d1"]),  # IoU 3/8, above 0.3 must still be deduplicated.
+    ],
+    ids=[
+        "below-threshold-preserves",
+        "exact-threshold-deduplicates",
+        "above-threshold-deduplicates",
+    ],
+)
+def test_rescue_omitted_iou_threshold_is_inclusive_after_normalization(
+    second_right, expected_ids
+):
+    text = "A legitimate paragraph restored from the document."
+    req = request_for(
+        "rescue_omitted",
+        [
+            page(
+                1,
+                primary=[],
+                secondary=[
+                    element("d1", text, bbox=box(2, 0, 5, 10)),
+                    element("d2", text, bbox=box(2, 0, second_right, 10)),
+                ],
+                primary_size=size(15.0, 10.0),
+                secondary_size=size(15.0, 10.0),
+            )
+        ],
+    )
+
+    insertions = execute(payload(req)).document["pages"][0]["insertions"]
+
+    assert len(insertions) == len(expected_ids)
+    assert [item["source_element_id"] for item in insertions] == expected_ids
+
+
+def test_rescue_omitted_preserves_repeated_text_in_different_regions():
+    text = "A legitimate paragraph restored from the document."
+
+    req = request_for(
+        "rescue_omitted",
+        [
+            page(
+                1,
+                primary=[],
+                secondary=[
+                    element("d1", text, bbox=box(10, 10, 50, 20)),
+                    element("d2", text, bbox=box(10, 70, 50, 80)),
+                ],
+                primary_size=STANDARD_SIZE,
+                secondary_size=STANDARD_SIZE,
+            )
+        ],
+    )
+
+    result = execute(payload(req)).document
+    insertions = result["pages"][0]["insertions"]
+
+    assert len(insertions) == 2
+    assert [item["source_element_id"] for item in insertions] == ["d1", "d2"]
+
+def test_rescue_omitted_normalizes_duplicate_text():
+    req = request_for(
+        "rescue_omitted",
+        [
+            page(
+                1,
+                primary=[],
+                secondary=[
+                    element(
+                        "d1",
+                        "A legitimate paragraph.",
+                        bbox=box(10, 10, 50, 20),
+                    ),
+                    element(
+                        "d2",
+                        "A LEGITIMATE   PARAGRAPH.",
+                        bbox=box(10, 10, 50, 20),
+                    ),
+                ],
+                primary_size=STANDARD_SIZE,
+                secondary_size=STANDARD_SIZE,
+            )
+        ],
+    )
+
+    result = execute(payload(req)).document
+    insertions = result["pages"][0]["insertions"]
+
+    assert len(insertions) == 1
+
+
+@pytest.mark.parametrize("secondary_size", [None])
+def test_rescue_omitted_deduplicates_identical_boxes_without_secondary_size(secondary_size):
+    text = "A legitimate paragraph restored from the document."
+    req = request_for("rescue_omitted", [page(1, [], [
+        element("d1", text, bbox=box(1, 1, 10, 10)),
+        element("d2", text, bbox=box(1, 1, 10, 10)),
+    ], secondary_size=secondary_size)])
+    insertions = execute(payload(req)).document["pages"][0]["insertions"]
+    assert [item["source_element_id"] for item in insertions] == ["d1"]
+
+
+def test_rescue_omitted_preserves_distinct_boxes_without_secondary_size():
+    text = "A legitimate paragraph restored from the document."
+    req = request_for("rescue_omitted", [page(1, [], [
+        element("d1", text, bbox=box(1, 1, 10, 10)),
+        element("d2", text, bbox=box(20, 20, 30, 30)),
+    ])])
+    insertions = execute(payload(req)).document["pages"][0]["insertions"]
+    assert [item["source_element_id"] for item in insertions] == ["d1", "d2"]
+
+
+def test_rescue_omitted_preserves_same_coordinates_with_different_origins():
+    text = "A legitimate paragraph restored from the document."
+    other_origin = {**box(1, 1, 10, 10), "coord_origin": "BOTTOMLEFT"}
+    req = request_for("rescue_omitted", [page(1, [], [
+        element("d1", text, bbox=box(1, 1, 10, 10)),
+        element("d2", text, bbox=other_origin),
+    ])])
+    insertions = execute(payload(req)).document["pages"][0]["insertions"]
+    assert [item["source_element_id"] for item in insertions] == ["d1", "d2"]
+
+
+def test_rescue_omitted_deduplicates_identical_valid_bottomleft_boxes_without_size():
+    text = "A legitimate paragraph restored from the document."
+    bbox_value = {"left": 1, "top": 10, "right": 10, "bottom": 1, "coord_origin": "BOTTOMLEFT"}
+    req = request_for("rescue_omitted", [page(1, [], [
+        element("d1", text, bbox=bbox_value), element("d2", text, bbox=bbox_value.copy()),
+    ])])
+    insertions = execute(payload(req)).document["pages"][0]["insertions"]
+    assert [item["source_element_id"] for item in insertions] == ["d1"]
+
+
+def test_rescue_omitted_preserves_inverted_bottomleft_boxes_without_size():
+    text = "A legitimate paragraph restored from the document."
+    bbox_value = {"left": 1, "top": 1, "right": 10, "bottom": 10, "coord_origin": "BOTTOMLEFT"}
+    req = request_for("rescue_omitted", [page(1, [], [
+        element("d1", text, bbox=bbox_value), element("d2", text, bbox=bbox_value.copy()),
+    ])])
+    insertions = execute(payload(req)).document["pages"][0]["insertions"]
+    assert [item["source_element_id"] for item in insertions] == ["d1", "d2"]
+
+
+@pytest.mark.parametrize("bbox_value", [
+    {"left": 1, "top": 1, "right": 1, "bottom": 10, "coord_origin": "BOTTOMLEFT"},
+    {"left": 1, "top": 10, "right": 10, "bottom": 10, "coord_origin": "BOTTOMLEFT"},
+])
+def test_rescue_omitted_preserves_zero_area_boxes_without_size(bbox_value):
+    text = "A legitimate paragraph restored from the document."
+    req = request_for("rescue_omitted", [page(1, [], [
+        element("d1", text, bbox=bbox_value), element("d2", text, bbox=bbox_value.copy()),
+    ])])
+    insertions = execute(payload(req)).document["pages"][0]["insertions"]
+    assert [item["source_element_id"] for item in insertions] == ["d1", "d2"]
+
+
+@pytest.mark.parametrize("bbox_value", [
+    {"left": 1, "top": 1, "right": 10, "bottom": 10, "coord_origin": "UNKNOWN"},
+    {"left": 1, "top": 1, "right": 1, "bottom": 10, "coord_origin": "TOPLEFT"},
+])
+def test_rescue_omitted_preserves_unknown_or_degenerate_boxes_without_size(bbox_value):
+    text = "A legitimate paragraph restored from the document."
+    req = request_for("rescue_omitted", [page(1, [], [
+        element("d1", text, bbox=bbox_value), element("d2", text, bbox=bbox_value),
+    ])])
+    insertions = execute(payload(req)).document["pages"][0]["insertions"]
+    assert [item["source_element_id"] for item in insertions] == ["d1", "d2"]
+
+
+def test_rescue_omitted_preserves_repetition_when_only_one_block_has_bbox():
+    text = "A legitimate paragraph restored from the document."
+    req = request_for("rescue_omitted", [page(1, [], [
+        element("d1", text, bbox=box(1, 1, 10, 10)), element("d2", text),
+    ])])
+    insertions = execute(payload(req)).document["pages"][0]["insertions"]
+    assert [item["source_element_id"] for item in insertions] == ["d1", "d2"]
+
+def test_rescue_omitted_preserves_two_adjacent_unboxed_duplicates():
+    text = "A legitimate paragraph restored from the document."
+
+    req = request_for(
+        "rescue_omitted",
+        [
+            page(
+                1,
+                primary=[],
+                secondary=[
+                    element("d1", text),
+                    element("d2", text),
+                ],
+            )
+        ],
+    )
+
+    result = execute(payload(req)).document
+    insertions = result["pages"][0]["insertions"]
+
+    assert [item["source_element_id"] for item in insertions] == ["d1", "d2"]
+
+
+def test_rescue_omitted_preserves_three_adjacent_unboxed_duplicates():
+    text = "A legitimate paragraph restored from the document."
+    req = request_for(
+        "rescue_omitted",
+        [
+            page(
+                1,
+                primary=[],
+                secondary=[
+                    element("d1", text),
+                    element("d2", text),
+                    element("d3", text),
+                ],
+            )
+        ],
+    )
+
+    result = execute(payload(req)).document
+    insertions = result["pages"][0]["insertions"]
+
+    assert [item["source_element_id"] for item in insertions] == ["d1", "d2", "d3"]
+
+
+def test_rescue_omitted_keeps_nonadjacent_unboxed_repeated_text():
+    text = "A legitimate paragraph restored from the document."
+    req = request_for(
+        "rescue_omitted",
+        [
+            page(
+                1,
+                primary=[],
+                secondary=[
+                    element("d1", text),
+                    element("d2", "A different legitimate paragraph in between."),
+                    element("d3", text),
+                ],
+            )
+        ],
+    )
+
+    result = execute(payload(req)).document
+    insertions = result["pages"][0]["insertions"]
+
+    assert len(insertions) == 3
+    assert [item["source_element_id"] for item in insertions] == ["d1", "d2", "d3"]
+
+
+@pytest.mark.parametrize(
+    ("page_text", "expected_insertions"),
+    [("page text abcdefg continues", 0), ("page text xxabcdefgyy continues", 1)],
+    ids=["isolated-word-is-contained", "substring-of-larger-word-is-not-contained"],
+)
+def test_rescue_omitted_matches_short_text_as_whole_word(page_text, expected_insertions):
+    req = request_for(
+        "rescue_omitted",
+        [
+            page(
+                1,
+                primary=[element("p1", page_text)],
+                secondary=[element("d1", "abcdefg")],
+            )
+        ],
+    )
+
+    result = execute(payload(req)).document
+
+    assert len(result["pages"][0]["insertions"]) == expected_insertions
+
+
+def test_rescue_omitted_deduplicates_independently_per_page_deterministically():
+    text = "A legitimate paragraph restored from the document."
+    req = request_for(
+        "rescue_omitted",
+        [
+            page(
+                page_number,
+                primary=[],
+                secondary=[
+                    element(f"d{page_number}a", text, bbox=box(10, 10, 50, 20)),
+                    element(f"d{page_number}b", text, bbox=box(10, 10, 50, 20)),
+                ],
+                primary_size=STANDARD_SIZE,
+                secondary_size=STANDARD_SIZE,
+            )
+            for page_number in (1, 2)
+        ],
+    )
+
+    first = execute(payload(req)).document
+    second = execute(payload(req)).document
+
+    assert first == second
+    assert [result_page["page_number"] for result_page in first["pages"]] == [1, 2]
+    assert [
+        [item["source_element_id"] for item in result_page["insertions"]]
+        for result_page in first["pages"]
+    ] == [["d1a"], ["d2a"]]
+    jsonschema.validate(first, _result_schema())
+
 def test_rescue_omitted_skips_short_noise_contained_and_non_rescuable_text():
     req = request_for(
         "rescue_omitted",
@@ -1134,7 +1509,7 @@ def test_binding_echoes_the_input_digest_and_reports_the_composition_versions():
     assert binding["versions"] == {
         "composition": COMPOSITION,
         "docstruct": importlib.metadata.version("acessilia-docstruct"),
-        "provider": "1.1.0",
+        "provider": "1.1.1",
         "strategy": "default/1",
     }
     assert binding["request_fingerprint"].startswith("sha256:")
@@ -1228,7 +1603,7 @@ def test_empty_ids_are_rejected_everywhere_the_id_fragment_applies():
         versions=ops.FusionVersions(
             composition=COMPOSITION,
             docstruct="0.6.5",
-            provider="1.1.0",
+            provider="1.1.1",
             strategy="default/1",
         ),
     )
@@ -1836,7 +2211,7 @@ def test_provider_version_is_consistent_across_deploy_variants_and_contract():
     base = yaml.safe_load((ROOT / "providers-config.yaml").read_text())
     base_entry = next(p for p in base["providers"] if p["id"] == "docstruct-fusion")
     assert "document.fusion.compare" in base_entry["capabilities"]
-    assert base_entry["version"] == "1.1.0"
+    assert base_entry["version"] == "1.1.1"
 
     for variant in (
         "deploy/providers-config.default.yaml",
@@ -1858,7 +2233,7 @@ def test_provider_version_is_consistent_across_deploy_variants_and_contract():
 
 def test_reported_versions_carry_both_compositions_and_the_strategy_revision():
     reported = DocstructFusionProvider(descriptor()).reported_versions()
-    assert reported["provider"] == "1.1.0"
+    assert reported["provider"] == "1.1.1"
     assert reported["composition"]
     assert reported["fusion_compare_composition"] == COMPOSITION
     assert reported["fusion_compare_strategy"] == "default/1"
