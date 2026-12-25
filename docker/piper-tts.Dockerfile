@@ -16,7 +16,8 @@ RUN pip install --no-cache-dir \
     "fastapi>=0.115" \
     "uvicorn>=0.30" \
     "python-multipart>=0.0.9" \
-    "piper-tts>=1.2.0" && \
+    "piper-tts==1.9.2" \
+    "lameenc==1.9.0" && \
     pip cache purge
 
 # Create models directory, download default pt-BR model, and set non-root user

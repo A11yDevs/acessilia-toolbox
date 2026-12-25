@@ -57,7 +57,9 @@ def build(
     schemas_dir: Path = SCHEMAS_DIR,
 ) -> dict[str, Any]:
     # The contract never publishes versions that disagree (#190).
-    capabilities, providers = load_catalogue(capabilities_dir, providers_config)
+    capabilities, providers = load_catalogue(
+        capabilities_dir, providers_config, include_disabled=True
+    )
     manifests = sorted(capabilities.manifests(), key=lambda m: (m.id, m.version))
     selected = {(manifest.id, manifest.version) for manifest in manifests}
     routes = [

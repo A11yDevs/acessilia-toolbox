@@ -1,6 +1,7 @@
 """HTTP adapter for the out-of-process Piper neural TTS sidecar.
 
-Calls the piper-tts sidecar container to synthesize plain text into WAV audio.
+Calls the piper-tts sidecar container to synthesize plain text into MP3 (the
+default) or WAV audio.
 Keeps the Toolbox model-free (Principle 4 of the Constitution).
 """
 
@@ -8,6 +9,7 @@ from __future__ import annotations
 
 import io
 import logging
+import math
 import wave
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -36,6 +38,10 @@ VERSION_PATH = "/version"
 
 DEFAULT_PIPER_VOICE = "pt_BR-faber-medium"
 DEFAULT_PIPER_LANGUAGE = "pt-BR"
+DEFAULT_AUDIO_FORMAT = "mp3"
+#: ``format`` parameter -> media type the sidecar must answer with.
+AUDIO_FORMATS: dict[str, str] = {"mp3": "audio/mpeg", "wav": "audio/wav"}
+DURATION_HEADER = "X-Audio-Duration-Seconds"
 
 
 def _compute_wav_duration(payload: bytes) -> float | None:
@@ -49,6 +55,15 @@ def _compute_wav_duration(payload: bytes) -> float | None:
     except Exception:
         pass
     return None
+
+
+def _header_duration(response: httpx.Response) -> float | None:
+    """The duration the sidecar measured on the PCM audio, when it reports one."""
+    try:
+        seconds = float(response.headers.get(DURATION_HEADER, ""))
+    except ValueError:
+        return None
+    return seconds if math.isfinite(seconds) and seconds >= 0 else None
 
 
 def _canonical_piper_components(raw: Mapping[str, str]) -> dict[str, str]:
@@ -107,6 +122,9 @@ class PiperTtsProvider:
                 or config.get("default_language")
                 or DEFAULT_PIPER_LANGUAGE
             ),
+            "format": str(
+                params.get("format") or config.get("default_format") or DEFAULT_AUDIO_FORMAT
+            ),
         }
         for opt_key in ("speaker_id", "length_scale", "noise_scale", "noise_w"):
             if opt_key in params and params[opt_key] is not None:
@@ -132,6 +150,13 @@ class PiperTtsProvider:
         options = self.effective_options(params)
         voice = str(options["voice"])
         language = str(options["language"])
+        audio_format = str(options["format"])
+        audio_media_type = AUDIO_FORMATS.get(audio_format)
+        if audio_media_type is None:
+            raise InvalidInputError(
+                f"format must be one of {sorted(AUDIO_FORMATS)}, got {audio_format!r}",
+                capability=capability_id,
+            )
 
         try:
             text = payload.decode("utf-8")
@@ -149,28 +174,29 @@ class PiperTtsProvider:
         form_data: dict[str, Any] = {
             "text": clean_text,
             "voice": voice,
+            "format": audio_format,
         }
         for opt_key in ("speaker_id", "length_scale", "noise_scale", "noise_w"):
             if opt_key in options:
                 form_data[opt_key] = str(options[opt_key])
 
         with self._client() as client:
-            wav_bytes, synthesis_versions = self._synthesize(client, form_data)
+            audio, duration_seconds, synthesis_versions = self._synthesize(
+                client, form_data, audio_media_type
+            )
             live_versions = synthesis_versions or self._fetch_server_versions(client)
 
         completed_at = datetime.now(UTC)
         duration_ms = round((perf_counter() - started_clock) * 1000)
-        duration_seconds = _compute_wav_duration(wav_bytes)
         canonical_components = (
             _canonical_piper_components(live_versions) if live_versions else {}
         )
         toolchain = dict(live_versions) if live_versions else {"version": self.descriptor.version}
 
         document: dict[str, Any] = {
-            "artifact_id": fingerprint_bytes(wav_bytes),
-            "media_type": "audio/wav",
-            "size_bytes": len(wav_bytes),
-            "duration_seconds": duration_seconds,
+            "artifact_id": fingerprint_bytes(audio),
+            "media_type": audio_media_type,
+            "size_bytes": len(audio),
             "voice": voice,
             "language": language,
             "toolchain": {
@@ -179,11 +205,14 @@ class PiperTtsProvider:
             },
         }
 
+        if duration_seconds is not None:
+            document["duration_seconds"] = duration_seconds
+
         stem = Path(filename).stem or "audio"
         binary_output = BinaryOutput(
-            payload=wav_bytes,
-            media_type="audio/wav",
-            filename=f"{stem}.wav",
+            payload=audio,
+            media_type=audio_media_type,
+            filename=f"{stem}.{audio_format}",
         )
 
         reported_version = (
@@ -207,8 +236,8 @@ class PiperTtsProvider:
         )
 
     def _synthesize(
-        self, client: httpx.Client, data: dict[str, Any]
-    ) -> tuple[bytes, dict[str, str] | None]:
+        self, client: httpx.Client, data: dict[str, Any], media_type: str
+    ) -> tuple[bytes, float | None, dict[str, str] | None]:
         try:
             response = client.post(SYNTHESIZE_PATH, data=data)
         except httpx.TimeoutException as exc:
@@ -241,6 +270,17 @@ class PiperTtsProvider:
                 provider=self.descriptor.id,
             )
 
+        # A sidecar older than the ``format`` field ignores it and answers WAV:
+        # storing that as MP3, or caching it under the MP3 key, would outlive the
+        # mismatch.
+        returned = response.headers.get("content-type", "").split(";")[0].strip().lower()
+        if returned != media_type:
+            raise ProviderExecutionError(
+                f"piper-tts returned {returned or 'no media type'}, expected {media_type}; "
+                "update the piper-tts sidecar",
+                provider=self.descriptor.id,
+            )
+
         piper_v = (response.headers.get("X-Piper-Version") or "").strip()
         piper_eng = (response.headers.get("X-Piper-Engine") or "").strip()
         synthesis_versions: dict[str, str] | None = None
@@ -250,7 +290,12 @@ class PiperTtsProvider:
                 synthesis_versions["engine"] = piper_eng
             self._version_cache = dict(synthesis_versions)
 
-        return response.content, synthesis_versions
+        duration = (
+            _compute_wav_duration(response.content)
+            if media_type == AUDIO_FORMATS["wav"]
+            else _header_duration(response)
+        )
+        return response.content, duration, synthesis_versions
 
     def _fetch_server_versions(self, client: httpx.Client) -> dict[str, str] | None:
         """Query /version directly without reusing stale cached metadata."""

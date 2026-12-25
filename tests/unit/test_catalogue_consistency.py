@@ -72,7 +72,7 @@ def providers() -> ProviderRegistry:
             "VALKEY_URL",
         ):
             patch.setenv(name, f"http://{name.lower()}")
-        return ProviderRegistry.from_file(PROVIDERS_CONFIG)
+        return ProviderRegistry.from_file(PROVIDERS_CONFIG, include_disabled=True)
 
 
 def test_every_capability_has_at_least_one_provider(

@@ -33,6 +33,17 @@ upload response reads them from the metadata route instead, or uses `store`.
 The Acessilia SDK's `upload` reads only `artifact_id` and works with both
 versions.
 
+## `audio.synthesize@1`: Piper is the primary provider
+
+- `piper-tts` now answers `audio/mpeg` by default. Send `format: "wav"` for the former
+  output. The Toolbox and the `piper-tts` sidecar must be updated together: with an older
+  sidecar the call fails instead of storing WAV as MP3.
+- `edge-tts` sends the text of the document to Microsoft and is off by default. A
+  deployment serves it with `TOOLBOX_EDGE_TTS_ENABLED=true`; otherwise it is absent from
+  `/v1/providers` and a request for it fails with `provider_not_found`.
+
+See [audio-synthesize.md](audio-synthesize.md).
+
 ## `document.export.canonical@1`
 
 New capability, provider `docstruct-export` 1.0.0: validates a canonical document
