@@ -33,6 +33,17 @@ upload response reads them from the metadata route instead, or uses `store`.
 The Acessilia SDK's `upload` reads only `artifact_id` and works with both
 versions.
 
+## `audio.synthesize@1`: Piper is the primary provider
+
+- `piper-tts` now answers `audio/mpeg` by default. Send `format: "wav"` for the former
+  output. The Toolbox and the `piper-tts` sidecar must be updated together: with an older
+  sidecar the call fails instead of storing WAV as MP3.
+- `edge-tts` sends the text of the document to Microsoft and is off by default. A
+  deployment serves it with `TOOLBOX_EDGE_TTS_ENABLED=true`; otherwise it is absent from
+  `/v1/providers` and a request for it fails with `provider_not_found`.
+
+See [audio-synthesize.md](audio-synthesize.md).
+
 ## `document.export.canonical@1`
 
 New capability, provider `docstruct-export` 1.0.0: validates a canonical document
@@ -71,6 +82,15 @@ longer adds "Table 1:" before it, so a caller of version 1 that sends a caption 
 number and wants one must write it in the caption. In the structure tree the caption is now
 a `Caption` element of its table; it was tagged as a column header
 ([pdf-ua-export.md](pdf-ua-export.md#table-captions)).
+
+## Code listings read by Docling keep their lines
+
+`document.structure.extract` with Docling returned each code listing as one line. For a PDF
+with a text layer, the listing now has the lines, the indentation and the blank lines of the
+page, when the PDF has the same characters as Docling's text (whitespace, line-end hyphens
+and Docling's own replacements aside). In every other case, a scanned page for one, the text
+stays as Docling gave it. The recorded options gain `code_lines`, so earlier cached
+extractions are not reused.
 
 ## Docstruct 0.6.5
 
