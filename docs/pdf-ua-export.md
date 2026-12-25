@@ -106,10 +106,13 @@ to number its sections can opt in through the AST metadata, with
 
 ### Table captions
 
-A table's caption is printed above it as written. The template turns LaTeX's own label off
-(`labelformat=empty`), because the text already carries the document's number: "Tabela 1 -
-Chuva" would otherwise read "Tabela 1: Tabela 1 - Chuva". Pandoc prints the caption's
-blocks, not its short form.
+A table's caption is printed above it as written. The template adds no LaTeX label, because
+the text already carries the document's number: "Tabela 1 - Chuva" would otherwise read
+"Tabela 1: Tabela 1 - Chuva". Pandoc prints the caption's blocks, not its short form.
+
+In the structure tree the caption is a `Caption` element, the first child of its `Table`,
+before the header row. LaTeX's longtable sets it as a row of the table, which is tagged as a
+column header; veraPDF accepts that file, so the image's smoke check looks for the `Caption`.
 
 ### Long code lines
 
