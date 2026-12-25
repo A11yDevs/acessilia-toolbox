@@ -31,8 +31,11 @@ fail the build rather than skipping the guard.
 With ``--caption=TEXT`` (table-smoke.json), the raw text must have TEXT as a whole
 line: the table's caption is printed, without a number that LaTeX added to it.
 
+With ``--contains=TEXT`` (the default smoke), TEXT must be in the raw text: the end of
+a code line wider than the page, which the page edge would cut.
+
 Usage: ``smoke_check.py PDF [--require-double-struck] [--require-lists] [--caption=TEXT]
-[EXPECTED_ALT ...]``.
+[--contains=TEXT] [EXPECTED_ALT ...]``.
 """
 
 import re
@@ -244,19 +247,31 @@ def caption_errors(text: str, captions: list[str]) -> list[str]:
     return [f"table caption is not a line of its own: {c!r}" for c in captions if c not in lines]
 
 
-def raw_text_errors(path: Path, captions: list[str] | None = None) -> list[str]:
+def missing_text_errors(text: str, wanted: list[str]) -> list[str]:
+    """Each wanted text that the raw text does not have."""
+    return [f"not in the text layer: {each!r}" for each in wanted if each not in text]
+
+
+def raw_text_errors(
+    path: Path, captions: list[str] | None = None, wanted: list[str] | None = None
+) -> list[str]:
     """Fail closed if the raw extractor is absent, fails or emits invalid UTF-8."""
     result = subprocess.run(
         ["pdftotext", "-raw", "-enc", "UTF-8", str(path), "-"],
         check=True, capture_output=True, timeout=60,
     )
     text = result.stdout.decode("utf-8")
-    return text_extraction_errors(text) + caption_errors(text, captions or [])
+    return (
+        text_extraction_errors(text)
+        + caption_errors(text, captions or [])
+        + missing_text_errors(text, wanted or [])
+    )
 
 
 REQUIRE_DOUBLE_STRUCK = "--require-double-struck"
 REQUIRE_LISTS = "--require-lists"
 CAPTION = "--caption="
+CONTAINS = "--contains="
 
 
 if __name__ == "__main__":
@@ -264,10 +279,12 @@ if __name__ == "__main__":
     options = sys.argv[2:]
     require_double_struck = REQUIRE_DOUBLE_STRUCK in options
     require_lists = REQUIRE_LISTS in options
+    wanted = [arg.removeprefix(CONTAINS) for arg in options if arg.startswith(CONTAINS)]
     captions = [arg.removeprefix(CAPTION) for arg in options if arg.startswith(CAPTION)]
     expected_alts = [
         arg for arg in options
-        if arg not in (REQUIRE_DOUBLE_STRUCK, REQUIRE_LISTS) and not arg.startswith(CAPTION)
+        if arg not in (REQUIRE_DOUBLE_STRUCK, REQUIRE_LISTS)
+        and not arg.startswith((CAPTION, CONTAINS))
     ]
     texts = formula_alternate_texts(pdf)
     for expected in expected_alts or [EXPECTED]:
@@ -288,7 +305,7 @@ if __name__ == "__main__":
     errors = list_numbering_errors(
         list_numbering_values(pdf), require_lists=require_lists
     )
-    errors.extend(raw_text_errors(Path(sys.argv[1]), captions))
+    errors.extend(raw_text_errors(Path(sys.argv[1]), captions, wanted))
     if errors:
         sys.exit("\n".join(errors))
     print("smoke: formula alternate text present, math text layer has U+2260 and base letters")

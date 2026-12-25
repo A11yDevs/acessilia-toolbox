@@ -719,3 +719,9 @@ def test_raw_text_guard_does_not_skip_extraction_failures(monkeypatch, tmp_path,
 def test_smoke_check_wants_the_caption_without_an_added_number(text: str, accepted: bool) -> None:
     errors = _smoke_check().caption_errors(text, ["Tabela 1 - Limites"])
     assert (errors == []) is accepted
+
+
+def test_smoke_check_names_the_text_that_the_page_cut() -> None:
+    check = _smoke_check().missing_text_errors
+    assert check("soma(quinta_medida,\nultima_medida)", ["ultima_medida)"]) == []
+    assert check("soma(quinta_medida, ulti", ["ultima_medida)"]) != []

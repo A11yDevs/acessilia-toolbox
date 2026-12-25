@@ -111,6 +111,12 @@ A table's caption is printed above it as written. The template turns LaTeX's own
 Chuva" would otherwise read "Tabela 1: Tabela 1 - Chuva". Pandoc prints the caption's
 blocks, not its short form.
 
+### Long code lines
+
+A code line wider than the page breaks at a space and continues on the next line, indented
+by 2 em; its own indentation and repeated spaces stay. LaTeX would let it run past the page
+edge, where it is cut. A single token wider than the page, a long URL for one, still is.
+
 ## Response
 
 The PDF is never inlined. The executor stores it in the artifact store and the
