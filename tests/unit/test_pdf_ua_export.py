@@ -714,6 +714,7 @@ def test_raw_text_guard_does_not_skip_extraction_failures(monkeypatch, tmp_path,
         ("antes\nTabela 1 - Limites\ndepois", True),
         ("Tabela 1: Tabela 1 - Limites", False),
         ("antes\ndepois", False),
+        ("Tabela 1 - Limites\nTabela 1 - Limites", False),
     ],
 )
 def test_smoke_check_wants_the_caption_without_an_added_number(text: str, accepted: bool) -> None:
@@ -721,25 +722,52 @@ def test_smoke_check_wants_the_caption_without_an_added_number(text: str, accept
     assert (errors == []) is accepted
 
 
-def _table_pdf(first_row: str, table_kids: str) -> bytes:
-    return (
-        f"1 0 obj <</Type /StructElem /S /Table /K [{table_kids}] >> endobj "
-        "2 0 obj <</Type /StructElem /S /Caption /K <</Type /MCR /Pg 9 0 R /MCID 0>> >> endobj "
-        "3 0 obj <</Type /StructElem /S /TR /K 4 0 R >> endobj "
-        f"4 0 obj <</Type /StructElem /S /{first_row} /K <</Type /MCR /MCID 1>> >> endobj"
-    ).encode()
+OUTLINE = """\
+Document
+  Table (block)
+    Caption
+      "Tabela 1 - "
+      Formula "n":
+         /Placement /Inline
+        "n"
+    TR
+      TH:
+         /Scope /Column
+        "Valor"
+    TR
+      TD
+        "10"
+  Table (block)
+    TR
+      TH
+        "Sem legenda"
+  Table (block)
+    Caption
+      "Tabela 2"
+    TR
+      TH
+        "Outro"
+"""
+CAPTIONS = ["Tabela 1 - n", "Tabela 2"]
+
+
+def test_smoke_check_reads_each_caption_in_the_caption_element_of_its_table() -> None:
+    assert _smoke_check().caption_structure_errors(OUTLINE, CAPTIONS) == []
 
 
 @pytest.mark.parametrize(
-    ("first_row", "table_kids", "tables"),
+    ("old", "new"),
     [
-        ("TH", "2 0 R 3 0 R", 1),
-        ("TH", "3 0 R", 0),
-        ("TD", "2 0 R 3 0 R", 0),
-        ("TH", "3 0 R 2 0 R", 0),
+        ('"Tabela 2"', '""'),
+        ('"Tabela 2"', '"Tabela 1"'),
+        ('    Caption\n      "Tabela 2"\n', ""),
+        ('    Caption\n      "Tabela 2"\n', '    TR\n      TH\n        "Tabela 2"\n'),
+        ('    Caption\n      "Tabela 2"\n', '    Caption\n      "Tabela 2"\n' * 2),
+        ('      TH\n        "Outro"', '      TD\n        "Outro"'),
+        ('      "Tabela 2"\n    TR\n', '      "Tabela 2"\n    TBody\n'),
     ],
+    ids=["empty", "wrong-text", "missing", "header-cell", "twice", "no-header", "no-row"],
 )
-def test_smoke_check_wants_the_caption_tagged_before_the_header_row(
-    first_row: str, table_kids: str, tables: int
-) -> None:
-    assert _smoke_check().captioned_tables(_table_pdf(first_row, table_kids)) == tables
+def test_smoke_check_refuses_a_caption_that_is_not_tied_to_its_table(old: str, new: str) -> None:
+    assert OUTLINE.count(old) == 1
+    assert _smoke_check().caption_structure_errors(OUTLINE.replace(old, new), CAPTIONS) != []

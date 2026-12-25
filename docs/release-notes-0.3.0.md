@@ -66,6 +66,12 @@ Version 2 validates the document as the TXT and HTML export does, builds the AST
 PDF/UA, can show as text only the formulas LaTeX refuses, in one request of up to 600 s.
 The providers and their configuration do not change ([canonical-render.md](canonical-render.md)).
 
+**Table captions in PDF/UA, versions 1 and 2.** A caption is printed as received. LaTeX no
+longer adds "Tabela 1:" before it, so a caller of version 1 that sends a caption without a
+number and wants one must write it in the caption. In the structure tree the caption is now
+a `Caption` element of its table; it was tagged as a column header
+([pdf-ua-export.md](pdf-ua-export.md#table-captions)).
+
 ## Docstruct 0.6.6
 
 The pinned `acessilia-docstruct` moves from 0.6.5 to 0.6.6. The caption of a table now
