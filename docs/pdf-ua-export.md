@@ -108,7 +108,7 @@ to number its sections can opt in through the AST metadata, with
 
 A table's caption is printed above it as written. The template adds no LaTeX label, because
 the text already carries the document's number: "Tabela 1 - Chuva" would otherwise read
-"Tabela 1: Tabela 1 - Chuva". Pandoc prints the caption's blocks, not its short form.
+"Table 1: Tabela 1 - Chuva". Pandoc prints the caption's blocks, not its short form.
 
 **The renderer never numbers a table.** This holds for every caller, in versions 1 and 2: a
 caption without a number ("Limites") is printed without one, as in DOCX, TXT and HTML. A

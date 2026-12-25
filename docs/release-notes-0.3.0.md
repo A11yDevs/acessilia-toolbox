@@ -67,7 +67,7 @@ PDF/UA, can show as text only the formulas LaTeX refuses, in one request of up t
 The providers and their configuration do not change ([canonical-render.md](canonical-render.md)).
 
 **Table captions in PDF/UA, versions 1 and 2.** A caption is printed as received. LaTeX no
-longer adds "Tabela 1:" before it, so a caller of version 1 that sends a caption without a
+longer adds "Table 1:" before it, so a caller of version 1 that sends a caption without a
 number and wants one must write it in the caption. In the structure tree the caption is now
 a `Caption` element of its table; it was tagged as a column header
 ([pdf-ua-export.md](pdf-ua-export.md#table-captions)).
