@@ -5,6 +5,8 @@ description: >-
   of the export sidecar. Headings, lists, tables with header rows and math
   (as Office Math) keep their structure. The DOCX is stored as an artifact and
   the result carries its reference, never the bytes.
+  A call must name version 1 to send an AST: without a version it reaches version
+  2. This version stays published throughout 0.3.0.
 
 input:
   schema: artifact/pandoc-ast@1

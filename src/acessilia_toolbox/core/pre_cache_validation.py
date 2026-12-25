@@ -36,14 +36,22 @@ from typing import Any, BinaryIO, cast
 
 from acessilia_toolbox.core.capability import CapabilityManifest
 from acessilia_toolbox.core.dispatch import ProviderDispatch
-from acessilia_toolbox.core.errors import ConfigurationError, ToolboxError
+from acessilia_toolbox.core.errors import (
+    ConfigurationError,
+    OperationCancelledError,
+    ToolboxError,
+)
 from acessilia_toolbox.core.input_memory import (
     check_in_memory_size,
     read_in_memory,
     read_within,
 )
 from acessilia_toolbox.core.loggers import EXECUTOR_LOGGER
-from acessilia_toolbox.core.operations import CancellableOperation, ensure_not_cancelled
+from acessilia_toolbox.core.operations import (
+    CancellableOperation,
+    ensure_not_cancelled,
+    mark_provider_returned,
+)
 from acessilia_toolbox.core.provider import PreCacheValidatingAdapter, ValidatedRequest
 
 LOG = EXECUTOR_LOGGER
@@ -179,6 +187,35 @@ def validate_before_cache(
             provider=provider_id,
         )
     return payload, request
+
+
+def execute_validated(
+    dispatch: ProviderDispatch,
+    request: ValidatedRequest,
+    operation: CancellableOperation | None,
+) -> Any:
+    """Run a validated request, letting an adapter that makes several calls stop early.
+
+    An ``execute_validated`` that declares ``check_cancelled`` receives a function that
+    raises once the operation is cancelled. It must call it only while none of its own
+    calls is running, so the cancellation also proves that the execution is over.
+    """
+    run = cast(PreCacheValidatingAdapter, dispatch.adapter).execute_validated
+    try:
+        declared = inspect.signature(run).parameters
+    except (TypeError, ValueError):
+        return run(request)
+    if "check_cancelled" not in declared:
+        return run(request)
+
+    def check_cancelled() -> None:
+        try:
+            ensure_not_cancelled(operation)
+        except OperationCancelledError:
+            mark_provider_returned(operation)
+            raise
+
+    return cast(Any, run)(request, check_cancelled=check_cancelled)
 
 
 def _log_rejection(

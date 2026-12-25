@@ -15,6 +15,10 @@ Pandoc keeps the document structure that assistive technology relies on:
 headings become Word heading styles, tables keep their header row, and math
 becomes Office Math, which screen readers can read.
 
+> This page describes version 1, which renders an AST. A call without a version
+> reaches [version 2](canonical-render.md), which takes a canonical document and
+> refuses an AST, so name `version=1`. Version 1 stays published throughout 0.3.0.
+
 ## Request
 
 Send the AST as `application/json`:
@@ -22,6 +26,7 @@ Send the AST as `application/json`:
 ``` bash
 curl -H "Authorization: Bearer $TOOLBOX_API_KEY" \
   -F file=@document.ast.json\;type=application/json \
+  -F version=1 \
   -F 'parameters={"lang":"pt-BR"}' \
   http://localhost:8002/v1/capabilities/document.export.docx:execute
 ```

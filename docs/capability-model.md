@@ -657,6 +657,12 @@ an error and a cancellation too. An adapter that waits calls `check()` meanwhile
 which raises once the operation is cancelled. `document.export.canonical@1` uses
 it for its [large requests](canonical-export.md#memory-and-concurrency).
 
+An `execute_validated` that makes several calls to its runtime can declare a
+`check_cancelled` keyword. The executor passes a function that raises once the
+operation is cancelled. The adapter calls it only between its calls, so a
+cancellation raised there also proves that no execution is still running.
+[`document.export.pdf_ua@2`](canonical-render.md#recovery-of-refused-formulas) uses it.
+
 The configuration is refused at startup when a declared capability has a
 configured provider whose adapter registers no validator, or when a cacheable
 capability takes an `artifact/<name>-request@N` input without declaring the

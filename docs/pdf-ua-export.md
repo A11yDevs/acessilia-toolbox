@@ -20,6 +20,10 @@ PDF/UA depends on a fragile combination of the LaTeX kernel, `tagpdf`,
 every consumer on the same, tested toolchain, and keeps several gigabytes of TeX
 out of both the Toolbox image and its consumers.
 
+> This page describes version 1, which renders an AST. A call without a version
+> reaches [version 2](canonical-render.md), which takes a canonical document and
+> refuses an AST, so name `version=1`. Version 1 stays published throughout 0.3.0.
+
 ## Request
 
 Send the AST as `application/json`. Images are expected to be already reduced
@@ -28,6 +32,7 @@ to text alternatives; the renderer reads nothing but the AST.
 ``` bash
 curl -H "Authorization: Bearer $TOOLBOX_API_KEY" \
   -F file=@document.ast.json\;type=application/json \
+  -F version=1 \
   -F 'parameters={"lang":"pt-BR"}' \
   http://localhost:8002/v1/capabilities/document.export.pdf_ua:execute
 ```

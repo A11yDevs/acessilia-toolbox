@@ -3,7 +3,8 @@
 This composition performs no publication or filesystem writes. Its receipt must be
 retained over a trusted channel before artifacts cross another boundary. TXT and
 HTML are published as ``document.export.canonical@1`` by the ``docstruct-export``
-adapter; DOCX and PDF/UA remain internal.
+adapter. DOCX and PDF/UA are published by ``canonical_render``, which shares this
+gate under ``canonical-export@2``.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.metadata import version
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Protocol
 
 import jsonschema
 from docstruct.canonical import sanitize_canonical_document
@@ -122,6 +123,10 @@ class Authorization(OperationalDTO):
     options: AuthorizedOptions
     recovery: Literal["none"]
 
+    @property
+    def lang(self) -> str:
+        return self.options.lang
+
 
 class ExportRequest(OperationalDTO):
     contract: Literal["canonical-export@1"]
@@ -216,7 +221,37 @@ def _strict(document: Any, schema: dict[str, Any]) -> None:
         ) from None
 
 
-def _prepare(request: ExportRequest) -> tuple[dict[str, Any], dict[str, Any]]:
+class GatedAuthorization(Protocol):
+    """What the gate reads of an authorization, in either contract version."""
+
+    @property
+    def profile(self) -> str: ...
+    @property
+    def lang(self) -> str: ...
+    def model_dump(self) -> dict[str, Any]: ...
+
+
+class GatedRequest(Protocol):
+    """What the gate reads of a request, in either contract version."""
+
+    @property
+    def contract(self) -> str: ...
+    @property
+    def representation(self) -> str: ...
+    @property
+    def source(self) -> SourceBinding: ...
+    @property
+    def document(self) -> dict[str, Any]: ...
+    @property
+    def format(self) -> str: ...
+    @property
+    def authorization(self) -> GatedAuthorization: ...
+
+
+def prepare(
+    request: GatedRequest, *, revision: str = REVISION
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Run the gate: the document filtered by its profile, and the evidence so far."""
     if version("acessilia-docstruct") != DOCSTRUCT_VERSION:
         raise CanonicalRendererError("Unsupported Docstruct version.")
     try:
@@ -238,14 +273,14 @@ def _prepare(request: ExportRequest) -> tuple[dict[str, Any], dict[str, Any]]:
     authority = request.authorization
     if request.format != authority.profile:
         raise CanonicalProfileError("Requested format must match the authorized profile.")
-    if authority.options.lang != normalized["language"]:
+    if authority.lang != normalized["language"]:
         raise CanonicalProfileError("Authorized language must match the normalized document.")
     profiled = strip_internal_audit_blocks(normalized, authority.profile)
     if validate_export_profile(authority.profile, profiled):
         raise CanonicalProfileError("Document does not satisfy the authorized profile.")
     normalized_digest = digest(normalized)
     evidence = {
-        "contract": CONTRACT,
+        "contract": request.contract,
         "representation": request.representation,
         "source": request.source.model_dump(),
         "normalized_document": normalized,
@@ -257,7 +292,7 @@ def _prepare(request: ExportRequest) -> tuple[dict[str, Any], dict[str, Any]]:
         "provenance": {
             "owner": "A11yDevs/acessilia-toolbox",
             "toolbox_version": version("acessilia-toolbox"),
-            "composition_revision": REVISION,
+            "composition_revision": revision,
             "docstruct_version": DOCSTRUCT_VERSION,
             "normalization": f"docstruct.canonical.sanitize_canonical_document@{DOCSTRUCT_VERSION}",
             "audit": f"docstruct.validation.audit_canonical_document@{DOCSTRUCT_VERSION}",
@@ -383,7 +418,7 @@ def compose_request(
     check_cancelled: Callable[[], None] | None = None,
 ) -> ExportComposition:
     """``compose`` for a request ``parse_request`` has already accepted."""
-    profiled, evidence = _prepare(request)
+    profiled, evidence = prepare(request)
     if check_cancelled is not None:
         check_cancelled()
     render_input = _render_input(request, profiled, evidence)
@@ -452,7 +487,7 @@ def verify_request_composition(
     if fingerprint_bytes(receipt) != expected_evidence_digest:
         raise CanonicalBindingError("Receipt does not match the retained execution evidence.")
     evidence = decode(receipt, max_bytes=MAX_RECEIPT_BYTES)
-    profiled, expected = _prepare(request)
+    profiled, expected = prepare(request)
     render_input = _render_input(request, profiled, expected)
     if not isinstance(evidence, dict) or set(evidence) != {*expected, "renderer", "artifact"}:
         raise CanonicalBindingError("Receipt has an incompatible envelope.")

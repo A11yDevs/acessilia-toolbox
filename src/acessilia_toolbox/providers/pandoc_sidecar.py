@@ -22,6 +22,7 @@ from acessilia_toolbox.core.errors import (
     ProviderExecutionError,
     ProviderTimeoutError,
     ProviderUnavailableError,
+    RenderRejectedError,
 )
 from acessilia_toolbox.core.fingerprint import fingerprint_bytes
 from acessilia_toolbox.core.normalization.extraction import BinaryOutput, ExtractionResult
@@ -127,7 +128,9 @@ class PandocSidecarProvider:
 
         if response.status_code in (400, 413, 422):
             # The sidecar rejected the document itself: a caller error, not an outage.
-            raise InvalidInputError(
+            # Only 422 says that it understood the document and refused its content.
+            rejection = RenderRejectedError if response.status_code == 422 else InvalidInputError
+            raise rejection(
                 f"{label} renderer rejected the AST: {_detail(response)}",
                 provider=self.descriptor.id,
             )

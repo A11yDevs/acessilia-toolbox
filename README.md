@@ -203,8 +203,8 @@ flowchart TB
 | `media.inspect` | pure-media-inspect (in-process, optional `media` extra) | ✅ |
 | `music.omr` | homr (in-process, local installs only), audiveris (sidecar) | ✅ |
 | `image.page.orient` | rapidocr-orient (sidecar, optional) | ✅ |
-| `document.export.pdf_ua` | pandoc-pdf-ua (sidecar, optional; PDF returned as an artifact) | ✅ |
-| `document.export.docx` | pandoc-docx (same sidecar, optional; DOCX returned as an artifact) | ✅ |
+| `document.export.pdf_ua` | pandoc-pdf-ua (sidecar, optional; PDF returned as an artifact); [v2](docs/canonical-render.md) takes a canonical document | ✅ |
+| `document.export.docx` | pandoc-docx (same sidecar, optional; DOCX returned as an artifact); [v2](docs/canonical-render.md) takes a canonical document | ✅ |
 | [`document.export.canonical@1`](docs/canonical-export.md) | docstruct-export (TXT and HTML from a validated canonical document, in-process Docstruct); returned as artifacts; no Core consumer yet (acessilia#804) | ✅ |
 | `pdf.validate.pdf_ua` | verapdf (sidecar, optional; PDF/UA-1 or PDF/UA-2 profile) | ✅ |
 | `document.ocr.page`, `document.adjudicate.page`, `document.adjudicate.region`, `table.recognize` | qwen3-vl-8b (OpenAI-compatible VLM server, `VLM_SERVE_URL`) | ✅ |

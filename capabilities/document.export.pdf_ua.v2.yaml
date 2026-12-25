@@ -1,0 +1,40 @@
+id: document.export.pdf_ua
+version: 2
+description: >-
+  Validate a complete canonical document and render it as a tagged PDF/UA-1 document
+  with a pinned toolchain. The document is normalized, audited, checked against
+  the Docstruct schema and filtered by the format's profile, and its Pandoc AST
+  is built here; a refused document produces no file. When the
+  renderer refuses a formula, the caller can authorize up to 8 more renders that
+  show as text only the formulas it refuses; the result names them. The file and the
+  receipt that binds it to the source document are stored as artifacts, and the
+  result carries only their references. A Pandoc AST is refused with
+  ``invalid_input``: request version 1 to render one.
+
+input:
+  schema: artifact/canonical-export-request@2
+  media_types:
+    - application/json
+
+output:
+  schema: artifact/canonical-export-result@2
+  media_types:
+    - application/pdf
+  by_reference: true
+
+execution:
+  deterministic: true
+  idempotent: true
+  cacheable: true
+  timeout_hint_seconds: 600
+  pre_cache_validation: true
+
+semantics:
+  requires:
+    - document_structured
+  produces:
+    - accessible_pdf_exported
+
+providers:
+  - id: pandoc-pdf-ua
+    version: "1.0+"

@@ -22,8 +22,8 @@ release removes (issue #N).
 | Vision-language | `document.ocr.page`, `document.adjudicate.page`, `document.adjudicate.region`, `table.recognize` | OpenAI-compatible VLM server (llama.cpp, vLLM) | [implemented] |
 | Chemistry     | `chem.recognize`, `chem.convert`                        | docling-serve VLM (Granite Vision), pure-python mhchem | [implemented] |
 | Accessibility | `accessibility.mark`                                    | pure-python (in-process)                   | [implemented] |
-| PDF/UA        | `document.export.pdf_ua`, `pdf.validate.pdf_ua` (v2: Acessilia PDF/UA-1 supplement; [pdf-ua-validation.md](pdf-ua-validation.md)) | Pandoc + TeX Live, veraPDF (sidecars) | [implemented] |
-| DOCX          | `document.export.docx`                                  | Pandoc (PDF/UA sidecar)                    | [implemented] |
+| PDF/UA        | `document.export.pdf_ua` (v2: from a canonical document, [canonical-render.md](canonical-render.md)), `pdf.validate.pdf_ua` (v2: Acessilia PDF/UA-1 supplement; [pdf-ua-validation.md](pdf-ua-validation.md)) | Pandoc + TeX Live, veraPDF (sidecars) | [implemented] |
+| DOCX          | `document.export.docx` (v2: from a canonical document, [canonical-render.md](canonical-render.md)) | Pandoc (PDF/UA sidecar)                    | [implemented] |
 | Canonical export | [`document.export.canonical@1`](canonical-export.md) (TXT and HTML) | docstruct-export (in-process) | [implemented] |
 | Code          | `code.normalize`                                        | pure-python (in-process)                   | [implemented] |
 | Text          | `text.postprocess`                                      | pure-python (in-process)                   | [implemented] |
@@ -282,7 +282,7 @@ unrotated. See [rapidocr-orient.md](rapidocr-orient.md).
 ## PDF/UA export
 
 ``` text
-document.export.pdf_ua : Pandoc JSON AST -> tagged PDF/UA-1, stored as an artifact
+document.export.pdf_ua@1 : Pandoc JSON AST -> tagged PDF/UA-1, stored as an artifact
 ```
 
 A single provider, `pandoc-pdf-ua`, calls the `pdf-ua-render` sidecar
@@ -294,7 +294,7 @@ reference, so the capability needs an artifact store. See
 ## DOCX export
 
 ``` text
-document.export.docx : Pandoc JSON AST -> Word document, stored as an artifact
+document.export.docx@1 : Pandoc JSON AST -> Word document, stored as an artifact
 ```
 
 The `pandoc-docx` provider calls the `/render/docx` route of the same

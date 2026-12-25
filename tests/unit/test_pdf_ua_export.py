@@ -127,6 +127,7 @@ def export(executor: CapabilityExecutor, **overrides: Any):
         AST_BYTES,
         filename="relatorio.json",
         media_type="application/json",
+        capability_version=1,
         parameters={"lang": "pt-BR"},
         **overrides,
     )

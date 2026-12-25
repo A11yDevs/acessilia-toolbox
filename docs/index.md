@@ -27,6 +27,7 @@ toolbox.
 | [rapidocr-orient.md](rapidocr-orient.md)             | Optional page orientation sidecar and auto-rotate preprocessing     |
 | [pdf-ua-export.md](pdf-ua-export.md)                 | PDF/UA export sidecar, pinned toolchain and artifact output         |
 | [docx-export.md](docx-export.md)                     | DOCX export on the same sidecar (English)                           |
+| [canonical-render.md](canonical-render.md)           | DOCX and PDF/UA from a canonical document: `document.export.docx@2`, `document.export.pdf_ua@2` |
 | [canonical-export.md](canonical-export.md)           | Canonical validation and TXT/HTML export: `document.export.canonical@1` |
 | [docx-export.pt-br.md](docx-export.pt-br.md)         | DOCX export on the same sidecar (Brazilian Portuguese)              |
 | [pdf-ua-validation.md](pdf-ua-validation.md)         | PDF/UA validation sidecar (veraPDF) and its report                  |
