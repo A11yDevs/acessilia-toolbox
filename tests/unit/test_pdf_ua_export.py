@@ -402,6 +402,19 @@ def test_template_defines_what_recent_pandoc_and_longtable_need() -> None:
     assert "pdfstandard=ua-1" in template
 
 
+def test_template_and_writer_keep_quotes_and_dashes_as_received() -> None:
+    """TeX ligatures turn straight quotes into closing ones. The plain latex writer needs
+    them for curly quotes and en dashes, so the template and the writer change together."""
+    template = (SERVER_PATH.parent / "templates" / "pdf_ua.tex").read_text(encoding="utf-8")
+    fonts = re.findall(r"^\\set(?:main|sans|mono)font\{.*$", template, re.M)
+    assert len(fonts) == 3
+    assert all(font.endswith("[Ligatures=TeXReset]") for font in fonts)
+    source = SERVER_PATH.read_text(encoding="utf-8")
+    dockerfile = (SERVER_PATH.parents[1] / "pdf-ua-render.Dockerfile").read_text(encoding="utf-8")
+    assert '"latex-smart",' in source
+    assert dockerfile.count("--to latex-smart ") == 2
+
+
 def test_template_leaves_headings_unnumbered_by_default() -> None:
     template = (SERVER_PATH.parent / "templates" / "pdf_ua.tex").read_text(encoding="utf-8")
     # Without this the article class tags "1", "1.1" inside each heading.
@@ -718,7 +731,7 @@ def test_raw_text_guard_does_not_skip_extraction_failures(monkeypatch, tmp_path,
     ],
 )
 def test_smoke_check_wants_the_caption_without_an_added_number(text: str, accepted: bool) -> None:
-    errors = _smoke_check().caption_errors(text, ["Tabela 1 - Limites"])
+    errors = _smoke_check().line_errors(text, ["Tabela 1 - Limites"])
     assert (errors == []) is accepted
 
 
@@ -753,7 +766,29 @@ def test_smoke_check_compares_code_with_the_page(
     rows: list[tuple[int, str]], error: str | None
 ) -> None:
     words = [*_page((0, "antes")), *_page(*((row + 1, line) for row, line in rows))]
-    errors = _smoke_check().code_errors(words, CODE)
+    errors = _smoke_check().code_errors(words, [CODE])
+    assert errors == [] if error is None else error in " ".join(errors)
+
+
+INDENTED = "    def m():\n        x"
+
+
+@pytest.mark.parametrize(
+    ("second", "error"),
+    [
+        ([(5, "    def m():"), (6, "        x")], None),
+        ([(5, "    def m():")], "missing"),
+        ([(5, "def m():"), (6, "    x")], "'def' at column 0"),
+    ],
+    ids=["as-written", "cut", "indentation-lost"],
+)
+def test_smoke_check_looks_for_each_of_two_equal_blocks(
+    second: list[tuple[int, str]], error: str | None
+) -> None:
+    """The first occurrence does not answer for the second, and the indentation of a
+    first line counts."""
+    words = _page((0, "antes"), (2, "    def m():"), (3, "        x"), *second)
+    errors = _smoke_check().code_errors(words, [INDENTED, INDENTED])
     assert errors == [] if error is None else error in " ".join(errors)
 
 

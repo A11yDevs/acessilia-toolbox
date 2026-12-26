@@ -73,6 +73,12 @@ it builds a cell, and a formula in a table cell would otherwise get no
 default `/Alt`; a span without the class renders its content as before, and
 other writers (`document.export.docx`) ignore the span.
 
+### Quotes and dashes
+
+The text is printed as received. Pandoc writes with `latex-smart` and the fonts have no TeX
+ligatures, so `"a"`, `'b'`, a backtick, `<<` and `--` stay as they are, in code and in prose,
+and `“a”` and `–` stay typographic. With the ligatures, `"a"` became `”a”`.
+
 ### Math font
 
 Formulas are set with `unicode-math` in TeX Gyre DejaVu Math, the OpenType
