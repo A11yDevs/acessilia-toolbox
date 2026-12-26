@@ -25,6 +25,7 @@ from acessilia_toolbox.core.errors import (
 )
 from acessilia_toolbox.core.fingerprint import fingerprint_bytes
 from acessilia_toolbox.core.normalization.extraction import BinaryOutput, ExtractionResult
+from acessilia_toolbox.core.operations import note_never_started
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
 
 LOG = logging.getLogger(__name__)
@@ -204,6 +205,7 @@ class EdgeTtsProvider:
         try:
             import edge_tts
         except ImportError as exc:
+            note_never_started(exc)
             raise ProviderUnavailableError(
                 "edge-tts is not installed; install with pip install acessilia-toolbox[audio]",
                 provider=self.descriptor.id,

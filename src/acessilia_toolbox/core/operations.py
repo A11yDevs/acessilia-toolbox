@@ -36,6 +36,7 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, runtime_checkable
 
@@ -533,7 +534,7 @@ class ProviderCallEvidence:
     """What the executor proved about the provider call of one attempt.
 
     A durable owner creates one per attempt and exposes it as ``provider_call``
-    on the operation it passes to the executor. Both flags start ``False``, which
+    on the operation it passes to the executor. The flags start ``False``, which
     means "outcome unknown". The evidence belongs to the attempt, never to an
     exception: an instance raised again by a later provider call proves nothing.
     """
@@ -542,6 +543,8 @@ class ProviderCallEvidence:
     not_entered: bool = False
     #: The provider execution call returned normally.
     returned: bool = False
+    #: The provider execution call failed before any of its work was sent or started.
+    never_started: bool = False
 
 
 def _provider_call(operation: CancellableOperation | None) -> ProviderCallEvidence | None:
@@ -573,6 +576,48 @@ def mark_provider_returned(operation: CancellableOperation | None) -> None:
         evidence.returned = True
 
 
+#: Failures, noted by the adapter running in this context, before any work started.
+_NEVER_STARTED: ContextVar[list[BaseException] | None] = ContextVar(
+    "toolbox_never_started", default=None
+)
+
+
+def note_never_started(failure: BaseException) -> None:
+    """Record that ``failure`` ended the provider call before any work started.
+
+    For adapters: a request without a connection (``providers.http_support``) or a
+    package that is not installed. Call it only when no other
+    execution request of the same call can still be running. Outside a provider
+    call, or in a thread the adapter started itself, it does nothing.
+    """
+    noted = _NEVER_STARTED.get()
+    if noted is not None:
+        noted.append(failure)
+
+
+@contextlib.contextmanager
+def provider_call(operation: CancellableOperation | None) -> Iterator[None]:
+    """Run one provider execution call, collecting what its failure proves.
+
+    The attempt is marked only when the error that leaves the call was caused by a
+    noted failure: an adapter that recovers from it and fails later proves nothing.
+    """
+    noted: list[BaseException] = []
+    token = _NEVER_STARTED.set(noted)
+    try:
+        yield
+    except BaseException as error:
+        evidence = _provider_call(operation)
+        cause: BaseException | None = error
+        while cause is not None and not any(cause is failure for failure in noted):
+            cause = cause.__cause__
+        if evidence is not None and cause is not None:
+            evidence.never_started = True
+        raise
+    finally:
+        _NEVER_STARTED.reset(token)
+
+
 def _validated(value: str | None, name: str) -> str:
     if value is None or not value:
         raise InvalidInputError(f"{name} is required with operation headers")
@@ -590,4 +635,6 @@ __all__ = [
     "ensure_not_cancelled",
     "mark_provider_not_entered",
     "mark_provider_returned",
+    "note_never_started",
+    "provider_call",
 ]

@@ -105,8 +105,14 @@ Each worker acquisition increments `ownership_generation` (fencing token) and re
   resubmission: repeating is the requester's decision, under a new operation identity. Adapter
   hooks run before that point (request validation, reported-version probes) may still
   contact a live endpoint; the evidence covers execution, not every provider request.
-  A cancellation, timeout or error raised inside the provider call is never marked and
-  keeps its reservation. A local supervisor may confirm its own joined computation,
+  The last exception is work that never started: when the provider call fails because no
+  connection to the service was ever established (refused, unknown host or connection
+  timeout) or because its package is not installed, the adapter notes it on the attempt and the caller confirms
+  `provider_not_entered`, with a detail that names this case. Without it, a stopped service
+  kept one slot per refused call and ended up blocking every capability (#376).
+  Any other cancellation, timeout or error raised inside the provider call is never marked and
+  keeps its reservation, including a connection lost after the request was sent and a poll
+  refused after the service accepted the work. A local supervisor may confirm its own joined computation,
   without generalizing that evidence to independent HTTP providers. Live artifacts and
   terminal markers remain protected while the physical reservation is unresolved.
 - **Verifiable evidence required:** A `POSSIBLY_ACTIVE` attempt transitions to

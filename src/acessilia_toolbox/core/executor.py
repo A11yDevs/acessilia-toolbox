@@ -40,6 +40,7 @@ from acessilia_toolbox.core.operations import (
     ensure_not_cancelled,
     mark_provider_not_entered,
     mark_provider_returned,
+    provider_call,
 )
 from acessilia_toolbox.core.output_validation import OutputValidator
 from acessilia_toolbox.core.pre_cache_validation import (
@@ -212,17 +213,18 @@ class CapabilityExecutor:
         except BaseException:
             mark_provider_not_entered(operation)
             raise
-        if validated is None:
-            extraction = invoke_provider(
-                dispatch,
-                manifest,
-                prepared.payload,
-                filename=filename,
-                media_type=media_type,
-                parameters=parameters,
-            )
-        else:
-            extraction = execute_validated(dispatch, validated, operation)
+        with provider_call(operation):
+            if validated is None:
+                extraction = invoke_provider(
+                    dispatch,
+                    manifest,
+                    prepared.payload,
+                    filename=filename,
+                    media_type=media_type,
+                    parameters=parameters,
+                )
+            else:
+                extraction = execute_validated(dispatch, validated, operation)
         # The provider call returned, so its execution is over. Whatever fails from
         # here on (a cancellation checkpoint, an invalid document, a version
         # mismatch, storage or cache writes) is ours and does not undo that

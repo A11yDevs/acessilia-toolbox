@@ -53,6 +53,7 @@ from acessilia_toolbox.core.errors import (
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.payload import latex_from_payload
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
+from acessilia_toolbox.providers.http_support import note_if_never_connected
 from acessilia_toolbox.providers.mathml_latex import mathml_to_latex
 
 LOG = logging.getLogger(__name__)
@@ -233,11 +234,13 @@ class MathSpeechProvider:
         try:
             response = client.post(path, json=body)
         except httpx.TimeoutException as exc:
+            note_if_never_connected(exc)
             raise ProviderTimeoutError(
                 f"math-speech timed out after {self.descriptor.timeout_seconds}s",
                 provider=self.descriptor.id,
             ) from exc
         except httpx.RequestError as exc:
+            note_if_never_connected(exc)
             raise ProviderUnavailableError(
                 f"math-speech is not reachable at {self.base_url}: {exc}",
                 provider=self.descriptor.id,
