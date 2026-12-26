@@ -1,14 +1,42 @@
 """Shared support utilities for Docling providers.
 
 Centralizes coordinate normalization and page geometry extraction for
-docling-layout, docling-math and other docling-serve adapters.
+docling-layout, docling-math and other docling-serve adapters, and the fixed
+conversion options of docling-layout and docling-ocr. docling-math runs a
+vision model on purpose and document.structure.extract has its own options:
+neither uses these.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from types import MappingProxyType
 from typing import Any, cast
+
+# The options every layout or OCR conversion sends (#358). docling-serve has a
+# configurable default pipeline (``default_pipeline`` in docling-jobkit), which
+# could be ``vlm``; naming the standard pipeline keeps a request off a vision
+# model whose output the adapter does not read. The enrichments that recognize
+# or describe content are not used either, and are turned off. They are sent
+# with every request and are part of the execution cache key, through each
+# adapter's ``effective_options``. Read-only: no request can change them.
+DOCLING_CONVERT_OPTIONS: Mapping[str, str | bool] = MappingProxyType({
+    "pipeline": "standard",
+    "do_formula_enrichment": False,
+    "do_code_enrichment": False,
+    "do_picture_classification": False,
+    "do_picture_description": False,
+    "do_chart_extraction": False,
+})
+
+
+def docling_convert_params(options: Mapping[str, Any]) -> dict[str, Any]:
+    """Serialize an adapter's effective options into docling-serve multipart fields."""
+    return {
+        key: str(value).lower() if isinstance(value, bool) else value
+        for key, value in options.items()
+    }
 
 
 def float_or_none(value: Any) -> float | None:
@@ -104,4 +132,11 @@ def top_left_bbox(bbox: Any, page_height: float | None) -> tuple[float, float, f
     return (min(left, right), min(top, bottom), max(left, right), max(top, bottom))
 
 
-__all__ = ["extract_page_number", "float_or_none", "page_height", "top_left_bbox"]
+__all__ = [
+    "DOCLING_CONVERT_OPTIONS",
+    "docling_convert_params",
+    "extract_page_number",
+    "float_or_none",
+    "page_height",
+    "top_left_bbox",
+]

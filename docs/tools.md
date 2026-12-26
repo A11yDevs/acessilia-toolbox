@@ -72,6 +72,14 @@ its lines, indentation and blank lines when both texts have the same characters.
 recognizes nothing: a scanned page keeps Docling's text. The option `code_lines` records
 the step; it is not sent to `docling-serve`.
 
+`docling-layout` and `docling-ocr` also send `pipeline: standard` and turn off the
+enrichments they do not use (`do_formula_enrichment`, `do_code_enrichment`,
+`do_picture_classification`, `do_picture_description` and `do_chart_extraction` as
+`false`), so neither depends on the sidecar's default pipeline and no request can change
+them. They are bound into the execution cache key: a result cached before they were sent
+is not reused. Their results do not list the options, because these two capabilities return
+a layout or a text, not a manifest with an `extractor`.
+
 Potential capabilities:
 
 ``` text

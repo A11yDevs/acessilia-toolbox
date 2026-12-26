@@ -2,12 +2,42 @@
 
 from __future__ import annotations
 
+import pytest
+
 from acessilia_toolbox.providers.docling_support import (
+    DOCLING_CONVERT_OPTIONS,
+    docling_convert_params,
     extract_page_number,
     float_or_none,
     page_height,
     top_left_bbox,
 )
+
+
+class TestDoclingConvertParams:
+    def test_standard_pipeline_and_enrichments_off(self) -> None:
+        assert DOCLING_CONVERT_OPTIONS == {
+            "pipeline": "standard",
+            "do_formula_enrichment": False,
+            "do_code_enrichment": False,
+            "do_picture_classification": False,
+            "do_picture_description": False,
+            "do_chart_extraction": False,
+        }
+
+    def test_the_fixed_options_are_read_only(self) -> None:
+        with pytest.raises(TypeError):
+            DOCLING_CONVERT_OPTIONS["pipeline"] = "vlm"  # type: ignore[index]
+
+    def test_params_are_serialized_as_multipart_strings(self) -> None:
+        assert docling_convert_params(DOCLING_CONVERT_OPTIONS) == {
+            "pipeline": "standard",
+            "do_formula_enrichment": "false",
+            "do_code_enrichment": "false",
+            "do_picture_classification": "false",
+            "do_picture_description": "false",
+            "do_chart_extraction": "false",
+        }
 
 
 class TestFloatOrNone:

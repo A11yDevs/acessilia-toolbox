@@ -2,6 +2,7 @@
 # mypy: disable-error-code="index"
 
 import copy
+import re
 from collections.abc import Callable
 
 import httpx
@@ -359,3 +360,58 @@ class TestOcrLanguage:
 
         with pytest.raises(ProviderExecutionError, match="ocr_lang sent: iso:pt-BR"):
             extract(provider_with(handler))
+
+
+EXPECTED_OPTIONS = {
+    "pipeline": "standard",
+    "do_formula_enrichment": False,
+    "do_code_enrichment": False,
+    "do_picture_classification": False,
+    "do_picture_description": False,
+    "do_chart_extraction": False,
+}
+
+
+def sent_form_fields(request: httpx.Request) -> dict[str, str]:
+    """The multipart form fields of a request, as sent on the wire."""
+    body = request.read().decode("utf-8", errors="replace")
+    return dict(re.findall(r'name="([^"]+)"\r\n\r\n([^\r]*)\r\n', body))
+
+
+def test_request_names_the_standard_pipeline_and_disables_enrichments() -> None:
+    requests: list[httpx.Request] = []
+    extract(provider_with(capture_convert(requests)))
+
+    fields = sent_form_fields(requests[0])
+    assert fields["to_formats"] == "json"
+    assert fields["force_ocr"] == "true"
+    for name, value in EXPECTED_OPTIONS.items():
+        expected = str(value).lower() if isinstance(value, bool) else value
+        assert fields[name] == expected
+
+
+def test_configuration_records_the_options_sent() -> None:
+    requests: list[httpx.Request] = []
+    extraction = extract(provider_with(capture_convert(requests)))
+
+    fields = sent_form_fields(requests[0])
+    configuration = extraction.configuration
+    for name, value in EXPECTED_OPTIONS.items():
+        assert configuration[name] == value
+        expected = str(value).lower() if isinstance(value, bool) else value
+        assert fields[name] == expected
+
+
+def test_request_parameters_cannot_change_the_convert_options() -> None:
+    requests: list[httpx.Request] = []
+    extraction = extract_with(
+        provider_with(capture_convert(requests)),
+        pipeline="vlm",
+        do_picture_description=True,
+    )
+
+    fields = sent_form_fields(requests[0])
+    assert fields["pipeline"] == "standard"
+    assert fields["do_picture_description"] == "false"
+    assert extraction.configuration["pipeline"] == "standard"
+    assert extraction.configuration["do_picture_description"] is False
