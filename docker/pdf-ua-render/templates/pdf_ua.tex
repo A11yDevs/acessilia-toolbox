@@ -194,6 +194,7 @@
 % edge and was cut, in print and in the text layer. Here a code line breaks at a
 % space and continues indented; the spaces that start a line or repeat never break,
 % so its own indentation stays. A longer token without spaces still overflows.
+% A tab is four spaces: LaTeX sets it as one, which flattened tab-indented code.
 \makeatletter
 \let\AccessiliaVerbatimFont\verbatim@font
 \def\verbatim@font{%
@@ -201,11 +202,14 @@
   \rightskip\z@\@plus 1fil\relax
   \advance\leftskip 2em\relax
   \parindent-2em\relax
-  \let\@xobeysp\AccessiliaCodeSpace}
+  \let\@xobeysp\AccessiliaCodeSpace
+  \let\@xobeytab\AccessiliaCodeTab}
 \def\AccessiliaCodeSpace{%
   \ifvmode\leavevmode\penalty\@M
   \else\ifnum\lastnodetype=11 \penalty\@M\else\penalty\z@\fi\fi
   \ }
+\def\AccessiliaCodeTab{%
+  \AccessiliaCodeSpace\AccessiliaCodeSpace\AccessiliaCodeSpace\AccessiliaCodeSpace}
 \makeatother
 
 \usepackage{hyperref}

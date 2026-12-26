@@ -99,8 +99,8 @@ WORKDIR /app
 # PDF 1.7 ListNumbering values. Raw pdftotext must also have no split words
 # at line ends and no non-whitespace control characters, and the tables' captions
 # as written, without a number added by LaTeX, each in the Caption of its Table.
-# The default smoke has a code line wider than the page, and its last word must
-# be in the text.
+# The default smoke has a code block, and the page must show it as written: every
+# word, indentation, repeated spaces, tabs, blank lines and a line wider than the page.
 COPY --chown=appuser:appuser docker/pdf-ua-render/smoke.json \
     docker/pdf-ua-render/table-smoke.json docker/pdf-ua-render/smoke_check.py /tmp/
 RUN luaotfload-tool --update && \
@@ -109,7 +109,7 @@ RUN luaotfload-tool --update && \
         --lua-filter=/app/filters/formula_alt.lua \
         -V lang=pt-BR -o /tmp/smoke.pdf /tmp/smoke.json && \
     python /tmp/smoke_check.py /tmp/smoke.pdf --require-double-struck --require-lists \
-        "--contains=ultima_medida)" && \
+        --code=/tmp/smoke.json && \
     pandoc --from json --to pdf --standalone --syntax-highlighting=none \
         --pdf-engine=lualatex --template=/app/templates/pdf_ua.tex \
         --lua-filter=/app/filters/formula_alt.lua \

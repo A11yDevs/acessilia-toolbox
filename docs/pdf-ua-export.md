@@ -134,7 +134,8 @@ and looks for each caption's text in the `Caption` of its table.
 ### Long code lines
 
 A code line wider than the page breaks at a space and continues on the next line, indented
-by 2 em; its own indentation and repeated spaces stay. LaTeX would let it run past the page
+by 2 em; its own indentation, repeated spaces and blank lines stay. A tab is set as four
+spaces, whatever its column. LaTeX would let it run past the page
 edge, where it is cut. A single token wider than the page, a long URL for one, still is.
 
 ## Response
