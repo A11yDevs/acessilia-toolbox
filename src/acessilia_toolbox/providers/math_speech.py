@@ -53,7 +53,7 @@ from acessilia_toolbox.core.errors import (
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.payload import latex_from_payload
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
-from acessilia_toolbox.providers.http_support import note_if_never_connected
+from acessilia_toolbox.providers.http_support import note_answer, note_if_never_connected
 from acessilia_toolbox.providers.mathml_latex import mathml_to_latex
 
 LOG = logging.getLogger(__name__)
@@ -233,6 +233,7 @@ class MathSpeechProvider:
     def _post(self, client: httpx.Client, path: str, body: dict[str, Any]) -> dict[str, Any]:
         try:
             response = client.post(path, json=body)
+            note_answer(response, unavailable_is_final=True)
         except httpx.TimeoutException as exc:
             note_if_never_connected(exc)
             raise ProviderTimeoutError(

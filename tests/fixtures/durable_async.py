@@ -61,7 +61,9 @@ def build_slice(
     manifest.providers = []
     capabilities = CapabilityRegistry([manifest])
     descriptor = ProviderDescriptor(
-        id=PROVIDER, version="1.0.0", capabilities=["math.recognize"], transport="in_process"
+        id=PROVIDER, version="1.0.0", capabilities=["math.recognize"],
+        # Stands for a remote service: what it raises proves nothing by itself.
+        transport="http", endpoint="http://provider",
     )
     providers = ProviderRegistry([descriptor])
 

@@ -48,6 +48,7 @@ from acessilia_toolbox.core.provider import (
 )
 from acessilia_toolbox.providers.http_support import (
     format_http_error,
+    note_answer,
     note_if_never_connected,
 )
 
@@ -404,6 +405,7 @@ class AudiverisProvider:
                     files={"files": (filename, payload, media_type)},
                     data=data,
                 )
+                note_answer(response, unavailable_is_final=True)
                 response.raise_for_status()
                 body = response.json()
                 version = self._server_version(client)

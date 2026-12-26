@@ -72,7 +72,9 @@ Exceptional executor paths without independently supplied proof retain capacity 
 a particular local implementation may already have stopped. Such providers/supervisors
 must submit valid scoped evidence; the generic REST layer does not infer it from exception
 classes. Since #376 one case has that proof: an adapter whose execution request never got a
-connection, or whose package is not installed, notes it on the attempt, and the slot is released. This can deliberately reduce availability until reconciliation supplies real proof.
+connection, or whose package is not installed, notes it on the attempt, and the slot is released.
+Since #378 a final answer to every execution request, an error included, is proof too. This can deliberately
+reduce availability until reconciliation supplies real proof.
 Previously persisted false `worker_completed` rows from the buggy Draft are not automatically
 rewritten; existing stores require an operational audit before production use. The initial
 pilot's async-dispatch, result-reference and host-reboot/power-loss limitations are unchanged.

@@ -27,6 +27,9 @@ from acessilia_toolbox.core.errors import (
 # the deployment does not override the endpoint (Docker Compose service name).
 ENV_PLACEHOLDER = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)(?::-([^}]*))?\}")
 
+# ``in_process`` promises that the provider leaves nothing running when its call returns or
+# raises: no detached thread, task or subprocess, and no job on a service. The physical slot
+# of a call that raised is released on that promise.
 Transport = Literal["http", "s3", "redis", "in_process"]
 
 # Config keys whose values must never reach a response or a log line.

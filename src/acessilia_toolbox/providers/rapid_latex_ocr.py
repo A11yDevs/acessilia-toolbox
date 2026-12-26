@@ -40,6 +40,7 @@ from acessilia_toolbox.operations.math_recognize import (
 )
 from acessilia_toolbox.providers.http_support import (
     format_http_error,
+    note_answer,
     note_if_never_connected,
 )
 
@@ -281,6 +282,7 @@ class RapidLatexOcrProvider:
                 PREDICT_PATH,
                 files={"file": (filename, payload, media_type)},
             )
+            note_answer(response, unavailable_is_final=True)
             response.raise_for_status()
         except httpx.TimeoutException as exc:
             note_if_never_connected(exc)
