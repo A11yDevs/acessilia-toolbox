@@ -43,13 +43,15 @@ def _request_schema() -> dict[str, Any]:
     return {
         **ExportRequest.model_json_schema(),
         "$schema": DIALECT,
-        "$id": "urn:a11y-devs:schema:canonical-export-request:1.1.0",
+        "$id": "urn:a11y-devs:schema:canonical-export-request:1.2.0",
     }
 
 
 def _receipt_schema(request: dict[str, Any]) -> dict[str, Any]:
     schema: dict[str, Any] = json.loads(RECEIPT_PATH.read_text(encoding="utf-8"))
-    schema["$id"] = "urn:a11y-devs:schema:canonical-export-receipt:1.1.0"
+    schema["$id"] = "urn:a11y-devs:schema:canonical-export-receipt:1.2.0"
+    # The profile's filter, the object markers and the AST.
+    schema["properties"]["transformations"].update(minItems=1, maxItems=3)
     schema["$defs"] = request["$defs"]
     return schema
 
@@ -123,13 +125,13 @@ def _render_request_schema() -> dict[str, Any]:
             }
         ],
         "$schema": DIALECT,
-        "$id": "urn:a11y-devs:schema:canonical-export-request:2.0.0",
+        "$id": "urn:a11y-devs:schema:canonical-export-request:2.1.0",
     }
 
 
 def _render_receipt_schema(receipt: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
     schema = copy.deepcopy(receipt)
-    schema["$id"] = "urn:a11y-devs:schema:canonical-export-receipt:2.0.0"
+    schema["$id"] = "urn:a11y-devs:schema:canonical-export-receipt:2.1.0"
     schema["$defs"] = {
         **request["$defs"],
         "RecoveryReport": canonical_render.RecoveryReport.model_json_schema(),
@@ -141,8 +143,9 @@ def _render_receipt_schema(receipt: dict[str, Any], request: dict[str, Any]) -> 
     properties["artifact"]["properties"]["media_type"] = {
         "enum": [MEDIA_TYPES[name] for name in RENDER_FORMATS]
     }
-    # The profile's filter, the AST and, after a recovery, the formulas shown as text.
-    properties["transformations"].update(minItems=2, maxItems=3)
+    # The profile's filter, the object markers, the AST and, after a recovery, the
+    # formulas shown as text.
+    properties["transformations"].update(minItems=2, maxItems=4)
     properties["recovery"] = {"$ref": "#/$defs/RecoveryReport"}
     schema["required"].append("recovery")
     return schema

@@ -38,6 +38,40 @@
       "title": "NoRecovery",
       "type": "object"
     },
+    "ObjectMarkers": {
+      "additionalProperties": false,
+      "description": "The word of the markers around each object, by block type, localized by the caller.",
+      "properties": {
+        "image": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[^\\[\\]\\r\\n]*[^\\[\\]\\s][^\\[\\]\\r\\n]*$",
+          "title": "Image",
+          "type": "string"
+        },
+        "table": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[^\\[\\]\\r\\n]*[^\\[\\]\\s][^\\[\\]\\r\\n]*$",
+          "title": "Table",
+          "type": "string"
+        },
+        "math": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[^\\[\\]\\r\\n]*[^\\[\\]\\s][^\\[\\]\\r\\n]*$",
+          "title": "Math",
+          "type": "string"
+        }
+      },
+      "required": [
+        "image",
+        "table",
+        "math"
+      ],
+      "title": "ObjectMarkers",
+      "type": "object"
+    },
     "RenderAuthorization": {
       "additionalProperties": false,
       "properties": {
@@ -87,6 +121,10 @@
           "minLength": 2,
           "title": "Lang",
           "type": "string"
+        },
+        "object_markers": {
+          "$ref": "#/$defs/ObjectMarkers",
+          "title": "Object Markers"
         }
       },
       "required": [
@@ -194,5 +232,5 @@
     }
   ],
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:a11y-devs:schema:canonical-export-request:2.0.0"
+  "$id": "urn:a11y-devs:schema:canonical-export-request:2.1.0"
 }

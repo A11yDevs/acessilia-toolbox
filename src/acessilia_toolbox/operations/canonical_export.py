@@ -19,6 +19,7 @@ import jsonschema
 from docstruct.canonical import sanitize_canonical_document
 from docstruct.export.filters import strip_internal_audit_blocks
 from docstruct.export.html import HtmlLabels, document_to_html
+from docstruct.export.markers import wrap_object_markers
 from docstruct.export.pandoc_ast import build_pandoc_ast
 from docstruct.export.txt import document_to_txt_lines
 from docstruct.profiles import normalize_profile
@@ -110,12 +111,28 @@ class HtmlExportLabels(OperationalDTO):
     )
 
 
+#: A marker prints the word between brackets, so the word holds none and no line break.
+MarkerWord = Annotated[
+    str, Field(min_length=1, max_length=64, pattern=r"^[^\[\]\r\n]*[^\[\]\s][^\[\]\r\n]*$")
+]
+
+
+class ObjectMarkers(OperationalDTO):
+    """The word of the markers around each object, by block type, localized by the caller."""
+
+    image: MarkerWord
+    table: MarkerWord
+    math: MarkerWord
+
+
 class AuthorizedOptions(OmittableDTO):
     """The closed set of options a caller can authorize."""
 
     lang: str = Field(min_length=2, max_length=64)
     #: HTML only. Omitted, the page carries Docstruct's own English labels.
     labels: HtmlExportLabels | SkipJsonSchema[None] = omitted()
+    #: Omitted, no object is marked.
+    object_markers: ObjectMarkers | SkipJsonSchema[None] = omitted()
 
 
 class Authorization(OperationalDTO):
@@ -126,6 +143,10 @@ class Authorization(OperationalDTO):
     @property
     def lang(self) -> str:
         return self.options.lang
+
+    @property
+    def object_markers(self) -> ObjectMarkers | None:
+        return self.options.object_markers
 
 
 class ExportRequest(OperationalDTO):
@@ -228,6 +249,8 @@ class GatedAuthorization(Protocol):
     def profile(self) -> str: ...
     @property
     def lang(self) -> str: ...
+    @property
+    def object_markers(self) -> ObjectMarkers | None: ...
     def model_dump(self) -> dict[str, Any]: ...
 
 
@@ -248,10 +271,34 @@ class GatedRequest(Protocol):
     def authorization(self) -> GatedAuthorization: ...
 
 
+def _marked(
+    profiled: dict[str, Any], markers: ObjectMarkers, evidence: dict[str, Any]
+) -> dict[str, Any]:
+    """``profiled`` with each object between its markers, recorded in the evidence.
+
+    It runs after the filter, so an object the profile leaves out gets no markers.
+    """
+    marked = wrap_object_markers(profiled, markers.model_dump())
+    # A marker takes its id from the object's, which another block could already have.
+    findings = audit_canonical_document(marked)["BLOCKER"]
+    if findings:
+        raise CanonicalAuditError(
+            "Canonical audit found blocking findings.", findings=[item[0] for item in findings]
+        )
+    evidence["transformations"].append(
+        {
+            "algorithm": f"docstruct.export.markers.wrap_object_markers@{DOCSTRUCT_VERSION}",
+            "input_digest": digest(profiled),
+            "output_digest": digest(marked),
+        }
+    )
+    return marked
+
+
 def prepare(
     request: GatedRequest, *, revision: str = REVISION
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Run the gate: the document filtered by its profile, and the evidence so far."""
+    """Run the gate: the document to render, filtered and marked, and the evidence so far."""
     if version("acessilia-docstruct") != DOCSTRUCT_VERSION:
         raise CanonicalRendererError("Unsupported Docstruct version.")
     try:
@@ -313,6 +360,8 @@ def prepare(
             }
         ],
     }
+    if authority.object_markers is not None:
+        profiled = _marked(profiled, authority.object_markers, evidence)
     return profiled, evidence
 
 
