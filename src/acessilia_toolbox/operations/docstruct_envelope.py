@@ -36,7 +36,7 @@ DOCSTRUCT_VERSION = version("acessilia-docstruct")
 #: The docstruct release these compositions are defined over. Running them on
 #: any other one would publish decisions under the wrong ``composition``, so the
 #: providers report themselves unavailable instead.
-PINNED_DOCSTRUCT_VERSION = "0.6.6"
+PINNED_DOCSTRUCT_VERSION = "0.6.7"
 PROVIDER_VERSION = "1.0.0"
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
 MAX_EXECUTION_SECONDS = 30.0

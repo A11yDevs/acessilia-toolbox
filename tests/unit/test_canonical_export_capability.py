@@ -155,6 +155,31 @@ def test_txt_is_the_pinned_byte_oracle(store):
     assert store.get(document["artifact"]["artifact_id"]) == expected
 
 
+@pytest.mark.parametrize("language,row", [("pt-BR", "Linha 1"), ("en-US", "Row 1")])
+def test_the_table_labels_of_a_txt_follow_the_language(store, language, row):
+    """The MP3 reads this text aloud (A11yDevs/acessilia#1310)."""
+    value = request_for("txt")
+    value["document"]["language"] = value["authorization"]["options"]["lang"] = language
+    value["document"]["sections"][0]["blocks"] = [
+        {
+            "id": "rain",
+            "type": "table",
+            "table_ast": {
+                "caption": "Tabela 1. Chuva",
+                "header": [{"cells": [{"text": "Mês", "header": True}]}],
+                "body": [{"cells": [{"text": "Janeiro"}]}],
+            },
+        }
+    ]
+
+    document = run(executor(store), body(value)).document
+
+    lines = store.get(document["artifact"]["artifact_id"]).decode().splitlines()
+    # The caption names itself, so it gets no second label.
+    assert "Tabela 1. Chuva" in lines
+    assert f"{row}: Mês: Janeiro" in lines
+
+
 def test_rest_accepts_the_request_inline_or_as_a_stored_artifact(store, monkeypatch):
     monkeypatch.setattr("acessilia_toolbox.api.auth.TOOLBOX_API_KEY", "canonical-export-key")
     client = TestClient(

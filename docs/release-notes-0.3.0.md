@@ -102,6 +102,25 @@ as paragraphs ([canonical-prepare.md](canonical-prepare.md)).
 **Update the Core first**: it must already be running 0.3.85 or newer. An older one refuses
 the answers of this composition, and every job fails.
 
+## Docstruct 0.6.7
+
+The pinned `acessilia-docstruct` moves from 0.6.6 to 0.6.7. In the TXT of a Portuguese
+document, and in the MP3 made from it, the labels of a table are in Portuguese ("Linha 1:"),
+not in English ("Row 1:"). A caption that starts with its own label ("Tabela 1. ...") gets no
+other, in any language, unless nothing separates the label from the text ("Tabela:Chuva",
+A11yDevs/acessilia#1312). The content of HTML, DOCX and PDF/UA does not change.
+
+The audit changes in the four formats: a table with text under a column that has no header,
+after the first named one, now gets the warning that rows of different widths already had. It
+does not block the export. The receipt lists it under `warnings`. No contract, schema or
+composition revision changes.
+
+**Update the Core first**: it must already be running 0.3.86 or newer (A11yDevs/acessilia#1311).
+An older one refuses the canonical document, the exports, the fusion candidates and the text
+normalization of this release. The Toolbox can return to 0.6.6 while the Core stays; the Core
+must not go below 0.3.86 while this Toolbox is running or while a job retains a fusion
+candidate made under 0.6.7.
+
 ## Docstruct 0.6.6
 
 The pinned `acessilia-docstruct` moves from 0.6.5 to 0.6.6. The caption of a table now
