@@ -88,6 +88,28 @@ number and wants one must write it in the caption. In the structure tree the cap
 a `Caption` element of its table; it was tagged as a column header
 ([pdf-ua-export.md](pdf-ua-export.md#table-captions)).
 
+## Docstruct 0.6.6
+
+The pinned `acessilia-docstruct` moves from 0.6.5 to 0.6.6. The caption of a table now
+reaches DOCX and PDF/UA; before, only TXT and HTML had it. TXT and HTML do not change. No
+contract, schema or composition revision changes.
+
+**Update the Core and the PDF renderer first.**
+
+- The Core in use must already be running 0.3.83 or newer (A11yDevs/acessilia#1303). An
+  older one refuses the canonical document, the exports, the fusion candidates and the text
+  normalization of this release.
+- The `pdf-ua-render` sidecar must be the one of this release. With an older one, a caption
+  that has its own number gets a second one from LaTeX, and is tagged as a column header.
+
+The order of deployment, the rollback and the separation between cache and retained
+results are the ones described below for 0.6.4, with these versions: the Toolbox can
+return to 0.6.5 while the Core stays, and the Core must not go below 0.3.83 while this
+Toolbox is running or while a job retains a fusion candidate made under 0.6.6. The
+`pdf-ua-render` sidecar must not go back alone either: return the Toolbox first, or both
+together. On a server that follows `develop`, the update takes the Toolbox and its running
+sidecars to the same commit, once all their images are published.
+
 ## Code listings read by Docling keep their lines
 
 `document.structure.extract` with Docling returned each code listing as one line. For a PDF

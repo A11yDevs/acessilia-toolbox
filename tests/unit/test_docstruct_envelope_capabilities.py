@@ -6,6 +6,7 @@ import hashlib
 import importlib.metadata
 import importlib.util
 import json
+import re
 from collections.abc import Iterator
 from copy import deepcopy
 from pathlib import Path
@@ -226,7 +227,7 @@ def test_binding_is_recomputable_from_the_request_as_sent(operation: str) -> Non
             else "table-normalize/1.0.0"
         ),
         "provider": "1.0.0",
-        "docstruct": "0.6.5",
+        "docstruct": "0.6.6",
     }
     content = {k: v for k, v in body.items() if k not in ("contract", "operation")}
     assert binding == {
@@ -402,6 +403,19 @@ def test_the_pin_matches_the_declared_dependency() -> None:
     )
 
 
+def test_every_pin_in_the_code_is_the_installed_version() -> None:
+    """Each operation that refuses another Docstruct has its own literal; none may stay behind."""
+    literal = re.compile(r'^((?:PINNED_)?DOCSTRUCT_(?:VERSION|PIN)) = "([^"]+)"', re.M)
+    pins = {
+        f"{path.name}:{name}": pinned
+        for path in (ROOT / "src").rglob("*.py")
+        for name, pinned in literal.findall(path.read_text(encoding="utf-8"))
+    }
+
+    assert len(pins) == 5
+    assert set(pins.values()) == {importlib.metadata.version("acessilia-docstruct")}, pins
+
+
 def stepping_clock(*values: float):
     steps = iter(values)
     last = values[-1]
@@ -500,7 +514,7 @@ def test_cache_is_idempotent_and_invalidated_by_a_new_composition(
     assert (first.provenance.cache_hit, repeated.provenance.cache_hit) == (False, True)
     assert repeated.document == first.document
     assert first.provenance.provider_version == "1.0.0"
-    assert first.provenance.model_versions["docstruct"] == "0.6.5"
+    assert first.provenance.model_versions["docstruct"] == "0.6.6"
 
     provider_class = create_adapter(descriptor(capability)).__class__
     monkeypatch.setattr(provider_class, "composition", "next/2.0.0")
@@ -514,7 +528,7 @@ def test_reported_versions_name_every_component(capability: str) -> None:
     reported = create_adapter(descriptor(capability)).versions()
 
     assert set(reported) == {"provider", "runtime", "docstruct", "composition"}
-    assert reported["docstruct"] == "0.6.5"
+    assert reported["docstruct"] == "0.6.6"
 
 
 @pytest.mark.parametrize(
