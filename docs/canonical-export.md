@@ -84,14 +84,17 @@ formats. The caller sends the word of each type, all three required, already loc
 {"image": "image", "table": "table", "math": "formula"}
 ```
 
-A word has up to 64 characters, without square brackets or line breaks. When the option is
+A word is plain text of up to 64 characters. Square brackets, `$`, `\` and control,
+invisible or line-break characters are refused, because the marker is printed as an
+ordinary paragraph, where `$x$` would become a formula. When the option is
 omitted, nothing is marked and the file has the same bytes as before.
 
 Markers are added after the profile's filter, so an object left out of the file has none.
 The receipt keeps `normalized_document` without them, and records them as a transformation
 (`docstruct.export.markers.wrap_object_markers`). A document in which a marker would repeat
 the id of another block, such as one that is already marked, fails with
-`canonical_audit_failed`.
+`canonical_audit_failed`. What the filter itself leaves behind, such as a link to a hidden
+block, does not fail, with or without markers.
 
 ### Profile
 
@@ -285,7 +288,7 @@ are hashed exactly as transported, without parsing/reformatting.
 The receipt carries the original source binding, full normalized mapping/digest,
 schema identity/digest, algorithm provenance, requested authorization, effective
 profile and warnings. Transformation records bind normalized to profiled content,
-profiled to marked content when there are object markers, and, for binary formats, profiled content to the exact AST bytes sent to the
+profiled to marked content when there are object markers, and, for binary formats, that content to the exact AST bytes sent to the
 renderer. The final renderer provider/toolchain and artifact digest/media type/size
 bind those observations to the produced artifact. `source_document` is omitted
 from the transport AST; the receipt retains the canonical source separately.

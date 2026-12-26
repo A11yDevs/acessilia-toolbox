@@ -10,6 +10,7 @@ gate under ``canonical-export@2``.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.metadata import version
@@ -29,7 +30,7 @@ from docstruct.validation import (
     validate_against_schema,
     validate_export_profile,
 )
-from pydantic import Field, ValidationError, model_validator
+from pydantic import AfterValidator, Field, ValidationError, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from acessilia_toolbox.core.errors import ToolboxError
@@ -111,9 +112,33 @@ class HtmlExportLabels(OperationalDTO):
     )
 
 
-#: A marker prints the word between brackets, so the word holds none and no line break.
+#: What a marker's word cannot hold, because the marker is printed as an ordinary
+#: paragraph: its own brackets, the delimiters of inline math (``$`` and ``\\``), and the
+#: control, invisible, bidirectional and white-space characters other than the space.
+#: Searched anywhere in the word, not anchored: ``$`` accepts a final line break in
+#: Python and not in other engines. The escapes mean the same in Python and ECMA-262.
+_NOT_IN_A_MARKER = (
+    r"[\[\]$\\\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f"
+    r"\u2028-\u202f\u205f-\u206f\u3000\ufeff\ufff9-\ufffb\ufffe\uffff]"
+)
+
+
+def _literal_word(value: str) -> str:
+    if re.search(_NOT_IN_A_MARKER, value):
+        raise ValueError("a marker's word is plain text")
+    return value
+
+
+#: Refused, never cleaned: the receipt records the word the caller authorized.
 MarkerWord = Annotated[
-    str, Field(min_length=1, max_length=64, pattern=r"^[^\[\]\r\n]*[^\[\]\s][^\[\]\r\n]*$")
+    str,
+    Field(
+        min_length=1,
+        max_length=64,
+        pattern="[^ ]",
+        json_schema_extra={"not": {"pattern": _NOT_IN_A_MARKER}},
+    ),
+    AfterValidator(_literal_word),
 ]
 
 
@@ -276,11 +301,14 @@ def _marked(
 ) -> dict[str, Any]:
     """``profiled`` with each object between its markers, recorded in the evidence.
 
-    It runs after the filter, so an object the profile leaves out gets no markers.
+    It runs after the filter, so an object the profile leaves out gets no markers. Only
+    what the markers introduce is refused, such as an id another block already has. What
+    the filter left, such as a link to a block the profile hides, is accepted without
+    markers and stays accepted with them.
     """
     marked = wrap_object_markers(profiled, markers.model_dump())
-    # A marker takes its id from the object's, which another block could already have.
-    findings = audit_canonical_document(marked)["BLOCKER"]
+    before = audit_canonical_document(profiled)["BLOCKER"]
+    findings = [item for item in audit_canonical_document(marked)["BLOCKER"] if item not in before]
     if findings:
         raise CanonicalAuditError(
             "Canonical audit found blocking findings.", findings=[item[0] for item in findings]
