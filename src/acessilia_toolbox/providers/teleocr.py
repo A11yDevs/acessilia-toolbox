@@ -19,7 +19,10 @@ from acessilia_toolbox.core.errors import (
 )
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
-from acessilia_toolbox.providers.http_support import format_http_error
+from acessilia_toolbox.providers.http_support import (
+    format_http_error,
+    note_if_never_connected,
+)
 from acessilia_toolbox.providers.teleocr_document import TeleOCRDocument
 
 
@@ -168,10 +171,12 @@ class TeleOCRProvider:
                 response.raise_for_status()
                 document = TeleOCRDocument(response.json())
         except httpx.TimeoutException as exc:
+            note_if_never_connected(exc)
             raise ProviderTimeoutError(
                 "teleocr inference timed out", provider=self.descriptor.id
             ) from exc
         except httpx.RequestError as exc:
+            note_if_never_connected(exc)
             raise ProviderUnavailableError(
                 "teleocr service is unreachable", provider=self.descriptor.id
             ) from exc

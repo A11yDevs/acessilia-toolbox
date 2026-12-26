@@ -40,12 +40,16 @@ from acessilia_toolbox.core.fingerprint import (
     fingerprint_stream,
 )
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
+from acessilia_toolbox.core.operations import note_never_started
 from acessilia_toolbox.core.provider import (
     ProviderDescriptor,
     ProviderHealth,
     require_implemented_version,
 )
-from acessilia_toolbox.providers.http_support import format_http_error
+from acessilia_toolbox.providers.http_support import (
+    format_http_error,
+    note_if_never_connected,
+)
 
 # Adapter implementation identity, independent of the optional homr engine.
 HOMR_ADAPTER_VERSION = "0.1.0"
@@ -257,6 +261,7 @@ class HomrProvider:
         try:
             import homr  # type: ignore[import,unused-ignore]  # noqa: F401
         except ImportError as exc:
+            note_never_started(exc)
             raise ProviderUnavailableError(
                 "homr is not installed; install the 'music' extra "
                 "(pip install .[music])",
@@ -403,6 +408,7 @@ class AudiverisProvider:
                 body = response.json()
                 version = self._server_version(client)
         except httpx.TimeoutException as exc:
+            note_if_never_connected(exc)
             raise ProviderTimeoutError(
                 f"audiveris-serve timed out after "
                 f"{self.descriptor.timeout_seconds}s",
@@ -415,6 +421,7 @@ class AudiverisProvider:
                 status_code=exc.response.status_code,
             ) from exc
         except httpx.HTTPError as exc:
+            note_if_never_connected(exc)
             raise ProviderUnavailableError(
                 f"audiveris-serve unreachable at {self.base_url}",
                 provider=self.descriptor.id,

@@ -26,7 +26,9 @@ from acessilia_toolbox.core.errors import (
 )
 from acessilia_toolbox.core.fingerprint import fingerprint_bytes
 from acessilia_toolbox.core.normalization.extraction import BinaryOutput, ExtractionResult
+from acessilia_toolbox.core.operations import note_work_started
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
+from acessilia_toolbox.providers.http_support import note_if_never_connected
 
 LOG = logging.getLogger(__name__)
 
@@ -115,12 +117,15 @@ class PandocSidecarProvider:
                 files={"file": (filename, payload, "application/json")},
                 data={"lang": lang},
             )
+            note_work_started()
         except httpx.TimeoutException as exc:
+            note_if_never_connected(exc)
             raise ProviderTimeoutError(
                 f"{label} rendering timed out after {self.descriptor.timeout_seconds}s",
                 provider=self.descriptor.id,
             ) from exc
         except httpx.RequestError as exc:
+            note_if_never_connected(exc)
             raise ProviderUnavailableError(
                 f"{label} renderer is not reachable at {self.base_url}: {exc}",
                 provider=self.descriptor.id,

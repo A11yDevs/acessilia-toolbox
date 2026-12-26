@@ -8,6 +8,8 @@ from typing import Any
 
 import httpx
 
+from acessilia_toolbox.core.operations import note_never_started, note_work_started
+
 # Keys sidecars use for the human-readable reason a request failed. FastAPI
 # (and therefore docling-serve, mineru-api and most of our sidecars) answers
 # with ``detail``; other services use ``message`` or ``error``.
@@ -18,6 +20,19 @@ DEFAULT_MAX_LENGTH = 500
 # ANSI escape sequences (CSI and two-character escapes). They must not reach a
 # log line or an API consumer: a sidecar can emit colored output or binary junk.
 _ANSI_ESCAPE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])")
+
+
+def note_if_never_connected(failure: httpx.HTTPError) -> None:
+    """Record that an execution request failed before a connection existed.
+
+    Nothing was sent, so the service cannot be working on it and the physical slot
+    of the attempt is released. Any other failure, a read timeout or a connection
+    lost included, may leave the service working and proves nothing (AR-03).
+    """
+    if isinstance(failure, (httpx.ConnectError, httpx.ConnectTimeout)):
+        note_never_started(failure)
+    else:
+        note_work_started()
 
 
 def _sanitize(value: Any, max_length: int) -> str:

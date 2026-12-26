@@ -28,7 +28,10 @@ from acessilia_toolbox.core.errors import (
 from acessilia_toolbox.core.fingerprint import fingerprint_bytes
 from acessilia_toolbox.core.normalization.extraction import BinaryOutput, ExtractionResult
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
-from acessilia_toolbox.providers.http_support import format_http_error
+from acessilia_toolbox.providers.http_support import (
+    format_http_error,
+    note_if_never_connected,
+)
 
 LOG = logging.getLogger(__name__)
 
@@ -241,10 +244,12 @@ class PiperTtsProvider:
         try:
             response = client.post(SYNTHESIZE_PATH, data=data)
         except httpx.TimeoutException as exc:
+            note_if_never_connected(exc)
             raise ProviderTimeoutError(
                 f"piper-tts synthesis timed out: {exc}", provider=self.descriptor.id
             ) from exc
         except httpx.RequestError as exc:
+            note_if_never_connected(exc)
             raise ProviderUnavailableError(
                 f"piper-tts sidecar unreachable: {exc}", provider=self.descriptor.id
             ) from exc
