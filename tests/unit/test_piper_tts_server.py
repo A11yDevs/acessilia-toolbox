@@ -5,6 +5,7 @@ The real engine runs in the image's smoke check (``scripts/smoke_sidecar.py``).
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
 import sys
@@ -64,11 +65,13 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[TestClie
 
     voice = SimpleNamespace(config=SimpleNamespace(sample_rate=RATE), synthesize=synthesize)
     monkeypatch.setattr(module, "_get_voice", lambda name: voice)
+    (tmp_path / "pt_BR-faber-medium.onnx").write_bytes(b"model")
     encoder = ModuleType("lameenc")
     monkeypatch.setattr(encoder, "Encoder", FakeEncoder, raising=False)
     monkeypatch.setitem(sys.modules, "lameenc", encoder)
     FakeEncoder.created = []
     with TestClient(module.app) as test_client:
+        FakeEncoder.created = []
         yield test_client
 
 
@@ -122,3 +125,54 @@ def test_wav_stays_the_format_of_a_request_that_names_none(client: TestClient) -
 
 def test_unknown_format_is_refused(client: TestClient) -> None:
     assert client.post("/synthesize", data={"text": "Um.", "format": "ogg"}).status_code == 422
+
+
+def test_health_needs_a_default_voice_that_spoke(client: TestClient) -> None:
+    assert client.get("/health").status_code == 200
+    assert client.get("/version").json()["default_voice_sha256"] == (
+        hashlib.sha256(b"model").hexdigest()
+    )
+
+
+@pytest.mark.parametrize("defect", ["no-model", "broken-model", "silent"])
+def test_health_fails_while_the_default_voice_cannot_speak(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, defect: str
+) -> None:
+    """The port answers in all three cases, so an open port proves nothing."""
+    module = sys.modules["piper_tts_server"]
+
+    def broken(text: str, syn_config: Any = None) -> Iterator[Any]:
+        if defect == "broken-model":
+            raise RuntimeError("invalid graph")
+        return iter([])
+
+    voice = SimpleNamespace(config=SimpleNamespace(sample_rate=RATE), synthesize=broken)
+    if defect == "no-model":
+        (tmp_path / "pt_BR-faber-medium.onnx").unlink()
+    else:
+        monkeypatch.setattr(module, "_get_voice", lambda name: voice)
+
+    module._check_default_voice()
+
+    assert client.get("/health").status_code == 503
+    assert client.get("/version").json()["default_voice_sha256"] == ""
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+def test_a_missing_voice_is_downloaded_only_when_allowed(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, allowed: bool
+) -> None:
+    module = sys.modules["piper_tts_server"]
+    fetched: list[str] = []
+
+    def fetch(url: str, target: str) -> None:
+        fetched.append(url)
+        Path(target).write_bytes(b"x")
+
+    monkeypatch.setattr(module, "DOWNLOAD_VOICES", allowed)
+    monkeypatch.setattr(module.urllib.request, "urlretrieve", fetch)
+    name = "pt_BR-edresson-low"
+    module._download_model_if_missing(
+        name, tmp_path / f"{name}.onnx", tmp_path / f"{name}.onnx.json"
+    )
+    assert len(fetched) == (2 if allowed else 0)

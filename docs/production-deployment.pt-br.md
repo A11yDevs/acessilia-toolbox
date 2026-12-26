@@ -150,7 +150,7 @@ implantado separadamente e nunca é atualizado por esses comandos.
    conjunto fixado, executa o Compose com `--wait` somente para serviços
    permanentes (o inicializador é tratado pela dependência de conclusão),
    confere os IDs das imagens e
-   a saúde dos serviços, Docling, MinerU e a cadeia VLM autenticada.
+   a saúde dos serviços, Docling, MinerU, Piper e a cadeia VLM autenticada.
 5. Teste um documento representativo em fusion dual, exportações, interfaces,
    e-mail, links preservados e rejeição de links expirados antes de liberar o
    tráfego. Saúde não substitui aceitação funcional.
@@ -196,6 +196,33 @@ prontidão. Promova juntos a imagem da Toolbox,
 - O rollback exige a imagem anterior da Toolbox, o sidecar MinerU anterior e o
   registro de provedores anterior juntos. Restaurar apenas um lado deixa o
   protocolo incompatível.
+
+## Sidecar de fala Piper
+
+O Piper é o provedor principal de `audio.synthesize`
+([audio-synthesize.pt-br.md](audio-synthesize.pt-br.md)). Nada recorre ao `edge-tts` quando ele
+falha: o job informa que o MP3 não está disponível, e o texto não sai do servidor.
+
+- `PRODUCTION_PIPER_TTS_IMAGE` não tem digest aprovado no exemplo, e a verificação recusa o
+  conjunto até que ele seja definido. A voz está dentro da imagem e o serviço não tem volume,
+  então o digest cobre também o modelo.
+- Uma instalação existente também precisa do novo `docker-compose.production.yml` e de um
+  `providers-config.yaml` com o provedor `piper-tts`. `PIPER_TTS_URL` deve continuar
+  `http://piper-tts:5012`; a verificação recusa outro endereço.
+- O serviço só fica saudável depois que a voz padrão falou naquele processo, então o `--apply`
+  para quando o modelo não pode ser usado.
+
+Aceitação, primeiro em homologação e depois em produção, com um job do Core que peça o MP3
+(uma chamada só ao sidecar não comprova a cadeia):
+
+1. O job termina sem aviso sobre o MP3.
+2. O arquivo baixado não está vazio, é `audio/mpeg` e toca até o fim.
+3. O resultado de `audio.synthesize` informa `piper-tts` como provedor, e seu `toolchain` tem o
+   `default_voice_sha256` esperado.
+4. Com o `piper-tts` parado, um job informa que o MP3 não está disponível e ainda entrega os
+   outros formatos. Faça este só em homologação.
+
+Registre no inventário o digest, o SHA-256 da voz e as evidências.
 
 ## Homologação e encerramento do BHS
 

@@ -75,7 +75,7 @@ Runtime (< 0.1 Real-Time Factor on modern CPUs).
 Per Principle 4, it runs as an isolated HTTP sidecar service:
 - **Dockerfile:** `docker/piper-tts.Dockerfile`
 - **Default Port:** `5012`
-- **Default Model:** `pt_BR-faber-medium` (downloaded during build and cached in `/models`)
+- **Default Model:** `pt_BR-faber-medium` (part of the image, in `/models`; the build checks its digest)
 - **Published Image:** `ghcr.io/a11ydevs/acessilia-toolbox-piper-tts`
 
 **Configuration (`.env`):**
@@ -84,6 +84,7 @@ Per Principle 4, it runs as an isolated HTTP sidecar service:
 PIPER_TTS_URL=http://piper-tts:5012
 PIPER_TTS_PORT=5012
 # PIPER_TTS_IMAGE=ghcr.io/a11ydevs/acessilia-toolbox-piper-tts:develop
+#PIPER_DOWNLOAD_VOICES=false
 ```
 
 **Parameters:**
@@ -96,6 +97,14 @@ PIPER_TTS_PORT=5012
 | `length_scale` | `float` | `null` | Speed/duration scale (e.g. `1.1` for slower, `0.9` for faster) |
 | `noise_scale` | `float` | `null` | Phoneme noise scale (default `0.667`) |
 | `noise_w` | `float` | `null` | Phoneme width noise scale (default `0.8`) |
+
+`/health` answers 200 only after the default voice loaded and spoke one word in that process;
+otherwise it answers 503 with the reason. `/version` reports the SHA-256 of that voice's
+model, which goes to the `toolchain` of each result.
+
+Another voice must be in `/models`. With `PIPER_DOWNLOAD_VOICES=true` the sidecar downloads
+the known ones (`pt_BR-edresson-low`, `en_US-lessac-medium`) when a request names them. It is
+off by default, and production does not use it: the image's digest does not cover such a file.
 
 The sidecar encodes the MP3 sentence by sentence into one stream, so a long document does
 not hold its uncompressed audio in memory. It speaks one document at a time: a request

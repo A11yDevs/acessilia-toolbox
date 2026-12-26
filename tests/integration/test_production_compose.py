@@ -42,6 +42,14 @@ def production(tmp_path: Path) -> tuple[Path, dict]:
     }.items():
         runtime = runtime.replace(f"{key}=\n", f"{key}={value}\n")
     (tmp_path / ".env").write_text(runtime)
+    # The example leaves it empty: no Piper image was approved for production yet.
+    approved = (tmp_path / ".deploy.env").read_text()
+    digest = f"{deploy.REPOSITORIES['piper-tts']}@sha256:{'c' * 64}"
+    (tmp_path / ".deploy.env").write_text(
+        approved.replace(
+            "PRODUCTION_PIPER_TTS_IMAGE=\n", f"PRODUCTION_PIPER_TTS_IMAGE={digest}\n"
+        )
+    )
     result = subprocess.run(
         [*deploy.compose_command(tmp_path), "config", "--format", "json"],
         cwd=tmp_path,
@@ -55,7 +63,7 @@ def production(tmp_path: Path) -> tuple[Path, dict]:
 def test_production_resolves_without_host_ports_or_deployment_secret_leaks(production):
     directory, config = production
     deploy.check_config(config, directory)
-    assert len(config["services"]) == 12
+    assert len(config["services"]) == 13
     assert not {"nougat-serve", "audiveris-serve"} & set(config["services"])
     assert all(not service.get("ports") for service in config["services"].values())
     assert "PRODUCTION_TOOLBOX_IMAGE" not in config["services"]["toolbox"]["environment"]
@@ -78,6 +86,7 @@ def test_production_resolves_without_host_ports_or_deployment_secret_leaks(produ
         "minio-image-drift",
         "missing-registry",
         "extra-service",
+        "other-piper",
     ],
 )
 def test_preflight_rejects_unsafe_or_incompatible_stack(production, defect):
@@ -110,10 +119,25 @@ def test_preflight_rejects_unsafe_or_incompatible_stack(production, defect):
         services["minio-init"]["image"] = "cgr.dev/chainguard/minio@sha256:" + "a" * 64
     elif defect == "missing-registry":
         (directory / "providers-config.yaml").unlink()
+    elif defect == "other-piper":
+        env["PIPER_TTS_URL"] = "http://piper.invalid:5012"
     elif defect == "extra-service":
         services["unexpected"] = {"image": "unexpected:latest"}
     with pytest.raises(ValueError):
         deploy.check_config(config, directory)
+
+
+def test_the_example_refuses_to_start_without_an_approved_piper_digest(production):
+    directory, _ = production
+    shutil.copyfile(ROOT / "deploy/production/deploy.env.example", directory / ".deploy.env")
+    with pytest.raises(ValueError, match="Compose configuration failed"):
+        deploy.check(directory)
+
+
+def test_the_voice_of_production_comes_only_from_the_image(production):
+    piper = production[1]["services"]["piper-tts"]
+    assert not piper.get("volumes")
+    assert "PIPER_DOWNLOAD_VOICES" not in (piper.get("environment") or {})
 
 
 def test_wrapper_defaults_to_check_and_reports_no_secrets(production):

@@ -6,6 +6,7 @@ Produces WAV or MP3 audio for consumption by the Acessilia Toolbox.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import logging
 import os
@@ -31,12 +32,20 @@ except Exception:
 MODELS_DIR = Path(os.getenv("PIPER_MODELS_DIR", "/models"))
 DEFAULT_VOICE = os.getenv("PIPER_DEFAULT_VOICE", "pt_BR-faber-medium")
 
+#: Off by default: a voice fetched at run time is not in the image, so its digest does not
+#: cover it, and the request depends on another site.
+DOWNLOAD_VOICES = os.getenv("PIPER_DOWNLOAD_VOICES", "false").strip().lower() == "true"
+
 #: Constant bit rate of the MP3: mono speech at the 16-22 kHz of the Piper voices.
 MP3_BIT_RATE_KBPS = 64
 
 _loaded_voices: dict[str, Any] = {}
 _model_lock = threading.Lock()
 _inference_lock = threading.Lock()
+
+#: SHA-256 of the default voice's model, set once it has spoken; until then /health fails.
+_default_voice_sha256: str | None = None
+_default_voice_error = "the default voice was not loaded yet"
 
 # Mapping of known popular voices to their Hugging Face paths for on-demand downloading
 _KNOWN_VOICES: dict[str, str] = {
@@ -47,8 +56,8 @@ _KNOWN_VOICES: dict[str, str] = {
 
 
 def _download_model_if_missing(voice_name: str, onnx_path: Path, json_path: Path) -> None:
-    """Download known model files on demand if missing from MODELS_DIR."""
-    if onnx_path.is_file() and json_path.is_file():
+    """Download known model files on demand, when that is allowed, if they are missing."""
+    if not DOWNLOAD_VOICES or (onnx_path.is_file() and json_path.is_file()):
         return
 
     rel_path = _KNOWN_VOICES.get(voice_name)
@@ -152,10 +161,33 @@ def _encode_mp3(chunks: Iterator[Any], sample_rate: int) -> tuple[bytes, float]:
     return bytes(encoded), pcm_bytes / (2 * sample_rate)
 
 
+def _check_default_voice() -> None:
+    """Load the default voice and speak one word with it, the way a request does."""
+    global _default_voice_error, _default_voice_sha256
+    _default_voice_sha256 = None
+    try:
+        voice = _get_voice(DEFAULT_VOICE)
+        with _inference_lock:
+            _, seconds = _encode_mp3(voice.synthesize("Pronto."), voice.config.sample_rate)
+        if seconds <= 0:
+            raise RuntimeError("the default voice produced no audio")
+        with (MODELS_DIR / f"{DEFAULT_VOICE}.onnx").open("rb") as model:
+            _default_voice_sha256 = hashlib.file_digest(model, "sha256").hexdigest()
+    except HTTPException as exc:
+        _default_voice_error = str(exc.detail)
+    except Exception as exc:
+        _default_voice_error = f"{type(exc).__name__}: {exc}"
+    if _default_voice_sha256 is None:
+        LOG.error("Default voice '%s' is not usable: %s", DEFAULT_VOICE, _default_voice_error)
+    else:
+        LOG.info("Default voice '%s' ready (sha256 %s)", DEFAULT_VOICE, _default_voice_sha256)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     LOG.info("Starting Piper TTS sidecar (models dir: %s)...", MODELS_DIR)
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    _check_default_voice()
     yield
     with _model_lock:
         _loaded_voices.clear()
@@ -166,6 +198,9 @@ app = FastAPI(title="piper-tts", lifespan=lifespan)
 
 @app.get("/health")
 def health():
+    """Healthy only after the default voice spoke in this process."""
+    if _default_voice_sha256 is None:
+        raise HTTPException(status_code=503, detail=_default_voice_error)
     return {"status": "ok", "version": "1.2.0", "models_dir": str(MODELS_DIR)}
 
 
@@ -176,6 +211,7 @@ def version():
         "piper": PIPER_VERSION,
         "engine": "piper-onnx",
         "default_voice": DEFAULT_VOICE,
+        "default_voice_sha256": _default_voice_sha256 or "",
     }
 
 

@@ -290,6 +290,8 @@ services:
       - "127.0.0.1:${PIPER_TTS_PORT:-5012}:5012"
     volumes:
       - piper-models:/models
+    environment:
+      PIPER_DOWNLOAD_VOICES: ${PIPER_DOWNLOAD_VOICES:-false}
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:5012/health || exit 1"]
       interval: 15s

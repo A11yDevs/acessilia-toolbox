@@ -41,6 +41,11 @@ versions.
 - `edge-tts` sends the text of the document to Microsoft and is off by default. A
   deployment serves it with `TOOLBOX_EDGE_TTS_ENABLED=true`; otherwise it is absent from
   `/v1/providers` and a request for it fails with `provider_not_found`.
+- The `piper-tts` sidecar is healthy only after its default voice spoke, reports the SHA-256 of
+  that voice, and no longer downloads other voices unless `PIPER_DOWNLOAD_VOICES=true`.
+- The production Compose declares `piper-tts`. Set `PRODUCTION_PIPER_TTS_IMAGE` to an approved
+  digest before the next promotion; the check fails without it
+  ([production-deployment.md](production-deployment.md#piper-speech-sidecar)).
 
 See [audio-synthesize.md](audio-synthesize.md).
 
