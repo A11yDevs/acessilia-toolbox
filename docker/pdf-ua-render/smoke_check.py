@@ -42,8 +42,11 @@ the page as written, read from the position of its words: every word, the indent
 repeated spaces, a tab as four spaces and the blank lines. Only a line wider than the page
 may break, at a single space. Each block must fit on one page.
 
+With ``--line=TEXT`` (table-smoke.json), the raw text must have TEXT as a whole line, once:
+its title is also its first heading, and only the heading is printed.
+
 Usage: ``smoke_check.py PDF [--require-double-struck] [--require-lists] [--caption=TEXT ...]
-[--require-quotes] [--code=JSON] [EXPECTED_ALT ...]``.
+[--require-quotes] [--code=JSON] [--line=TEXT ...] [EXPECTED_ALT ...]``.
 """
 
 import html
@@ -423,6 +426,7 @@ REQUIRE_DOUBLE_STRUCK = "--require-double-struck"
 REQUIRE_LISTS = "--require-lists"
 CAPTION = "--caption="
 CODE = "--code="
+LINE = "--line="
 REQUIRE_QUOTES = "--require-quotes"
 
 
@@ -432,12 +436,13 @@ if __name__ == "__main__":
     require_double_struck = REQUIRE_DOUBLE_STRUCK in options
     require_lists = REQUIRE_LISTS in options
     printed = [QUOTES] if REQUIRE_QUOTES in options else []
+    printed += [arg.removeprefix(LINE) for arg in options if arg.startswith(LINE)]
     code_files = [arg.removeprefix(CODE) for arg in options if arg.startswith(CODE)]
     captions = [arg.removeprefix(CAPTION) for arg in options if arg.startswith(CAPTION)]
     expected_alts = [
         arg for arg in options
         if arg not in (REQUIRE_DOUBLE_STRUCK, REQUIRE_LISTS, REQUIRE_QUOTES)
-        and not arg.startswith((CAPTION, CODE))
+        and not arg.startswith((CAPTION, CODE, LINE))
     ]
     texts = formula_alternate_texts(pdf)
     for expected in expected_alts or [EXPECTED]:

@@ -2,7 +2,8 @@
 
 Thin client of the ``/render/docx`` route of the ``pdf-ua-render`` sidecar,
 which runs the same pinned Pandoc as the PDF/UA export (see ``pandoc_sidecar``).
-DOCX needs no TeX, so only the sidecar and Pandoc versions enter the cache key.
+DOCX needs no TeX, so only the sidecar, Pandoc and what the sidecar gives it (a template
+and a filter) enter the cache key.
 """
 
 from __future__ import annotations
@@ -25,7 +26,14 @@ class PandocDocxProvider(CanonicalPandocProvider):
     SUFFIX = "docx"
     # A DOCX file is a ZIP archive.
     MAGIC = b"PK\x03\x04"
-    VERSION_KEYS = ("version", "pandoc")
+    # Nothing of TeX: it does not shape a DOCX. A sidecar before 1.2.0 has no digests to
+    # report, because it used Pandoc's own template and no filter.
+    VERSION_KEYS = (
+        "version",
+        "pandoc",
+        "docx_template_sha256",
+        "repeated_title_filter_sha256",
+    )
     FORMAT = "docx"
     #: One render, bounded by the provider's timeout.
     TOTAL_SECONDS = 180.0

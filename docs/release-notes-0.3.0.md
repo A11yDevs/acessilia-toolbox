@@ -107,6 +107,18 @@ as paragraphs ([canonical-prepare.md](canonical-prepare.md)).
 **Update the Core first**: it must already be running 0.3.85 or newer. An older one refuses
 the answers of this composition, and every job fails.
 
+## A title that is also the first heading is printed once
+
+In DOCX and PDF/UA, a title with the same text as the heading that opens the body was printed
+twice in a row, and a screen reader said it twice (A11yDevs/acessilia#1315). Only the heading is
+printed now. The title stays in the file's metadata. It is still printed when it differs, when it
+or the heading is not plain text (a formula, a note, a link), or when something else is printed
+between them, such as a subtitle ([pdf-ua-export.md](pdf-ua-export.md#title)).
+This holds for versions 1 and 2 of both capabilities. The `pdf-ua-render` sidecar goes from
+1.1.0 to 1.2.0, so files cached under 1.1.0 are rendered again. The cache key and the `toolchain`
+of the results now have the digest of each template and filter that shapes the format. The Core does not change, and
+the Toolbox and the sidecar can be updated or returned in any order.
+
 ## Docstruct 0.6.8
 
 The pinned `acessilia-docstruct` moves from 0.6.7 to 0.6.8. In the TXT, and in the MP3 made

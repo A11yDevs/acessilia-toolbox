@@ -74,6 +74,18 @@ def client() -> TestClient:
     return TestClient(module.app)
 
 
+def test_the_title_is_printed_once_and_never_lost(capsys: pytest.CaptureFixture[str]) -> None:
+    """The image's build check. Its template comparison needs the Pandoc that the image pins."""
+    path = SERVER_PATH.parent / "title_check.py"
+    spec = importlib.util.spec_from_file_location("pdf_ua_title_check_it", path)
+    assert spec is not None and spec.loader is not None
+    check = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = check
+    spec.loader.exec_module(check)
+
+    assert check.main(SERVER_PATH.parent) == 0, capsys.readouterr().out
+
+
 def test_server_renders_an_accessible_docx_without_local_files(client: TestClient) -> None:
     response = client.post(
         "/render/docx",

@@ -277,23 +277,30 @@ def test_binary_outputs_require_an_artifact_store_before_rendering() -> None:
     assert not any(call.url.path == "/render" for call in calls)
 
 
-def test_toolchain_upgrade_changes_the_cache_key(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("latex_kernel", "2026-06-01 pl0"),
+        ("template_sha256", "cd" * 32),
+        ("formula_alt_filter_sha256", "cd" * 32),
+        ("repeated_title_filter_sha256", "cd" * 32),
+    ],
+)
+def test_a_change_to_what_shapes_the_pdf_changes_the_cache_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
     handler, _ = sidecar()
     executor = executor_with(
         provider_with(handler), store=FilesystemArtifactStore(tmp_path), cache=MemoryCache()
     )
     before = export(executor).provenance.cache_key
 
-    original_versions = dict(VERSIONS)
-    VERSIONS["latex_kernel"] = "2026-06-01 pl0"
-    try:
-        after = export(executor)
-    finally:
-        VERSIONS.clear()
-        VERSIONS.update(original_versions)
+    monkeypatch.setitem(VERSIONS, name, value)
+    after = export(executor)
 
     assert after.provenance.cache_key != before
     assert not after.provenance.cache_hit
+    assert after.document["toolchain"][name] == value
 
 
 # ── Sidecar server ──────────────────────────────────────────────────────
@@ -445,15 +452,29 @@ def test_server_renders_through_the_formula_alt_filter(
     post_ast(client, AST_BYTES)
 
     assert f"--lua-filter={server.FORMULA_ALT_FILTER_PATH}" in commands[0]
+    assert f"--lua-filter={server.REPEATED_TITLE_FILTER_PATH}" in commands[0]
 
 
-def test_toolchain_reports_the_formula_alt_filter_digest(server: Any) -> None:
+def test_toolchain_reports_the_digest_of_each_file_that_shapes_the_output(server: Any) -> None:
     server.toolchain.cache_clear()
     try:
-        digest = server.toolchain()["formula_alt_filter_sha256"]
+        reported = server.toolchain()
     finally:
         server.toolchain.cache_clear()
-    assert digest == hashlib.sha256(server.FORMULA_ALT_FILTER_PATH.read_bytes()).hexdigest()
+    for name, path in {
+        "template_sha256": server.TEMPLATE_PATH,
+        "formula_alt_filter_sha256": server.FORMULA_ALT_FILTER_PATH,
+        "repeated_title_filter_sha256": server.REPEATED_TITLE_FILTER_PATH,
+        "docx_template_sha256": server.DOCX_TEMPLATE_PATH,
+    }.items():
+        assert reported[name] == hashlib.sha256(path.read_bytes()).hexdigest(), name
+
+
+def test_both_templates_leave_out_a_title_that_the_body_prints() -> None:
+    templates = SERVER_PATH.parent / "templates"
+    for name, printed in {"pdf_ua.tex": "\\maketitle", "docx.openxml": "<w:p>"}.items():
+        template = (templates / name).read_text(encoding="utf-8")
+        assert f"$if(title-in-body)$\n$else$\n{printed}" in template.replace("    <", "<"), name
 
 
 def test_server_health_fails_without_the_formula_alt_filter(

@@ -18,8 +18,8 @@ every other raw format (TeX, HTML, ...) without a trace. Pandoc runs with
 files or URLs; a dropped image leaves its alt text behind.
 
 ``/health`` checks the whole toolchain, TeX included, although ``/render/docx``
-needs only Pandoc: one health state for one image, at the cost of reporting the
-DOCX route down when only TeX is broken.
+needs only Pandoc, its template and one filter: one health state for one image, at
+the cost of reporting the DOCX route down when only TeX is broken.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ from typing import Annotated, Any
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = "1.2.0"
 TEMPLATE_PATH = Path(
     os.environ.get("PDF_UA_TEMPLATE", Path(__file__).parent / "templates" / "pdf_ua.tex")
 )
@@ -47,6 +47,14 @@ FORMULA_ALT_FILTER_PATH = Path(
     os.environ.get(
         "PDF_UA_FORMULA_ALT_FILTER", Path(__file__).parent / "filters" / "formula_alt.lua"
     )
+)
+REPEATED_TITLE_FILTER_PATH = Path(
+    os.environ.get(
+        "PDF_UA_REPEATED_TITLE_FILTER", Path(__file__).parent / "filters" / "repeated_title.lua"
+    )
+)
+DOCX_TEMPLATE_PATH = Path(
+    os.environ.get("DOCX_TEMPLATE", Path(__file__).parent / "templates" / "docx.openxml")
 )
 ENGINE = os.environ.get("PDF_UA_ENGINE", "lualatex")
 RENDER_TIMEOUT_SECONDS = int(os.environ.get("PDF_UA_TIMEOUT_SECONDS", "150"))
@@ -94,42 +102,53 @@ def _latex_kernel() -> str:
     return f"{release.group(1)} pl{patch.group(1)}" if patch else release.group(1)
 
 
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else ""
+
+
 @lru_cache(maxsize=1)
 def toolchain() -> dict[str, str]:
     """Versions of everything that shapes the PDF; computed once per process."""
     pandoc = _run_version(["pandoc", "--version"]).removeprefix("pandoc").strip()
     engine = _run_version([ENGINE, "--version"])
-    template_sha256 = (
-        hashlib.sha256(TEMPLATE_PATH.read_bytes()).hexdigest() if TEMPLATE_PATH.is_file() else ""
-    )
-    # The filter writes the formulas' alternate text, so it shapes the PDF too.
-    formula_alt_filter_sha256 = (
-        hashlib.sha256(FORMULA_ALT_FILTER_PATH.read_bytes()).hexdigest()
-        if FORMULA_ALT_FILTER_PATH.is_file()
-        else ""
-    )
     return {
         "pandoc": pandoc,
         "engine": ENGINE,
         "engine_version": engine,
         "latex_kernel": _latex_kernel(),
-        "template_sha256": template_sha256,
-        "formula_alt_filter_sha256": formula_alt_filter_sha256,
+        "template_sha256": _sha256(TEMPLATE_PATH),
+        # The filters shape the files too: the formulas' alternate text, the title.
+        "formula_alt_filter_sha256": _sha256(FORMULA_ALT_FILTER_PATH),
+        "repeated_title_filter_sha256": _sha256(REPEATED_TITLE_FILTER_PATH),
+        "docx_template_sha256": _sha256(DOCX_TEMPLATE_PATH),
     }
 
 
 def _missing_components() -> list[str]:
+    """What ``/render`` needs and is not there."""
     missing = [name for name in ("pandoc", ENGINE) if shutil.which(name) is None]
     if not TEMPLATE_PATH.is_file():
         missing.append(f"template {TEMPLATE_PATH}")
-    if not FORMULA_ALT_FILTER_PATH.is_file():
-        missing.append(f"filter {FORMULA_ALT_FILTER_PATH}")
+    for path in (FORMULA_ALT_FILTER_PATH, REPEATED_TITLE_FILTER_PATH):
+        if not path.is_file():
+            missing.append(f"filter {path}")
+    return missing
+
+
+def _missing_docx_components() -> list[str]:
+    """What ``/render/docx`` needs and is not there."""
+    missing = [] if shutil.which("pandoc") else ["pandoc"]
+    if not DOCX_TEMPLATE_PATH.is_file():
+        missing.append(f"template {DOCX_TEMPLATE_PATH}")
+    if not REPEATED_TITLE_FILTER_PATH.is_file():
+        missing.append(f"filter {REPEATED_TITLE_FILTER_PATH}")
     return missing
 
 
 @app.get("/health")
 def health() -> dict[str, Any]:
-    missing = _missing_components()
+    # Both routes, each missing component once.
+    missing = list(dict.fromkeys(_missing_components() + _missing_docx_components()))
     if missing:
         raise HTTPException(status_code=503, detail=f"missing: {', '.join(missing)}")
     return {"status": "ok", "version": SERVER_VERSION}
@@ -248,6 +267,7 @@ def render(
             f"--pdf-engine={ENGINE}",
             f"--template={TEMPLATE_PATH}",
             f"--lua-filter={FORMULA_ALT_FILTER_PATH}",
+            f"--lua-filter={REPEATED_TITLE_FILTER_PATH}",
             "-V",
             f"lang={lang}",
             "-o",
@@ -290,8 +310,8 @@ def render_docx(
     content = file.file.read()
     _parse_ast(content, RAW_DOCX_FORMATS, "OpenXML")
     _check_lang(lang)
-    if shutil.which("pandoc") is None:
-        raise HTTPException(status_code=503, detail="missing: pandoc")
+    if missing := _missing_docx_components():
+        raise HTTPException(status_code=503, detail=f"missing: {', '.join(missing)}")
 
     with tempfile.TemporaryDirectory(prefix="docx-") as tmp:
         workdir = Path(tmp)
@@ -305,6 +325,8 @@ def render_docx(
             "--standalone",
             # No file or network reads: images and includes in the AST stay out.
             "--sandbox",
+            f"--template={DOCX_TEMPLATE_PATH}",
+            f"--lua-filter={REPEATED_TITLE_FILTER_PATH}",
             "--metadata",
             f"lang={lang}",
             "-o",
