@@ -2,9 +2,10 @@
 
 [Brazilian Portuguese](constitution.pt-br.md)
 
-- **Amendment version:** A01–A03@1.
-- **Ratification:** 2026-12-06, explicitly ratified by the maintainer.
-- **Scope:** the explicitly adopted, versioned, opt-in pilot profile described in
+- **Amendment versions:** A01–A03@1; DN-04@1.
+- **Ratification:** A01–A03@1 on 2026-12-06 and DN-04@1 on 2026-12-26, explicitly ratified by the maintainer.
+- **Scope of DN-04@1:** every profile, for release 0.3.0.
+- **Scope of A01–A03@1:** the explicitly adopted, versioned, opt-in pilot profile described in
   Core [ADR-0041 (ratified source)](https://github.com/A11yDevs/acessilia/blob/45e6992a79db3063c864f1c1e18e1fa9522cea67/docs/adr/0041-pilot-logical-commitment.md)
   ([integration PR #1096](https://github.com/A11yDevs/acessilia/pull/1096)).
   Statelessness regarding workflow, planning, agent sessions and semantic decisions,
@@ -55,6 +56,21 @@ capabilities to agentic systems.
 Applicability: architectural invariant; concrete persistence and topology are
 limited to the explicitly adopted pilot profile and the component boundaries
 specified above (ADR-0041, A01).
+
+### DN-04 — Primary transport addendum (DN-04@1; ratified 2026-12-26)
+
+> REST is the primary supported transport for 0.3.0. It preserves
+> authentication, versioned capability binding, artifact references, operation
+> identity, cancellation and typed errors. MCP remains an available interface
+> derived from the same capabilities. MCP over HTTP, and full parity between the
+> two, are an evolution that does not block the release.
+
+Applicability: clarifies "Primary interfaces" above. It removes no interface and
+changes no contract. Sources: determination DN-04 of
+[Core #1068](https://github.com/A11yDevs/acessilia/issues/1068) and the
+disposition of Core
+[ADR-0027](https://github.com/A11yDevs/acessilia/blob/develop/docs/adr/0027-mcp-core-toolbox-contract.md),
+which stays Proposed until 2027-03-31.
 
 ## Objective
 
@@ -259,3 +275,7 @@ and Brazilian Portuguese as the primary supported languages.
   component's independent persistence boundary. Added the complete pt-BR mirror.
   A04–A05 belong to the canonical Core ADR-0006; no implementation or rollout is
   authorized by this record.
+- **DN-04@1 — 2026-12-26:** maintainer explicitly ratified the primary transport
+  addendum ([#389](https://github.com/A11yDevs/acessilia-toolbox/pull/389)),
+  which formalizes determination DN-04 of Core #1068. The original "Primary
+  interfaces" clause is preserved. No interface, contract or code changes.

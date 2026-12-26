@@ -2,9 +2,10 @@
 
 [English (authoritative)](constitution.md)
 
-- **Versão das emendas:** A01–A03@1.
-- **Ratificação:** 2026-12-06, explicitamente ratificadas pelo mantenedor.
-- **Escopo:** o perfil piloto explicitamente adotado, versionado e opt-in descrito na
+- **Versões das emendas:** A01–A03@1; DN-04@1.
+- **Ratificação:** A01–A03@1 em 2026-12-06 e DN-04@1 em 2026-12-26, explicitamente ratificadas pelo mantenedor.
+- **Escopo da DN-04@1:** todos os perfis, na versão 0.3.0.
+- **Escopo das A01–A03@1:** o perfil piloto explicitamente adotado, versionado e opt-in descrito na
   [ADR-0041 do Core (fonte ratificada)](https://github.com/A11yDevs/acessilia/blob/45e6992a79db3063c864f1c1e18e1fa9522cea67/docs/adr/0041-pilot-logical-commitment.pt-br.md)
   ([PR de integração #1096](https://github.com/A11yDevs/acessilia/pull/1096)).
   Statelessness quanto a workflow, planejamento, sessões de agente e decisões
@@ -56,6 +57,20 @@ versionadas para sistemas agênticos.
 Aplicabilidade: invariante arquitetural; persistência e topologia concretas
 limitam-se ao perfil piloto explicitamente adotado e às fronteiras dos componentes
 especificadas acima (ADR-0041, A01).
+
+### DN-04 — Adendo sobre o transporte principal (DN-04@1; ratificado em 2026-12-26)
+
+> REST é o transporte principal suportado na 0.3.0. Ele preserva autenticação,
+> vínculo versionado de capacidades, referências de artefatos, identidade da
+> operação, cancelamento e erros tipados. MCP continua disponível como interface
+> derivada das mesmas capacidades. MCP sobre HTTP e a paridade completa entre os
+> dois são uma evolução que não bloqueia a versão.
+
+Aplicabilidade: esclarece "Interfaces principais" acima. Não remove interface nem
+muda contrato. Fontes: determinação DN-04 da
+[issue 1068 do Core](https://github.com/A11yDevs/acessilia/issues/1068) e a disposição da
+[ADR-0027](https://github.com/A11yDevs/acessilia/blob/develop/docs/adr/0027-mcp-core-toolbox-contract.pt-br.md)
+do Core, que permanece Proposta até 2027-03-31.
 
 ## Objetivo
 
@@ -257,3 +272,8 @@ brasileiro como idiomas principais suportados.
   fronteira independente de persistência de cada componente. Adicionado o espelho
   pt-BR completo. A04–A05 pertencem à ADR-0006 canônica do Core; este registro não
   autoriza implementação ou rollout.
+- **DN-04@1 — 2026-12-26:** o mantenedor ratificou explicitamente o adendo sobre o
+  transporte principal ([#389](https://github.com/A11yDevs/acessilia-toolbox/pull/389)),
+  que formaliza a determinação DN-04 da issue 1068 do Core. A cláusula original
+  "Interfaces principais" está preservada. Nenhuma interface, contrato ou código
+  muda.
