@@ -102,7 +102,7 @@ from acessilia_toolbox.operations.text_batch import MAX_ID_LENGTH, bounded_array
 DOCSTRUCT_VERSION = version("acessilia-docstruct")
 #: The pinned Docstruct release the published algorithms come from. A runtime
 #: outside the pin is a provider-unavailable condition, not a bad request.
-DOCSTRUCT_PIN = "0.6.6"
+DOCSTRUCT_PIN = "0.6.7"
 PROVIDER_VERSION = "1.1.0"
 COMPOSITION: Literal["fusion-compare/1.0.0"] = "fusion-compare/1.0.0"
 
