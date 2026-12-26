@@ -91,6 +91,17 @@ number and wants one must write it in the caption. In the structure tree the cap
 a `Caption` element of its table; it was tagged as a column header
 ([pdf-ua-export.md](pdf-ua-export.md#table-captions)).
 
+## `document.canonical.prepare@1`: composition 1.1.0
+
+A caption that the extraction ties to one table of the same page goes into
+`table_ast.caption`, so the exports print it as the caption of that table. It was a
+paragraph beside it. The caption's element is reported in `omitted` with the new reason
+`table_caption`. A table with several captions, or with another one of its own, keeps them
+as paragraphs ([canonical-prepare.md](canonical-prepare.md)).
+
+**Update the Core first**: it must already be running 0.3.85 or newer. An older one refuses
+the answers of this composition, and every job fails.
+
 ## Docstruct 0.6.6
 
 The pinned `acessilia-docstruct` moves from 0.6.5 to 0.6.6. The caption of a table now

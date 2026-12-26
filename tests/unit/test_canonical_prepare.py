@@ -188,7 +188,106 @@ def test_the_pages_of_an_earlier_call_give_the_same_document(case: dict[str, Any
 def test_the_recorded_cases_reach_every_reason() -> None:
     seen = {item["reason"] for case in ORACLE for item in execute(case["request"])["omitted"]}
     published = RESULT_SCHEMA["$defs"]["OmittedElement"]["properties"]["reason"]["enum"]
-    assert seen == set(published)
+    # The recorded core left the captions as paragraphs (A11yDevs/acessilia#1308).
+    assert seen == set(published) - {"table_caption"}
+
+
+# -- Table captions ------------------------------------------------------------
+
+
+def table_element(**extra: Any) -> dict[str, Any]:
+    cells = [{"text": "Water", "header": False, "scope": "none", "rowspan": 1, "colspan": 1}]
+    tree = {"header": [], "body": [{"cells": cells}], "footer": []}
+    return element("t", "table", None, metadata={"table_ast": {**tree, **extra}})
+
+
+def caption(key: str = "c", text: str = "Table 1. Samples", **extra: Any) -> dict[str, Any]:
+    return element(key, "caption", text, parent_id="t", **extra)
+
+
+@pytest.mark.parametrize("above", [True, False])
+@pytest.mark.parametrize("repeated", [True, False])
+def test_the_caption_of_a_table_goes_into_the_table(above: bool, repeated: bool) -> None:
+    table = table_element(caption="Table 1. Samples") if repeated else table_element()
+    pair = [caption(), table] if above else [table, caption()]
+
+    result = run(request(elements(element("p"), *pair)))
+
+    assert [block["id"] for block in blocks(result)] == ["p", "t"]
+    assert blocks(result)[1]["table_ast"]["caption"] == "Table 1. Samples"
+    assert result["omitted"] == [{"element_id": "c", "reason": "table_caption"}]
+    assert "Table 1. Samples" in result["pages"][0]["text"]
+    [section] = result["document"]["sections"]
+    assert [block["type"] for block in section["blocks"]] == ["paragraph", "table"]
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        [caption(), caption("d", "Source: the laboratory"), table_element()],
+        [caption(), table_element(caption="Another caption")],
+        [{**caption(), "parent_id": None}, table_element()],
+        [{**caption(), "type": "paragraph"}, table_element()],
+        [{**caption(), "parent_id": "p"}, element("p", "picture", "A cup."), table_element()],
+    ],
+    ids=["two-captions", "another-caption", "no-parent", "not-a-caption", "of-a-picture"],
+)
+def test_a_caption_that_does_not_name_one_table_stays_a_paragraph(
+    items: list[dict[str, Any]],
+) -> None:
+    result = run(request(elements(*items)))
+
+    shown = {block["id"]: block for block in blocks(result)}
+    assert set(shown) == {item["id"] for item in items} and result["omitted"] == []
+    assert shown["c"]["text"] == "Table 1. Samples"
+    assert shown["t"]["table_ast"].get("caption") in (None, "Another caption")
+
+
+def test_each_caption_goes_to_its_own_table_whatever_the_order() -> None:
+    """The link decides, not the distance: here every caption is nearest to another table."""
+    tables = [{**table_element(), "id": key} for key in ("a", "b", "c")]
+    captions = [
+        {**caption(f"of-{key}", f"Caption of {key}"), "parent_id": key} for key in ("c", "a", "b")
+    ]
+    mixed = [item for pair in zip(captions, tables, strict=True) for item in pair]
+
+    result = run(request(elements(*mixed)))
+
+    assert {block["id"]: block["table_ast"]["caption"] for block in blocks(result)} == {
+        key: f"Caption of {key}" for key in ("a", "b", "c")
+    }
+
+
+@pytest.mark.parametrize("text", [None, "", "  "])
+def test_a_caption_without_text_names_no_table(text: str | None) -> None:
+    result = run(request(elements({**caption(), "text": text}, table_element())))
+
+    assert [block["id"] for block in blocks(result)] == ["c", "t"] and result["omitted"] == []
+    assert "caption" not in blocks(result)[1]["table_ast"]
+
+
+def test_a_caption_on_another_page_stays_there() -> None:
+    structure = elements(table_element(), caption(page_number=2))
+    first = {**structure["pages"][0], "element_ids": ["t"]}
+    second = {**first, "page_number": 2, "element_ids": ["c"]}
+
+    result = run(request({**structure, "pages": [first, second]}))
+
+    assert [block["id"] for block in blocks(result)] == ["t", "c"]
+
+
+def test_a_caption_takes_its_converted_formulas_to_the_table() -> None:
+    spans = [
+        {"source": source, "latex": source, "mathml": "<math/>", "speech": "spoken"}
+        for source in ("x^2", "y^2")
+    ]
+    named = caption(text="Table 1. $x^2$ and $y^2$", metadata={"inline_math": spans})
+
+    result = run(request(elements(named, table_element())))
+
+    [table] = blocks(result)
+    assert [item["source"] for item in table["metadata"]["inline_math"]] == ["x^2", "y^2"]
+    assert [item["missing"] for item in result["math"]["expressions"]] == [[], []]
 
 
 # -- The closed metadata -------------------------------------------------------

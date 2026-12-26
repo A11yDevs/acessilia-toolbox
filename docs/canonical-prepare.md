@@ -101,7 +101,15 @@ before answering, and a lost element is an error.
 | `scene_text` | was read into the picture it lies in |
 | `empty_list_item` | is a list item without recoverable text |
 | `consumed_by_list` | was used to complete a list |
+| `table_caption` | is the caption of a table on the same page, now in `table_ast.caption` |
 | `not_on_a_page` | is listed by no page, such as a Docling group |
+
+`omitted` does not mean lost: `letterhead_member`, `scene_text`, `consumed_by_list` and
+`table_caption` say that the text is now in another block. For `table_caption` it is
+`table_ast.caption` of the table block whose `id` is the element's own `parent_id`. The
+caption moves only when that link exists and the table has no other caption. A caption the
+table already has counts as the same one only when the texts are equal, spaces at the ends
+aside; anything less certain stays a paragraph, since a wrong title is worse than a loose one.
 
 ## Limits and errors
 
