@@ -77,14 +77,14 @@ Version 2 validates the document as the TXT and HTML export does, builds the AST
 PDF/UA, can show as text only the formulas LaTeX refuses, in one request of up to 600 s.
 The providers and their configuration do not change ([canonical-render.md](canonical-render.md)).
 
+**Quotes in PDF/UA, versions 1 and 2.** Straight quotes, backticks and `<<` are printed as
+received. They became typographic characters, so code copied from the PDF did not run.
+
 **Table captions in PDF/UA, versions 1 and 2.** A caption is printed as received. LaTeX no
 longer adds "Table 1:" before it, so a caller of version 1 that sends a caption without a
 number and wants one must write it in the caption. In the structure tree the caption is now
 a `Caption` element of its table; it was tagged as a column header
 ([pdf-ua-export.md](pdf-ua-export.md#table-captions)).
-
-**Quotes in PDF/UA, versions 1 and 2.** Straight quotes, backticks and `<<` are printed as
-received. They became typographic characters, so code copied from the PDF did not run.
 
 ## Code listings read by Docling keep their lines
 
