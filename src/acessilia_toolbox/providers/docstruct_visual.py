@@ -10,6 +10,7 @@ from pydantic import BaseModel, TypeAdapter
 from acessilia_toolbox.operations.visual_context import (
     COMPOSITION,
     VisualContextRequestAdapter,
+    check_collapse_input,
     run_visual_context,
 )
 from acessilia_toolbox.providers.docstruct_envelope_provider import DocstructEnvelopeProvider
@@ -23,6 +24,9 @@ class DocstructVisualProvider(DocstructEnvelopeProvider):
     composition = COMPOSITION
     request_adapters: ClassVar[Mapping[int, TypeAdapter[Any]]] = {1: VisualContextRequestAdapter}
     pre_cache_validated = frozenset({(CAPABILITY, 1)})
+
+    def check_request(self, request: Any) -> None:
+        check_collapse_input(request)
 
     def run(
         self, request: Any, raw: Mapping[str, Any], check_deadline: Callable[[], None]

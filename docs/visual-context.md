@@ -53,8 +53,11 @@ A fixed pipeline, in this order:
 | `scene_text_residue` | The scene text the image must still carry beyond `text`. With `described=false`, all meaningful fragments. |
 
 The collapse is opt-in. `collapse_repetition` is required and has no schema
-default; send `false` unless the collapse is needed. Its input is bounded to
-6,000 characters and it is slow near that bound: see [Latency](#latency).
+default; send `false` unless the collapse is needed. When any
+entry of `scene_text` or `surrounding_text` is not empty (white space counts), its
+input is bounded to 6,000 characters and it is slow near that bound. When every entry
+is empty, only the 100,000 characters of `description` bound it. See
+[Latency](#latency).
 
 Collapsing is not idempotent over its own output: apply the result once and do
 not send it again with `collapse_repetition=true`.
@@ -99,7 +102,7 @@ characters.
 | `scene_text` / `surrounding_text` / `mentioned_elements` | 5,000 / 64 / 1,000 items of 10,000 characters |
 | `description` / element `text` | 100,000 / 1,000,000 characters |
 | `latex` / `text_layer` | 100,000 characters each |
-| With `collapse_repetition=true`: `description` plus every `scene_text` and `surrounding_text` entry | 6,000 characters in total |
+| With `collapse_repetition=true` and a non-empty entry in `scene_text` or `surrounding_text`: `description` plus every entry of both | 6,000 characters in total |
 | Execution budget | 30 s |
 
 | Condition | Error |
@@ -203,9 +206,42 @@ wall clock at 16,000 characters and 344 s at 32,000 in earlier rounds.
 Such a request returns `provider_timeout` and no result, because the deadline is
 checked after the collapse. Cancellation does not stop a collapse already running.
 
-A caller with more input than the limit must split it before asking for the
-collapse (a repetition that crosses a split is not seen as one run), or send
-`false`.
+A caller with more input than the limit sends `false`. It must not drop sources it
+needs, because they decide which repetition is legitimate, nor split the description: a
+repetition that crosses a split is not seen as one run, and each part loses the white
+space at its ends.
+
+### A description without sources
+
+The cost above is the scan of the sources, which each repeated n-gram pays. When
+every entry of `scene_text` and `surrounding_text` is empty there is nothing to scan,
+and the search for repetitions is close to linear, so the 6,000 bound does not apply and `description` keeps its
+own, 100,000 characters. The last rows of `python scripts/measure_collapse_cost.py`
+measure it at that size, with docstruct 0.6.8:
+
+| 100,000 characters, no sources | Wall clock (fastest / slowest) |
+|---|---|
+| one loop of one token | 0.02 / 0.02 s |
+| four copies of every token, one short of a cut | 0.18 / 0.18 s |
+| one token of `<` | 3.29 / 3.30 s |
+
+A single token of `<` is the slowest shape found, and it is not linear: the tag pattern
+that normalizes a token scans to its end from every `<`, so its cost grows with the
+square of the token.
+
+The whole operation, from the request bytes to the result, without the cache, called
+in one process on the same host:
+
+| 100,000 characters, no sources | Alone (3 calls) | Slowest of 4 at once |
+|---|---|---|
+| one loop of one token | 0.04 s | 0.16 s |
+| four copies of every token | 0.21 / 0.22 s | 0.95 s |
+| distinct words | 0.06 / 0.07 s | 0.25 s |
+| one token of `<` | 3.32 / 3.74 s | 15.2 s |
+
+The calls share one interpreter, so concurrent ones add up: enough calls of the last
+shape at once can exceed the 30 s budget and answer `provider_timeout`. As above, this
+is a measurement on one host, not a guarantee.
 
 Sentence removal and the residue are not bounded by the collapse limit; many
 fragments against a very long description are also costly.
