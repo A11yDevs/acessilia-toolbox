@@ -374,6 +374,190 @@ def test_null_labels_and_labels_for_another_format_are_refused():
         export.parse_request(body(request_for("txt", labels=PT_LABELS)))
 
 
+# --- Object markers ---------------------------------------------------------------
+
+PT_MARKERS = {"image": "imagem", "table": "tabela", "math": "fórmula"}
+
+
+def marked_request(output_format: str = "txt", **kwargs: Any) -> dict[str, Any]:
+    value = request_for(output_format, **kwargs)
+    value["authorization"]["options"]["object_markers"] = PT_MARKERS
+    return value
+
+
+@pytest.mark.parametrize("output_format", ["txt", "html"])
+def test_each_object_is_between_its_markers(store, output_format):
+    value = marked_request(output_format)
+    kinds = [b["type"] for s in value["document"]["sections"] for b in s["blocks"]]
+
+    document = run(executor(store), body(value)).document
+
+    text = store.get(document["artifact"]["artifact_id"]).decode("utf-8")
+    for kind, word in PT_MARKERS.items():
+        assert kinds.count(kind) > 0
+        assert text.count(f"[{word}]") == text.count(f"[/{word}]") == kinds.count(kind)
+        assert text.index(f"[{word}]") < text.index(f"[/{word}]")
+    receipt = json.loads(store.get(document["receipt"]["artifact_id"]))
+    assert receipt["authorization"]["options"]["object_markers"] == PT_MARKERS
+    assert "marker" not in json.dumps(receipt["normalized_document"])
+    filtered, marked = receipt["transformations"]
+    assert marked["algorithm"].startswith("docstruct.export.markers.wrap_object_markers@")
+    assert marked["input_digest"] == filtered["output_digest"]
+    assert marked["output_digest"] == receipt["renderer"]["input_digest"]
+    for name, instance in (("request", value), ("receipt", receipt)):
+        schema = json.loads((ROOT / f"schemas/canonical-export-{name}@1.json").read_text())
+        jsonschema.validate(instance, schema)
+
+
+def test_each_marker_is_next_to_its_object_in_every_section():
+    """Two objects in a row and one in a child section, in the order they are read."""
+    value = marked_request()
+    section = value["document"]["sections"][0]
+    section["blocks"] = [
+        {"id": "i1", "type": "image", "alt_text": "Um"},
+        {"id": "i2", "type": "image", "alt_text": "Dois"},
+        {"id": "p", "type": "paragraph", "text": "Texto"},
+    ]
+    section["children"] = [
+        {
+            "id": "s2",
+            "title": "Parte",
+            "level": 2,
+            "blocks": [{"id": "m", "type": "math", "text": "x"}],
+            "children": [],
+        }
+    ]
+
+    profiled, _ = export.prepare(export.parse_request(body(value)))
+
+    parent = profiled["sections"][0]
+    assert [block["id"] for block in parent["blocks"]] == [
+        "i1-marker-open", "i1", "i1-marker-close",
+        "i2-marker-open", "i2", "i2-marker-close", "p",
+    ]
+    assert [block.get("text") for block in parent["children"][0]["blocks"]] == [
+        "[fórmula]", "x", "[/fórmula]",
+    ]
+
+
+@pytest.mark.parametrize("output_format", ["txt", "docx", "pdf_ua"])
+def test_what_the_filter_leaves_behind_is_accepted_with_markers_too(output_format):
+    """A link to a hidden block and a hidden heading level are no fault of the markers."""
+    value = marked_request(output_format)
+    value["document"]["sections"][0]["blocks"] = [
+        {"id": "h2", "type": "heading", "level": 2, "text": "Dois", "verbosity": "technical"},
+        {"id": "h3", "type": "heading", "level": 3, "text": "Três"},
+        {"id": "p", "type": "paragraph", "text": "Ver nota", "metadata": {"ref": "#note"}},
+        {"id": "q", "type": "paragraph", "text": "Ver imagem", "metadata": {"ref": "#i"}},
+        {"id": "i", "type": "image", "alt_text": "Visível"},
+        {"id": "note", "type": "paragraph", "text": "Nota", "verbosity": "technical"},
+    ]
+
+    profiled, evidence = export.prepare(export.parse_request(body(value)))
+
+    left = {item[0] for item in export.audit_canonical_document(profiled)["BLOCKER"]}
+    assert len(left) == 2  # The document does exercise both faults.
+    assert len(evidence["transformations"]) == 2
+
+
+def test_an_object_the_profile_leaves_out_has_no_markers():
+    value = marked_request()
+    value["document"]["sections"][0]["blocks"].append(
+        {"id": "hidden", "type": "image", "alt_text": "Oculta", "verbosity": "technical"}
+    )
+
+    composed = export.compose(body(value))
+
+    assert b"Oculta" not in composed.artifact
+    assert composed.artifact == export.compose(body(marked_request())).artifact
+
+
+def test_omitted_markers_change_neither_the_file_nor_the_receipt():
+    composed = export.compose(body(request_for()))
+    assert composed.artifact == (FIXTURES / "positive/varied-artifact.txt").read_bytes()
+    receipt = json.loads(composed.receipt)
+    assert len(receipt["transformations"]) == 1
+    assert "object_markers" not in receipt["authorization"]["options"]
+
+
+def test_substituted_markers_do_not_verify():
+    composed = export.compose(body(marked_request()))
+    other = marked_request()
+    other["authorization"]["options"]["object_markers"] = {**PT_MARKERS, "image": "figura"}
+    with pytest.raises(export.CanonicalBindingError):
+        export.verify_composition(
+            body(other),
+            composed.receipt,
+            composed.artifact,
+            expected_evidence_digest=composed.evidence_digest,
+        )
+
+
+def test_a_marker_that_would_repeat_an_id_is_refused():
+    value = marked_request()
+    blocks = value["document"]["sections"][0]["blocks"]
+    image = next(block["id"] for block in blocks if block["type"] == "image")
+    blocks.append({"id": f"{image}-marker-open", "type": "paragraph", "text": "[imagem]"})
+    with pytest.raises(export.CanonicalAuditError):
+        export.compose(body(value))
+
+
+@pytest.mark.parametrize(
+    "markers",
+    [
+        None,
+        {"image": "imagem"},
+        {**PT_MARKERS, "code": "código"},
+        {**PT_MARKERS, "image": " "},
+        {**PT_MARKERS, "image": "[imagem"},
+    ],
+)
+def test_invalid_markers_are_refused(markers):
+    assert not accepted(markers)
+
+
+def accepted(markers: object) -> bool:
+    """Whether the markers are valid, once the four schemas and the DTO agree."""
+    value = request_for()
+    value["authorization"]["options"]["object_markers"] = markers
+    answers = set()
+    for path in sorted((ROOT / "schemas").glob("canonical-export-re[qc]*@?.json")):
+        schema = json.loads(path.read_text(encoding="utf-8"))
+        definition = {"$ref": "#/$defs/ObjectMarkers", "$defs": schema["$defs"]}
+        answers.add(jsonschema.Draft202012Validator(definition).is_valid(markers))
+    try:
+        export.parse_request(body(value))
+        answers.add(True)
+    except export.CanonicalExportError:
+        answers.add(False)
+    assert len(answers) == 1, "the schemas and the DTO disagree"
+    return answers.pop()
+
+
+@pytest.mark.parametrize(
+    "word",
+    [
+        "", " ", "   ", "[imagem", "$x$", "R$", r"\(x\)", "ima\\gem", "x" * 65,
+        "ima\x00gem", "ima\tgem", "ima\x85gem", "ima\xa0gem", "ima\u200bgem", "ima\u2028gem",
+        "ima\u2029gem", "ima\u202egem", "ima\u3000gem", "\ufeffimagem", "ima\uffffgem",
+        "imagem\n", "imagem\r", "imagem\r\n", "\nimagem", "ima\ngem",
+    ],
+)
+def test_a_word_that_is_not_plain_text_is_refused(word):
+    assert not accepted({**PT_MARKERS, "image": word})
+
+
+@pytest.mark.parametrize(
+    "word", ["imagem", "fórmula", "fo\u0301rmula", "image 1", "d'image", "図", "x" * 64]
+)
+def test_a_plain_word_is_accepted_and_printed_as_it_is(word):
+    markers = {**PT_MARKERS, "image": word}
+    assert accepted(markers)
+    value = marked_request()
+    value["authorization"]["options"]["object_markers"] = markers
+    assert f"[{word}]" in export.compose(body(value)).artifact.decode("utf-8")
+
+
 # --- Refusals leave nothing behind -----------------------------------------------
 
 

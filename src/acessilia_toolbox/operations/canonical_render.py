@@ -22,6 +22,7 @@ from docstruct.export.pandoc_ast import (
     unconverted_math_indices,
 )
 from pydantic import Field, ValidationError, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from acessilia_toolbox.core.errors import (
     InvalidInputError,
@@ -36,12 +37,14 @@ from acessilia_toolbox.operations.canonical_export import (
     CanonicalExportError,
     CanonicalRendererError,
     ExportComposition,
+    ObjectMarkers,
     SourceBinding,
     decode,
     digest,
     encode,
     prepare,
 )
+from acessilia_toolbox.operations.docstruct_envelope import OmittableDTO, omitted
 from acessilia_toolbox.operations.pdf_math_recovery import MathRecovery, StopReason
 from acessilia_toolbox.operations.text_batch import OperationalDTO
 
@@ -62,8 +65,10 @@ RenderedFormat = Literal["docx", "pdf_ua"]
 Rejection = Literal["undefined_command", "render_failed"]
 
 
-class RenderOptions(OperationalDTO):
+class RenderOptions(OmittableDTO):
     lang: str = Field(min_length=2, max_length=64)
+    #: Omitted, no object is marked.
+    object_markers: ObjectMarkers | SkipJsonSchema[None] = omitted()
 
 
 class NoRecovery(OperationalDTO):
@@ -86,6 +91,10 @@ class RenderAuthorization(OperationalDTO):
     @property
     def lang(self) -> str:
         return self.options.lang
+
+    @property
+    def object_markers(self) -> ObjectMarkers | None:
+        return self.options.object_markers
 
 
 class RenderRequest(OperationalDTO):
