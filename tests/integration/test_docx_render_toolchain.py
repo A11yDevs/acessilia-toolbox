@@ -74,6 +74,53 @@ def client() -> TestClient:
     return TestClient(module.app)
 
 
+def words(text: str) -> list:
+    parts: list = []
+    for word in text.split(" "):
+        parts += [{"t": "Space"}, {"t": "Str", "c": word}]
+    return parts[1:]
+
+
+HEADING = {"t": "Header", "c": [1, ["s1", [], []], words("Chuva na estação")]}
+ANCHOR = {"t": "Div", "c": [["alias", [], []], []]}
+TEXT = {"t": "Para", "c": words("Texto do corpo.")}
+
+
+@pytest.mark.parametrize(
+    ("title", "meta", "blocks", "printed"),
+    [
+        ("Chuva na estação", {}, [HEADING, TEXT], False),
+        ("CHUVA  na estação", {}, [ANCHOR, HEADING, TEXT], False),
+        ("Chuva", {}, [HEADING, TEXT], True),
+        ("Chuva na estação", {}, [TEXT, HEADING], True),
+        ("Chuva na estação", {}, [TEXT], True),
+        ("Chuva na estação", {"author": {"t": "MetaString", "c": "Ana"}}, [HEADING], True),
+        ("Chuva", {"title-in-body": {"t": "MetaBool", "c": True}}, [HEADING], True),
+    ],
+    ids=["same", "case-spaces-anchor", "differs", "later", "no-heading", "author", "forged"],
+)
+def test_a_title_that_opens_the_body_is_printed_once(
+    client: TestClient, title: str, meta: dict, blocks: list, printed: bool
+) -> None:
+    ast = {
+        "pandoc-api-version": [1, 23, 1],
+        "meta": {"title": {"t": "MetaInlines", "c": words(title)}, **meta},
+        "blocks": blocks,
+    }
+    response = client.post(
+        "/render/docx", files={"file": ("ast.json", json.dumps(ast).encode(), "application/json")}
+    )
+
+    assert response.status_code == 200, response.text
+    archive = zipfile.ZipFile(io.BytesIO(response.content))
+    document = archive.read("word/document.xml").decode("utf-8")
+    assert ('<w:pStyle w:val="Title" />' in document) is printed
+    assert ('<w:pStyle w:val="Heading1" />' in document) is (HEADING in blocks)
+    # The file keeps its title either way.
+    core = archive.read("docProps/core.xml").decode("utf-8")
+    assert f"<dc:title>{title.split()[0]}" in core
+
+
 def test_server_renders_an_accessible_docx_without_local_files(client: TestClient) -> None:
     response = client.post(
         "/render/docx",

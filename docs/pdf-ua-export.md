@@ -98,6 +98,16 @@ one it has, so the text layer reads `≰` for `\nleqq`, not `≦` negated; the
 (`\bigstar`, `\subseteqq`, `\pitchfork`, …) fall back to STIX Two Math
 instead of rendering as nothing.
 
+### Title
+
+The title of a document often comes from its first heading, and a reader would hear it
+twice. `filters/repeated_title.lua` compares them: when the first thing the body prints is
+a heading with the text of the title, whatever the letter case and the spaces, the title is
+not printed above it. The heading stays, for navigation by headings, and the title stays in
+the PDF's metadata. A title that differs, comes with an author or a date, or whose heading
+comes after other text is printed. `document.export.docx` does the same, with
+`templates/docx.openxml`, Pandoc's own template with that condition.
+
 ### Heading numbers
 
 Headings render unnumbered: the rebuilt document already carries its own
@@ -169,9 +179,10 @@ bytes, so a consumer that already holds that id can skip the download.
 ## Cache
 
 The capability is cacheable. The key covers the AST, `lang` and everything the
-sidecar reports on `/version`: Pandoc, engine, LaTeX kernel, the template
-digest and the formula alt filter digest. Rendering the same document again returns the stored PDF without running
-LaTeX; upgrading any component produces a new key. Valkey holds only the small
+sidecar reports on `/version` as its own version, Pandoc, engine, LaTeX kernel and
+template digest. The digests of the filters are reported but are not in the key, so a
+change to a filter needs a new `SERVER_VERSION`. Rendering the same document again
+returns the stored PDF without running LaTeX; upgrading any component produces a new key. Valkey holds only the small
 JSON result, never the PDF.
 
 A cache hit is served only while the stored PDF still exists. If the object was

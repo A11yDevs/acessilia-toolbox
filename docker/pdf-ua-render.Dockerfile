@@ -102,25 +102,32 @@ WORKDIR /app
 # The default smoke has code blocks, two of them equal, and the page must show each as written: every
 # word, indentation, repeated spaces, tabs, blank lines and a line wider than the page.
 # Quotes and dashes must be as received, in code and in prose.
+# The table smoke's title is also its first heading: PDF and DOCX print it once.
 COPY --chown=appuser:appuser docker/pdf-ua-render/smoke.json \
     docker/pdf-ua-render/table-smoke.json docker/pdf-ua-render/smoke_check.py /tmp/
 RUN luaotfload-tool --update && \
     pandoc --from json --to latex-smart --standalone --syntax-highlighting=none \
         --pdf-engine=lualatex --template=/app/templates/pdf_ua.tex \
         --lua-filter=/app/filters/formula_alt.lua \
+        --lua-filter=/app/filters/repeated_title.lua \
         -V lang=pt-BR -o /tmp/smoke.pdf /tmp/smoke.json && \
     python /tmp/smoke_check.py /tmp/smoke.pdf --require-double-struck --require-lists \
         --require-quotes --code=/tmp/smoke.json && \
     pandoc --from json --to latex-smart --standalone --syntax-highlighting=none \
         --pdf-engine=lualatex --template=/app/templates/pdf_ua.tex \
         --lua-filter=/app/filters/formula_alt.lua \
+        --lua-filter=/app/filters/repeated_title.lua \
         -V lang=pt-BR -o /tmp/smoke-table.pdf /tmp/table-smoke.json && \
-    python /tmp/smoke_check.py /tmp/smoke-table.pdf "--caption=Tabela 1 - Limites" \
+    python /tmp/smoke_check.py /tmp/smoke-table.pdf "--line=Ensaio de tabelas" \
+        "--caption=Tabela 1 - Limites" \
         "--caption=Tabela 2 - Valores de n" \
         "t igual a 2 mais h no cabeçalho" "x diferente de um na célula" "n na legenda" && \
-    printf '%s' '{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"ok"}]}]}' \
-        | pandoc --from json --to docx --standalone --sandbox --metadata lang=pt-BR \
-            -o /tmp/smoke.docx && \
+    pandoc --from json --to docx --standalone --sandbox --template=/app/templates/docx.openxml \
+        --lua-filter=/app/filters/repeated_title.lua --metadata lang=pt-BR \
+        -o /tmp/smoke.docx /tmp/table-smoke.json && \
+    python -c "import zipfile; \
+        body = zipfile.ZipFile('/tmp/smoke.docx').read('word/document.xml').decode(); \
+        assert body.count('Ensaio') == 1 and 'Heading1' in body, 'title not printed once'" && \
     rm /tmp/smoke.json /tmp/table-smoke.json /tmp/smoke_check.py /tmp/smoke.pdf /tmp/smoke-table.pdf /tmp/smoke.docx
 
 EXPOSE 5007

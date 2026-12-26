@@ -314,8 +314,12 @@ $else$
 $endif$
 
 \begin{document}
+% With title-in-body (filters/repeated_title.lua), the first heading prints the title.
 $if(title)$
+$if(title-in-body)$
+$else$
 \maketitle
+$endif$
 $endif$
 
 $body$

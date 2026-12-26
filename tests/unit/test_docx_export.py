@@ -308,6 +308,8 @@ def test_server_runs_pandoc_sandboxed_with_the_language(
     assert "--sandbox" in command
     assert command[command.index("--to") + 1] == "docx"
     assert "lang=en-US" in command
+    assert f"--template={server.DOCX_TEMPLATE_PATH}" in command
+    assert f"--lua-filter={server.REPEATED_TITLE_FILTER_PATH}" in command
 
 
 def test_server_reports_pandoc_failures_as_unprocessable(
@@ -322,6 +324,16 @@ def test_server_reports_pandoc_failures_as_unprocessable(
     response = post_ast(client, AST_BYTES)
     assert response.status_code == 422
     assert "bad AST" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("name", ["DOCX_TEMPLATE_PATH", "REPEATED_TITLE_FILTER_PATH"])
+def test_server_without_a_file_of_its_own_is_not_ready(
+    server: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str
+) -> None:
+    monkeypatch.setattr(server.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(server, name, tmp_path / "missing")
+    assert post_ast(client, AST_BYTES).status_code == 503
+    assert client.get("/health").status_code == 503
 
 
 def test_server_without_pandoc_is_not_ready(

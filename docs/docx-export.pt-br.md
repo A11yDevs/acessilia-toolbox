@@ -61,7 +61,7 @@ artefatos e o resultado traz uma referência (schema `artifact/docx-export@1`):
     "artifact_id": "sha256:…",
     "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "size_bytes": 10521,
-    "toolchain": {"version": "1.1.0", "pandoc": "3.9.0.2"}
+    "toolchain": {"version": "1.2.0", "pandoc": "3.9.0.2"}
   },
   "artifacts": [
     {"media_type": "application/json"},
@@ -72,6 +72,13 @@ artefatos e o resultado traz uma referência (schema `artifact/docx-export@1`):
 
 Baixe-o com `GET /v1/artifacts/{artifact_id}`.
 
+## Título
+
+O título do documento é impresso acima do corpo, a não ser que a primeira coisa impressa
+no corpo seja um cabeçalho com o mesmo texto: nesse caso, só o cabeçalho é impresso. O
+título continua nas propriedades do arquivo. Veja a
+[exportação PDF/UA](pdf-ua-export.md#title).
+
 ## Cache
 
 A capacidade usa cache. A chave cobre o AST, `lang`, a versão do sidecar e a
@@ -80,8 +87,9 @@ atualizá-los mantém os DOCX em cache. Como na PDF/UA, um acerto de cache só �
 servido enquanto o arquivo armazenado existir; por isso a capacidade exige um
 armazenamento de artefatos.
 
-O sidecar tem um único número de versão para as duas rotas, então qualquer
-release do sidecar, mesmo uma que só corrija o caminho do PDF, também invalida
+O sidecar tem um único número de versão para as duas rotas, então uma mudança em
+`templates/docx.openxml` ou em `filters/repeated_title.lua` exige um novo
+`SERVER_VERSION`, e qualquer release do sidecar, mesmo uma que só corrija o caminho do PDF, também invalida
 os DOCX em cache.
 
 ## Build
@@ -93,7 +101,7 @@ que não consiga gerar DOCX quebra o build. Veja a
 ## Disponibilidade
 
 O `/health` do sidecar verifica o Pandoc, a engine TeX e o template de PDF/UA,
-embora `/render/docx` só precise do Pandoc. Uma instalação de TeX quebrada,
+embora `/render/docx` só precise do Pandoc, do seu template e de um filtro. Uma instalação de TeX quebrada,
 portanto, marca o sidecar inteiro como indisponível e derruba
 `document.export.docx` junto. É o custo aceito de compartilhar uma imagem;
 separe a rota DOCX em um sidecar próprio se a disponibilidade dela não puder
