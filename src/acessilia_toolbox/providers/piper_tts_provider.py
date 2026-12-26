@@ -75,10 +75,13 @@ def _header_duration(response: httpx.Response) -> float | None:
 
 
 def _sentence_silence(value: Any) -> float:
-    """The silence as a number, so ``"0.5"`` and ``0.5`` share one cache key."""
+    """The silence as a number: ``"0.5"`` and ``0.5`` are the same effective option.
+
+    Their cache keys still differ, because the key also has the parameters as sent.
+    """
     try:
         seconds = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         seconds = math.nan
     if isinstance(value, bool) or not 0 <= seconds <= MAX_SENTENCE_SILENCE:
         raise InvalidInputError(
@@ -307,6 +310,11 @@ class PiperTtsProvider:
                 format_http_error(self.descriptor.id, response, action="model or voice not found"),
                 capability="audio.synthesize",
             )
+        if response.status_code == 413:
+            raise InvalidInputError(
+                format_http_error(self.descriptor.id, response, action="refused the audio"),
+                capability="audio.synthesize",
+            )
         if response.status_code == 503:
             raise ProviderUnavailableError(
                 format_http_error(self.descriptor.id, response, action="unavailable"),
@@ -329,12 +337,10 @@ class PiperTtsProvider:
                 provider=self.descriptor.id,
             )
 
-        # The same holds for a sidecar that does not know the pause.
-        if float(data["sentence_silence"]) > 0 and SENTENCE_SILENCE_HEADER not in response.headers:
-            raise ProviderExecutionError(
-                "piper-tts ignored sentence_silence; update the piper-tts sidecar",
-                provider=self.descriptor.id,
-            )
+        # The same holds for the pause: the sidecar repeats the one it applied.
+        self._check_sentence_silence(
+            float(data["sentence_silence"]), response.headers.get(SENTENCE_SILENCE_HEADER)
+        )
 
         piper_v = (response.headers.get("X-Piper-Version") or "").strip()
         piper_eng = (response.headers.get("X-Piper-Engine") or "").strip()
@@ -351,6 +357,28 @@ class PiperTtsProvider:
             else _header_duration(response)
         )
         return response.content, duration, synthesis_versions
+
+    def _check_sentence_silence(self, requested: float, reported: str | None) -> None:
+        """Refuse audio whose pause is not the requested one, before it is stored.
+
+        A sidecar older than the parameter reports nothing and adds no silence, so its
+        answer is right only for a request without silence.
+        """
+        if reported is None:
+            if requested == 0:
+                return
+            problem = "ignored sentence_silence"
+        else:
+            try:
+                applied = float(reported)
+            except ValueError:
+                applied = math.nan
+            if applied == requested:
+                return
+            problem = f"reported sentence_silence {reported!r}, expected {requested}"
+        raise ProviderExecutionError(
+            f"piper-tts {problem}; update the piper-tts sidecar", provider=self.descriptor.id
+        )
 
     def _fetch_server_versions(self, client: httpx.Client) -> dict[str, str] | None:
         """Query /version directly without reusing stale cached metadata."""

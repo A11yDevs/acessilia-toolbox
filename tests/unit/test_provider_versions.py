@@ -13,6 +13,7 @@ import json
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 import yaml
@@ -779,6 +780,13 @@ def test_edge_tts_without_version_is_unverified_and_reports_unknown(
     assert res.provenance.cache_key is None
 
 
+def _requested_silence(request: Any) -> str:
+    """A sidecar repeats the silence it applied."""
+    from urllib.parse import parse_qs
+
+    return parse_qs(request.content.decode("utf-8"))["sentence_silence"][0]
+
+
 def test_piper_uses_synthesis_header_version_and_refreshes_reused_adapter(
     tmp_path: Path,
 ) -> None:
@@ -802,7 +810,7 @@ def test_piper_uses_synthesis_header_version_and_refreshes_reused_adapter(
             content=mp3_bytes,
             headers={
                 "X-Piper-Version": state["header"],
-                "X-Sentence-Silence-Seconds": "0.35",
+                "X-Sentence-Silence-Seconds": _requested_silence(request),
                 "content-type": "audio/mpeg",
             },
         )
@@ -1064,6 +1072,7 @@ def test_piper_real_sidecar_format_caches_and_detects_engine_voice_and_version_d
         "header_version": "1.3.0",
         "header_engine": "piper-onnx",
         "fail_version": False,
+        "silence": None,
     }
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -1086,7 +1095,7 @@ def test_piper_real_sidecar_format_caches_and_detects_engine_voice_and_version_d
             content=mp3_bytes,
             headers={
                 "X-Piper-Version": state["header_version"],
-                "X-Sentence-Silence-Seconds": "0.35",
+                "X-Sentence-Silence-Seconds": state["silence"] or _requested_silence(request),
                 "X-Piper-Engine": state["header_engine"],
                 "content-type": "audio/mpeg",
             },
@@ -1169,7 +1178,27 @@ def test_piper_real_sidecar_format_caches_and_detects_engine_voice_and_version_d
     assert len(cache.puts) == puts_before
     state["header_version"] = "1.3.0"
 
-    # 5. Unavailable /version bypasses cache read & write, while recording synthesis header.
+    # 5. The pause and the media type separate results; a pause the sidecar did not
+    # apply is an error and is not cached.
+    def speak(silence: float, media_type: str = "text/plain") -> Any:
+        return executor.execute(
+            "audio.synthesize", b"Pausa", filename="d.txt", media_type=media_type,
+            provider_id="piper-tts", parameters={"sentence_silence": silence},
+        ).provenance
+
+    state["silence"] = "0"
+    with pytest.raises(ProviderExecutionError, match="reported sentence_silence"):
+        speak(0.35)
+    assert len(cache.puts) == puts_before
+    state["silence"] = None
+    paused, again = speak(0.35), speak(0.35)
+    assert (paused.cache_hit, again.cache_hit) == (False, True)
+    others = [speak(0.5), speak(0.35, "text/markdown")]
+    assert not any(other.cache_hit for other in others)
+    assert len({paused.cache_key, *(other.cache_key for other in others)}) == 3
+    puts_before = len(cache.puts)
+
+    # 6. Unavailable /version bypasses cache read & write, while recording synthesis header.
     gets_before = len(cache.gets)
     state["fail_version"] = True
     offline_probe = executor.execute(

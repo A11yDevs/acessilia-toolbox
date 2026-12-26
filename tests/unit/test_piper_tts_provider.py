@@ -22,8 +22,11 @@ FAKE_WAV_HEADER = (
     b"\x22\x56\x00\x00\x44\xac\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
 )
 
-#: What a sidecar that knows ``sentence_silence`` answers.
-PAUSED = {"X-Sentence-Silence-Seconds": "0.35"}
+
+def paused(request: httpx.Request) -> dict[str, str]:
+    """The header of a sidecar that applied the silence it was asked for."""
+    form = parse_qs(request.content.decode("utf-8"))
+    return {"X-Sentence-Silence-Seconds": form["sentence_silence"][0]}
 
 
 def make_descriptor(**overrides: object) -> ProviderDescriptor:
@@ -104,7 +107,9 @@ class TestPiperTtsProvider:
                 assert "text=" in content_str
                 assert "voice=" in content_str
                 return httpx.Response(
-                    200, content=FAKE_WAV_HEADER, headers={"content-type": "audio/wav", **PAUSED}
+                    200,
+                    content=FAKE_WAV_HEADER,
+                    headers={"content-type": "audio/wav", **paused(request)},
                 )
             return httpx.Response(404)
 
@@ -146,7 +151,7 @@ class TestPiperTtsProvider:
                 content=b"\xff\xf3\x44\x00",
                 headers={
                     "content-type": "audio/mpeg",
-                    **PAUSED,
+                    **paused(request),
                     "X-Piper-Version": "1.9.2",
                     "X-Audio-Duration-Seconds": "4.807",
                 },
@@ -167,7 +172,7 @@ class TestPiperTtsProvider:
 
         def handler(request: httpx.Request) -> httpx.Response:
             return httpx.Response(
-                200, content=b"\xff\xf3", headers={"content-type": "audio/mpeg", **PAUSED}
+                200, content=b"\xff\xf3", headers={"content-type": "audio/mpeg", **paused(request)}
             )
 
         result = provider_with(handler).execute(
@@ -178,7 +183,9 @@ class TestPiperTtsProvider:
     def test_sidecar_that_ignores_the_format_is_refused(self) -> None:
         def handler(request: httpx.Request) -> httpx.Response:
             return httpx.Response(
-                200, content=FAKE_WAV_HEADER, headers={"content-type": "audio/wav", **PAUSED}
+                200,
+                content=FAKE_WAV_HEADER,
+                headers={"content-type": "audio/wav", **paused(request)},
             )
 
         with pytest.raises(ProviderExecutionError, match="expected audio/mpeg"):
@@ -192,7 +199,7 @@ class TestPiperTtsProvider:
         def handler(request: httpx.Request) -> httpx.Response:
             forms.append(parse_qs(request.content.decode("utf-8")))
             return httpx.Response(200, content=b"\xff\xf3", headers={
-                "content-type": "audio/mpeg", "X-Piper-Version": "1.9.2", **PAUSED,
+                "content-type": "audio/mpeg", "X-Piper-Version": "1.9.2", **paused(request),
             })
 
         provider = provider_with(handler)
@@ -216,7 +223,9 @@ class TestPiperTtsProvider:
         default = PiperTtsProvider(make_descriptor())
         assert default.effective_options()["sentence_silence"] == 0.35
 
-    @pytest.mark.parametrize("value", [-1, 11, "nan", "long", True])
+    @pytest.mark.parametrize(
+        "value", [-1, 11, "nan", "inf", "-inf", "long", True, [], 10**400, -(10**400)]
+    )
     def test_an_invalid_pause_is_rejected(self, value: object) -> None:
         with pytest.raises(InvalidInputError, match="sentence_silence must be"):
             PiperTtsProvider(make_descriptor()).effective_options({"sentence_silence": value})
@@ -237,6 +246,49 @@ class TestPiperTtsProvider:
             "audio.synthesize", b"Texto.", filename="a.txt", media_type="text/plain",
             parameters={"sentence_silence": 0},
         )
+
+    @pytest.mark.parametrize("audio_format", ["mp3", "wav"])
+    @pytest.mark.parametrize("silence", [0, 0.35, 0.123456789, 1e-7, 10])
+    def test_the_pause_the_sidecar_repeats_is_accepted(
+        self, silence: float, audio_format: str
+    ) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            media_type = {"mp3": "audio/mpeg", "wav": "audio/wav"}[audio_format]
+            headers = {"content-type": media_type, **paused(request)}
+            return httpx.Response(200, content=FAKE_WAV_HEADER, headers=headers)
+
+        result = provider_with(handler).execute(
+            "audio.synthesize", b"Texto.", filename="a.txt", media_type="text/plain",
+            parameters={"sentence_silence": silence, "format": audio_format},
+        )
+        assert result.configuration["sentence_silence"] == silence
+
+    @pytest.mark.parametrize(
+        ("requested", "reported"),
+        [(0.35, bad) for bad in ("", "0", "0.4", "nan", "inf", "not a number")]
+        + [(0, bad) for bad in ("", "0.35", "nan")],
+    )
+    def test_a_pause_other_than_the_requested_one_is_refused(
+        self, requested: float, reported: str
+    ) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            headers = {"content-type": "audio/mpeg", "X-Sentence-Silence-Seconds": reported}
+            return httpx.Response(200, content=b"\xff\xf3", headers=headers)
+
+        with pytest.raises(ProviderExecutionError, match="reported sentence_silence"):
+            provider_with(handler).execute(
+                "audio.synthesize", b"Texto.", filename="a.txt", media_type="text/plain",
+                parameters={"sentence_silence": requested},
+            )
+
+    def test_audio_over_the_sidecar_budget_is_invalid_input(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(413, json={"detail": "the audio would be longer than"})
+
+        with pytest.raises(InvalidInputError, match="the audio would be longer"):
+            provider_with(handler).execute(
+                "audio.synthesize", b"Texto.", filename="a.txt", media_type="text/plain"
+            )
 
     def test_unknown_format_is_rejected(self) -> None:
         with pytest.raises(InvalidInputError, match="format must be one of"):

@@ -638,6 +638,31 @@ def _mp3_seconds(body: bytes) -> float:
     return seconds
 
 
+def _check_piper_pause(base_url: str, timeout: float, request: HttpRequester) -> None:
+    """Two sentences with 4 s between them last about 4 s longer than without."""
+    lengths = []
+    for silence in (0.0, 4.0):
+        label = f"POST /synthesize sentence_silence={silence}"
+        form = {"text": "Uma frase. Outra frase.", "format": "mp3", "sentence_silence": silence}
+        resp = request(
+            "POST",
+            f"{base_url}/synthesize",
+            body=urllib.parse.urlencode(form).encode("utf-8"),
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            timeout=timeout,
+        )
+        _require_status(resp, 200, label)
+        reported = resp.header("x-sentence-silence-seconds")
+        if reported != str(silence):
+            raise SmokeCheckError(f"{label}: the sidecar reported {reported!r}")
+        lengths.append(_mp3_seconds(resp.body))
+    # The voice never speaks a text twice in exactly the same time.
+    if not 3 < lengths[1] - lengths[0] < 5:
+        raise SmokeCheckError(
+            f"POST /synthesize: 4s of silence changed {lengths[0]:.2f}s into {lengths[1]:.2f}s"
+        )
+
+
 def check_piper_tts(base_url: str, timeout: float, request: HttpRequester) -> str:
     version = _get_json(request, base_url, "/version", timeout=min(30.0, timeout), label="/version")
     piper_ver = _require_non_empty_str(version, "piper", "/version")
@@ -691,6 +716,7 @@ def check_piper_tts(base_url: str, timeout: float, request: HttpRequester) -> st
         raise SmokeCheckError(
             f"POST /synthesize format=mp3: {seconds:.3f}s of frames for {spoken:.3f}s of speech"
         )
+    _check_piper_pause(base_url, timeout, request)
     return (
         f"piper={piper_ver} (header={header_ver}), wav={len(resp.body)}B "
         f"({frames} frames @ {rate}Hz), mp3={len(mp3.body)}B ({seconds:.2f}s)"

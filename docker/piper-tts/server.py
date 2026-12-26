@@ -42,6 +42,15 @@ MP3_BIT_RATE_KBPS = 64
 #: Longest silence between sentences a request may ask for.
 MAX_SENTENCE_SILENCE_SECONDS = 10.0
 
+#: Budget of one answer, speech and silence together: it is held in memory, and the engine
+#: speaks one document at a time. Four hours is about 200,000 characters, more than the
+#: Toolbox's 300-second timeout allows on 4 cores.
+MAX_AUDIO_SECONDS = float(os.getenv("PIPER_MAX_AUDIO_SECONDS") or 4 * 3600)
+#: A WAV file cannot state a size of 4 GiB or more, whatever the configuration says.
+MAX_AUDIO_BYTES = min(int(os.getenv("PIPER_MAX_AUDIO_BYTES") or 256 * 1024**2), 2**32 - 1024)
+if not (MAX_AUDIO_SECONDS > 0 and MAX_AUDIO_BYTES > 0):
+    raise ValueError("PIPER_MAX_AUDIO_SECONDS and PIPER_MAX_AUDIO_BYTES must be positive")
+
 _loaded_voices: dict[str, Any] = {}
 _model_lock = threading.Lock()
 _inference_lock = threading.Lock()
@@ -128,6 +137,26 @@ def _get_voice(voice_name: str) -> Any:
                 status_code=500,
                 detail=f"Failed to load voice model '{voice_name}': {exc}",
             ) from exc
+
+
+class AudioTooLongError(Exception):
+    """The audio of the request does not fit the budget of one answer."""
+
+
+def _within_budget(
+    sentences: Iterable[bytes], sample_rate: int, output_bytes_per_second: float
+) -> Iterator[bytes]:
+    """Pass the PCM on, and stop before the piece that would exceed the budget."""
+    limit = min(MAX_AUDIO_SECONDS, MAX_AUDIO_BYTES / output_bytes_per_second)
+    seconds = 0.0
+    for pcm in sentences:
+        seconds += len(pcm) / (2 * sample_rate)
+        if seconds > limit:
+            raise AudioTooLongError(
+                f"the audio would be longer than the {limit:.0f} seconds this service "
+                "accepts in this format; shorten the text or sentence_silence"
+            )
+        yield pcm
 
 
 def _spoken_pcm(
@@ -289,8 +318,8 @@ def synthesize(
     headers = {
         "X-Piper-Version": PIPER_VERSION,
         "X-Piper-Engine": "piper-onnx",
-        # Tells the caller that this sidecar knows the parameter.
-        "X-Sentence-Silence-Seconds": f"{sentence_silence:g}",
+        # The caller compares it with what it asked for, so it must not be rounded.
+        "X-Sentence-Silence-Seconds": str(sentence_silence),
     }
     sample_rate = piper_voice.config.sample_rate
     try:
@@ -300,11 +329,15 @@ def synthesize(
                 sample_rate,
                 sentence_silence,
             )
+            output_rate = MP3_BIT_RATE_KBPS * 1000 / 8 if format == "mp3" else 2 * sample_rate
+            sentences = _within_budget(sentences, sample_rate, output_rate)
             if format == "mp3":
                 audio, seconds = _encode_mp3(sentences, sample_rate)
                 headers["X-Audio-Duration-Seconds"] = f"{seconds:.3f}"
             else:
                 audio = _encode_wav(sentences, sample_rate)
+    except AudioTooLongError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except Exception as exc:
         LOG.exception("Synthesis error: %s", exc)
         raise HTTPException(status_code=500, detail=f"Synthesis failed: {exc}") from exc

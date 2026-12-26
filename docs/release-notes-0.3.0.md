@@ -41,6 +41,8 @@ versions.
 - Piper pauses 0.35 s between sentences, and at the end of each line of a `text/plain`
   document, so titles no longer run into the next line. `PIPER_SENTENCE_SILENCE` or the
   `sentence_silence` parameter changes it; `0` removes the added silence.
+- The `piper-tts` sidecar refuses a document whose audio exceeds 4 hours or 256 MiB
+  (`PIPER_MAX_AUDIO_SECONDS`, `PIPER_MAX_AUDIO_BYTES`).
 - `edge-tts` sends the text of the document to Microsoft and is off by default. A
   deployment serves it with `TOOLBOX_EDGE_TTS_ENABLED=true`; otherwise it is absent from
   `/v1/providers` and a request for it fails with `provider_not_found`.

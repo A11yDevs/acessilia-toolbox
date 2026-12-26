@@ -86,6 +86,8 @@ PIPER_TTS_PORT=5012
 # PIPER_TTS_IMAGE=ghcr.io/a11ydevs/acessilia-toolbox-piper-tts:develop
 #PIPER_DOWNLOAD_VOICES=false
 #PIPER_SENTENCE_SILENCE=0.35
+#PIPER_MAX_AUDIO_SECONDS=14400
+#PIPER_MAX_AUDIO_BYTES=268435456
 ```
 
 **Parameters:**
@@ -106,8 +108,18 @@ documents already spoken. In `text/plain`, each line is a sentence of its own: a
 line of code without a final stop does not run into the next line. In `text/markdown`, only a
 blank line separates.
 
-The Toolbox and the sidecar must be updated together: a sidecar that does not know
-`sentence_silence` makes the call fail instead of storing audio without the pause.
+`0` adds no silence, but the lines of `text/plain` still end sentences.
+
+The Toolbox and the sidecar must be updated together. The sidecar repeats the silence it
+applied in `X-Sentence-Silence-Seconds`, and the call fails, with nothing stored, when that is
+not the requested one. An older sidecar does not send the header: a call with silence fails,
+and one with `sentence_silence` `0` is accepted, since that sidecar adds none.
+
+One answer has a budget, speech and silence together: `PIPER_MAX_AUDIO_SECONDS` (4 hours,
+about 200,000 characters) and `PIPER_MAX_AUDIO_BYTES` (256 MiB, about 1 h 40 min of WAV at
+22,050 Hz; 4 hours of MP3 take 115 MB). The sidecar reads both, stops as soon as the audio
+exceeds one of them and answers 413; the Toolbox reports it as invalid input. Production uses
+the defaults, since it runs the sidecar without environment.
 
 `/health` answers 200 only after the default voice loaded and one word became a valid MP3 in
 that process; otherwise it answers 503 with the reason. `/version` reports the SHA-256 of that
