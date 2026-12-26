@@ -20,6 +20,7 @@ REPOSITORIES = {
     "pdf-ua-render": "ghcr.io/a11ydevs/acessilia-toolbox-pdf-ua-render",
     "verapdf-validate": "ghcr.io/a11ydevs/acessilia-toolbox-verapdf-validate",
     "math-speech": "ghcr.io/a11ydevs/acessilia-toolbox-math-speech",
+    "piper-tts": "ghcr.io/a11ydevs/acessilia-toolbox-piper-tts",
     "minio": "cgr.dev/chainguard/minio",
     "minio-init": "cgr.dev/chainguard/minio",
     "valkey": "valkey/valkey",
@@ -41,13 +42,18 @@ import json
 import os
 import urllib.request
 headers = {"Authorization": "Bearer " + os.environ["TOOLBOX_API_KEY"]}
-for path in ("/v1/providers/docling/health", "/v1/providers/mineru/health", "/v1/vlm/health"):
+for path in (
+    "/v1/providers/docling/health",
+    "/v1/providers/mineru/health",
+    "/v1/providers/piper-tts/health",
+    "/v1/vlm/health",
+):
     request = urllib.request.Request("http://127.0.0.1:8002" + path, headers=headers)
     with urllib.request.urlopen(request, timeout=30) as response:
         body = json.load(response)
     if not (body.get("healthy") is True or body.get("status") == "healthy"):
         raise SystemExit("Dependency health failed: " + path)
-print("Docling, MinerU and authenticated VLM chain verified.")
+print("Docling, MinerU, Piper and authenticated VLM chain verified.")
 """
 
 
@@ -120,6 +126,12 @@ def check_config(config: dict, directory: Path) -> dict:
         for key in env
     ):
         raise ValueError("Keep deployment and registry settings out of runtime .env")
+    # An old address left in .env would send the text elsewhere, or nowhere.
+    if env.get("PIPER_TTS_URL", "").rstrip("/") != "http://piper-tts:5012":
+        raise ValueError("PIPER_TTS_URL must address this stack's piper-tts service")
+    # The voice is the one inside the approved image: nothing here may replace or hide it.
+    if any(services["piper-tts"].get(key) for key in ("volumes", "environment", "command")):
+        raise ValueError("piper-tts must run its image as built, without volumes or environment")
     upstream = urlsplit(env.get("VLM_SERVE_URL", ""))
     if (
         upstream.scheme not in {"http", "https"}

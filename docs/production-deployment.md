@@ -145,7 +145,7 @@ gateway is deployed separately and is never updated by these commands.
    pinned image set, runs Compose with `--wait` targeting only long-running
    services (the successful initializer is handled through its dependency),
    checks every running image ID
-   and service health, and probes Docling, MinerU and the authenticated VLM chain.
+   and service health, and probes Docling, MinerU, Piper and the authenticated VLM chain.
 5. Test a representative document in dual fusion, required exports, interfaces,
    e-mail, retained download links and expired-link rejection before reopening
    traffic. Health is not a substitute for this acceptance.
@@ -192,6 +192,34 @@ together.
 - Rollback requires the previous Toolbox image, the previous MinerU sidecar and
   the previous provider registry together. Restoring only one side leaves an
   incompatible protocol.
+
+## Piper speech sidecar
+
+Piper is the primary provider of `audio.synthesize`
+([audio-synthesize.md](audio-synthesize.md)). Nothing falls back to `edge-tts` when it fails:
+the job reports the MP3 as unavailable, and the text stays on the server.
+
+- `PRODUCTION_PIPER_TTS_IMAGE` has no approved digest in the example, and the check refuses the
+  stack until it is set. The voice is inside the image and the service has no volume, so the
+  digest covers the model too.
+- An existing installation also needs the new `docker-compose.production.yml` and a
+  `providers-config.yaml` with the `piper-tts` provider. `PIPER_TTS_URL` must stay
+  `http://piper-tts:5012`; the check refuses any other address.
+- The service becomes healthy only after the default voice spoke in that process, so
+  `--apply` stops when the model cannot be used.
+
+Acceptance, first in staging and then in production, with a job of the Core that asks for the
+MP3 (a call to the sidecar alone does not prove the chain):
+
+1. The job finishes without a warning about the MP3.
+2. The downloaded file is not empty, is `audio/mpeg` and plays to the end.
+3. The result of `audio.synthesize` names `piper-tts` as its provider, and its `toolchain` has
+   the expected `default_voice_sha256` and `default_voice_config_sha256`, the ones that
+   `docker/piper-tts.Dockerfile` pins.
+4. With `piper-tts` stopped, a job reports the MP3 as unavailable and still delivers the other
+   formats. Do this one in staging only.
+
+Record the digest, the voice's SHA-256 and the evidence in the deployment inventory.
 
 ## Staging and BHS closure
 
