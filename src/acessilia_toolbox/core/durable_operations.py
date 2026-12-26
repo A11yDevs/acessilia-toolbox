@@ -1750,6 +1750,11 @@ class DurableOperationStore:
             tx_ms=tx_ms,
         )
 
+    def fits_inline(self, result: Mapping[str, Any]) -> bool:
+        """Whether ``complete_attempt`` would keep ``result`` inline, not refuse its size."""
+        size = len(canonical_json(dict(result), allow_nan=False).encode("utf-8"))
+        return size <= self.config.max_inline_result_bytes
+
     def complete_attempt(
         self,
         *,

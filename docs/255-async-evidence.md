@@ -50,8 +50,8 @@ Asynchronous success retains the **unchanged execution envelope** as a JSON
 artifact, verifies its identity/readback and output artifacts, then commits the
 reference and output protections atomically with the terminal decision. There is
 no transient inline fallback. Input is bounded at 200 MiB; retained envelope and
-aggregate output verification at 64 MiB; synchronous inline retention stays at
-64 KiB. Artifact collectors must consult `protected_artifact_ids()` and preserve
+aggregate output verification at 64 MiB; a synchronous result is kept inline up to
+64 KiB and by reference above it. Artifact collectors must consult `protected_artifact_ids()` and preserve
 input ownership during verification/admission and output publication/commit;
 concurrent external deletion ignoring this ownership is unsupported. A verified
 reference is not a transaction with an independently managed artifact collector.

@@ -300,7 +300,12 @@ async def run_and_complete(
     lease_ttl_s: float = 30.0,
     renewal_interval_s: float | None = None,
 ) -> ExecutionResponse:
-    """Execute as the fenced owner, then commit one authoritative terminal outcome."""
+    """Execute as the fenced owner, then commit one authoritative terminal outcome.
+
+    A result over the store's inline cap is retained by reference, as every
+    asynchronous result is: its size is known only after the provider has run,
+    so refusing it here would fail work that succeeded.
+    """
     proxy = _DurableCancelProxy(durable, acquired)
     stop_renewal = asyncio.Event()
     provider_completed = False
@@ -362,7 +367,10 @@ async def run_and_complete(
         )
         artifact_id = None
         outputs: list[str] = []
-        if retain_by_reference:
+        inline = None if retain_by_reference else response.model_dump(mode="json")
+        if inline is not None and not durable.fits_inline(inline):
+            inline = None
+        if inline is None:
             # Renewal covers artifact publication/readback and terminal commit,
             # not just inference. Started writes can survive cancellation.
             artifact_id, outputs = await run_blocking(retain_response, runner, response, proxy)
@@ -373,7 +381,7 @@ async def run_and_complete(
             ownership_generation=acquired.ownership_generation,
             worker_id=acquired.worker_id,
             outcome="finished",
-            result_inline=None if retain_by_reference else response.model_dump(mode="json"),
+            result_inline=inline,
             result_artifact_id=artifact_id,
             output_artifact_ids=outputs,
             provenance=response.provenance.model_dump(mode="json"),
