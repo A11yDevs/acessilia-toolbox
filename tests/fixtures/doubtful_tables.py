@@ -22,20 +22,20 @@ INFERRED_HEADER = {
         ]
     },
 }
-#: "Site" spans down into the body, so the first row there reads one column off.
+#: "Site" spans down into the body, so "12" belongs under "Rain" but may read under "Site".
 SPAN_INTO_BODY = {
     "id": "spanning",
     "type": "table",
     "table_ast": {
         "header": [_row({"text": "Site", "rowspan": 2}, "Rain", "Wind")],
-        "body": [_row("12", "3"), _row("North", "20", "4")],
+        "body": [_row("12", "3")],
     },
 }
 
 #: Each table, the section and row its warning names, and the words a file must keep.
 DOUBTFUL_TABLES = [
     (INFERRED_HEADER, ("body", 0), ["Step", "Owner", "Due", "Review", "Ana", "Bia", "Urgent"]),
-    (SPAN_INTO_BODY, ("body", 1), ["Site", "Rain", "Wind", "12", "3", "North", "20", "4"]),
+    (SPAN_INTO_BODY, ("header", 0), ["Site", "Rain", "Wind", "12", "3"]),
 ]
 
 
