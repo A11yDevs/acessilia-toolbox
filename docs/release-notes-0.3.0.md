@@ -107,6 +107,17 @@ as paragraphs ([canonical-prepare.md](canonical-prepare.md)).
 **Update the Core first**: it must already be running 0.3.85 or newer. An older one refuses
 the answers of this composition, and every job fails.
 
+## Object markers in the four exports
+
+`document.export.canonical@1`, `document.export.docx@2` and `document.export.pdf_ua@2`
+accept the optional `authorization.options.object_markers`, which encloses each picture,
+table and formula in markers such as `[image]` and `[/image]`
+([canonical-export.md](canonical-export.md#object-markers)). Requests without it render the
+same bytes. The request and receipt schemas move to 1.2.0 and 2.1.0, and what was valid
+stays valid.
+
+**Update the Toolbox first**: an older one refuses a request with the option.
+
 ## A title that is also the first heading is printed once
 
 In DOCX and PDF/UA, a title with the same text as the heading that opens the body was printed

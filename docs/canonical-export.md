@@ -74,6 +74,25 @@ There is no title label: the schema requires a title, so Docstruct's default tit
 is never rendered. TXT has no label option because the Core does not localize its
 only label either, the prefix of a formula without speech.
 
+### Object markers
+
+`authorization.options.object_markers` encloses each picture, table and formula in a
+paragraph before it and one after it, for example `[image]` and `[/image]`, in the four
+formats. The caller sends the word of each type, all three required, already localized:
+
+``` json
+{"image": "image", "table": "table", "math": "formula"}
+```
+
+A word has up to 64 characters, without square brackets or line breaks. When the option is
+omitted, nothing is marked and the file has the same bytes as before.
+
+Markers are added after the profile's filter, so an object left out of the file has none.
+The receipt keeps `normalized_document` without them, and records them as a transformation
+(`docstruct.export.markers.wrap_object_markers`). A document in which a marker would repeat
+the id of another block, such as one that is already marked, fails with
+`canonical_audit_failed`.
+
 ### Profile
 
 The profile must equal the format. The Core's `profile_name` argument admits other
@@ -173,10 +192,13 @@ The caption of a table is exported in the four formats. DOCX and PDF/UA need Doc
 
 The Toolbox owns `canonical-export@1`, revision `canonical-export/1.1.0`. Revision
 1.1.0 adds the optional HTML labels and raises the size limits; a request without
-labels renders the same bytes as in 1.0.0.
+labels renders the same bytes as in 1.0.0. The optional [object markers](#object-markers)
+came later without a new revision: they change no file of a request that omits them, and
+the receipt of one that sends them names the option and the transformation. An older
+Toolbox refuses the option as an unsupported envelope.
 The [request schema](../schemas/canonical-export-request@1.json) and
 [receipt schema](../schemas/canonical-export-receipt@1.json) are JSON Schema
-2020-12. Their schema IDs carry `1.1.0`; breaking envelope changes require a new
+2020-12. Their schema IDs carry `1.2.0`; breaking envelope changes require a new
 major contract. Version 1 currently supports only the installed Docstruct 0.6.8
 combination; an incompatible runtime fails explicitly. Provenance includes the
 Toolbox distribution version, composition revision, Docstruct version, schema
@@ -195,7 +217,7 @@ by source identity/revision plus normalized digest and algorithm revision. Both
 input and normalized document survive in the linkage; they are not interchangeable.
 
 The Core explicitly authorizes `profile`, `options.lang`, the optional
-`options.labels` (HTML only) and `recovery: "none"`.
+`options.labels` (HTML only) and `options.object_markers`, and `recovery: "none"`.
 The supported format/profile pairs are `txt/txt`, `html/html`, `docx/docx` and
 `pdf_ua/pdf_ua`. Language must equal the normalized document's language. Unknown
 options, recovery policies and mismatched format/profile pairs fail. There is no
@@ -214,7 +236,8 @@ After strict envelope validation and input-digest binding, the order is:
    packaged Docstruct schema and an injected `jsonschema.validate` engine.
 4. Check source document identity against the normalized mapping, then verify
    authorized language/profile, apply Docstruct's existing profile filter and
-   validate the resulting profile. Record the actual profile definition.
+   validate the resulting profile. Record the actual profile definition. Then add
+   the [object markers](#object-markers), when requested.
 5. Serialize TXT/HTML or build a Pandoc AST for DOCX/PDF/UA and render once.
 6. Bind the receipt to the resulting bytes and return both to the caller.
 
@@ -261,8 +284,8 @@ are hashed exactly as transported, without parsing/reformatting.
 
 The receipt carries the original source binding, full normalized mapping/digest,
 schema identity/digest, algorithm provenance, requested authorization, effective
-profile and warnings. Transformation records bind normalized to profiled content
-and, for binary formats, profiled content to the exact AST bytes sent to the
+profile and warnings. Transformation records bind normalized to profiled content,
+profiled to marked content when there are object markers, and, for binary formats, profiled content to the exact AST bytes sent to the
 renderer. The final renderer provider/toolchain and artifact digest/media type/size
 bind those observations to the produced artifact. `source_document` is omitted
 from the transport AST; the receipt retains the canonical source separately.

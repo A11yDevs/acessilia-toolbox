@@ -168,7 +168,7 @@
     "transformations": {
       "type": "array",
       "minItems": 2,
-      "maxItems": 3,
+      "maxItems": 4,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -272,7 +272,7 @@
     "recovery"
   ],
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:a11y-devs:schema:canonical-export-receipt:2.0.0",
+  "$id": "urn:a11y-devs:schema:canonical-export-receipt:2.1.0",
   "$defs": {
     "DegradeMath": {
       "additionalProperties": false,
@@ -310,6 +310,40 @@
         "policy"
       ],
       "title": "NoRecovery",
+      "type": "object"
+    },
+    "ObjectMarkers": {
+      "additionalProperties": false,
+      "description": "The word of the markers around each object, by block type, localized by the caller.",
+      "properties": {
+        "image": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[^\\[\\]\\r\\n]*[^\\[\\]\\s][^\\[\\]\\r\\n]*$",
+          "title": "Image",
+          "type": "string"
+        },
+        "table": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[^\\[\\]\\r\\n]*[^\\[\\]\\s][^\\[\\]\\r\\n]*$",
+          "title": "Table",
+          "type": "string"
+        },
+        "math": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[^\\[\\]\\r\\n]*[^\\[\\]\\s][^\\[\\]\\r\\n]*$",
+          "title": "Math",
+          "type": "string"
+        }
+      },
+      "required": [
+        "image",
+        "table",
+        "math"
+      ],
+      "title": "ObjectMarkers",
       "type": "object"
     },
     "RenderAuthorization": {
@@ -361,6 +395,10 @@
           "minLength": 2,
           "title": "Lang",
           "type": "string"
+        },
+        "object_markers": {
+          "$ref": "#/$defs/ObjectMarkers",
+          "title": "Object Markers"
         }
       },
       "required": [

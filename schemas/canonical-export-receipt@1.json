@@ -170,7 +170,7 @@
     "transformations": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 2,
+      "maxItems": 3,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -272,7 +272,7 @@
     "artifact"
   ],
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:a11y-devs:schema:canonical-export-receipt:1.1.0",
+  "$id": "urn:a11y-devs:schema:canonical-export-receipt:1.2.0",
   "$defs": {
     "Authorization": {
       "additionalProperties": false,
@@ -317,6 +317,10 @@
         "labels": {
           "$ref": "#/$defs/HtmlExportLabels",
           "title": "Labels"
+        },
+        "object_markers": {
+          "$ref": "#/$defs/ObjectMarkers",
+          "title": "Object Markers"
         }
       },
       "required": [
@@ -357,6 +361,40 @@
         "table_region"
       ],
       "title": "HtmlExportLabels",
+      "type": "object"
+    },
+    "ObjectMarkers": {
+      "additionalProperties": false,
+      "description": "The word of the markers around each object, by block type, localized by the caller.",
+      "properties": {
+        "image": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[^\\[\\]\\r\\n]*[^\\[\\]\\s][^\\[\\]\\r\\n]*$",
+          "title": "Image",
+          "type": "string"
+        },
+        "table": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[^\\[\\]\\r\\n]*[^\\[\\]\\s][^\\[\\]\\r\\n]*$",
+          "title": "Table",
+          "type": "string"
+        },
+        "math": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[^\\[\\]\\r\\n]*[^\\[\\]\\s][^\\[\\]\\r\\n]*$",
+          "title": "Math",
+          "type": "string"
+        }
+      },
+      "required": [
+        "image",
+        "table",
+        "math"
+      ],
+      "title": "ObjectMarkers",
       "type": "object"
     },
     "SourceBinding": {

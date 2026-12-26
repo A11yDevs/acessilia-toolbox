@@ -240,6 +240,40 @@ def test_a_table_doubtful_under_its_header_is_rendered_and_named_in_the_receipt(
 
 
 @pytest.mark.parametrize("output_format,refused", [("docx", None), ("pdf_ua", "x_{1}")])
+def test_the_renderer_receives_each_object_between_its_markers(
+    store, sidecar, output_format, refused
+):
+    sidecar.refused = {refused} if refused else set()
+    value = request_for(
+        output_format, formulas=2, recovery=RECOVER if refused else {"policy": "none"}
+    )
+    value["authorization"]["options"]["object_markers"] = {
+        "image": "imagem", "table": "tabela", "math": "fórmula"
+    }
+
+    document = run(executor(store), value).document
+
+    words = [
+        block["c"][0]["c"]
+        for block in json.loads(sidecar.renders[0])["blocks"]
+        if block["t"] == "Para" and block["c"][0]["t"] == "Str"
+    ]
+    assert [word for word in words if "fórmula" in word] == ["[fórmula]", "[/fórmula]"] * 2
+    receipt = json.loads(store.get(document["receipt"]["artifact_id"]))
+    steps = [step["algorithm"].split("@")[0].split(".")[-1] for step in receipt["transformations"]]
+    assert steps == [
+        "strip_internal_audit_blocks",
+        "wrap_object_markers",
+        "build_pandoc_ast",
+        *(["degrade_math_to_text"] if refused else []),
+    ]
+    assert document["recovery"]["degraded_formulas"] == ([1] if refused else [])
+    for name, instance in (("request", value), ("receipt", receipt)):
+        schema = json.loads((ROOT / f"schemas/canonical-export-{name}@2.json").read_text())
+        jsonschema.validate(instance, schema)
+
+
+@pytest.mark.parametrize("output_format,refused", [("docx", None), ("pdf_ua", "x_{1}")])
 def test_published_schemas_describe_real_requests_and_results(
     store, sidecar, output_format, refused
 ):

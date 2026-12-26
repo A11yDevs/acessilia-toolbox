@@ -46,7 +46,8 @@ AST can no longer be rendered through MCP. The Acessilia SDK always names the ve
 `source`, `document`, `profile` and `lang` follow the rules of
 [version 1 of the canonical export](canonical-export.md#representation-ownership-and-compatibility).
 `recovery` is `{"policy": "none"}` or, for PDF/UA only, `degrade_math` with 1 to 8
-attempts.
+attempts. `options.object_markers` is optional and works as in
+[version 1](canonical-export.md#object-markers).
 
 **Send the document without its pictures** (`metadata.src`) and top-level `metadata`:
 both formats show only a picture's description. A request may have up to 16 MiB; case 006
