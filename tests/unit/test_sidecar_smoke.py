@@ -33,6 +33,12 @@ def _valid_mp3_response(
     )
 
 
+def _paused_mp3(silence: str, frames: int) -> smoke.HttpResponse:
+    body = (b"\xff\xf3\x80\xc4" + bytes(204)) * frames
+    headers = {"content-type": "audio/mpeg", "x-sentence-silence-seconds": silence}
+    return smoke.HttpResponse(200, headers, body)
+
+
 def _valid_wav_bytes() -> bytes:
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
@@ -452,6 +458,8 @@ def _fake_router(
                         _valid_wav_bytes(),
                     ),
                     _valid_mp3_response(),
+                    _paused_mp3("0.0", 40),
+                    _paused_mp3("4.0", 195),
                 ],
             },
             "piper=1.3.0",
@@ -753,15 +761,20 @@ def test_mineru_inline_middle_json_and_polling_error_paths() -> None:
                             {"content-type": "audio/wav", "x-piper-version": "1.3.0"},
                             _valid_wav_bytes(),
                         ),
-                        mp3,
+                        *mp3,
                     ],
                 },
                 error,
             )
             for mp3, error in (
-                (_valid_mp3_response(cut=1), "its last frame is cut"),
-                (_valid_mp3_response(extra=b"junk"), "no MPEG frame at byte"),
-                (_valid_mp3_response(seconds="9.000"), "of frames for 9.000s of speech"),
+                ([_valid_mp3_response(cut=1)], "its last frame is cut"),
+                ([_valid_mp3_response(extra=b"junk")], "no MPEG frame at byte"),
+                ([_valid_mp3_response(seconds="9.000")], "of frames for 9.000s of speech"),
+                ([_valid_mp3_response(), _paused_mp3("", 40)], "the sidecar reported ''"),
+                (
+                    [_valid_mp3_response(), _paused_mp3("0.0", 40), _paused_mp3("4.0", 40)],
+                    "4s of silence changed 1.04s into 1.04s",
+                ),
             )
         ],
     ],

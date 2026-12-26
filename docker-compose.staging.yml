@@ -291,6 +291,8 @@ services:
     # No volume: it would keep the voice of the first image after an update.
     environment:
       PIPER_DOWNLOAD_VOICES: ${PIPER_DOWNLOAD_VOICES:-false}
+      PIPER_MAX_AUDIO_SECONDS: ${PIPER_MAX_AUDIO_SECONDS:-14400}
+      PIPER_MAX_AUDIO_BYTES: ${PIPER_MAX_AUDIO_BYTES:-268435456}
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:5012/health || exit 1"]
       interval: 15s

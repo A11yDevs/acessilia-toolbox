@@ -91,6 +91,91 @@ def test_mp3_is_one_stream_encoded_sentence_by_sentence(client: TestClient) -> N
     assert (encoder.fed, encoder.rate) == (SENTENCES, RATE)
 
 
+def test_the_pause_goes_only_between_sentences(client: TestClient) -> None:
+    data = {"text": "Um. Dois.", "format": "mp3", "sentence_silence": "0.35"}
+    response = client.post("/synthesize", data=data)
+    [encoder] = FakeEncoder.created
+    assert encoder.fed == [SENTENCES[0], bytes(2 * int(RATE * 0.35)), SENTENCES[1]]
+    assert response.headers["x-audio-duration-seconds"] == "1.850"
+    assert response.headers["x-sentence-silence-seconds"] == "0.35"
+
+
+def test_the_reported_pause_is_not_rounded(client: TestClient) -> None:
+    response = client.post("/synthesize", data={"text": "Um.", "sentence_silence": "0.123456789"})
+    assert float(response.headers["x-sentence-silence-seconds"]) == 0.123456789
+
+
+@pytest.mark.parametrize("audio_format", ["mp3", "wav"])
+@pytest.mark.parametrize(
+    ("silence", "seconds", "status"),
+    # The two sentences last 1.5 s.
+    [("0", 1.5, 200), ("0", 1.4, 413), ("0.35", 1.85, 200), ("0.35", 1.8, 413),
+     ("10", 11.5, 200), ("10", 11.4, 413)],
+)
+def test_speech_and_silence_share_one_budget_of_time(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+    audio_format: str, silence: str, seconds: float, status: int,
+) -> None:
+    module = sys.modules["piper_tts_server"]
+    monkeypatch.setattr(module, "MAX_AUDIO_SECONDS", seconds)
+    data = {"text": "Um. Dois.", "format": audio_format, "sentence_silence": silence}
+    response = client.post("/synthesize", data=data)
+    assert response.status_code == status
+    if status == 413:
+        assert "the audio would be longer" in response.json()["detail"]
+        # The refusal left the engine free for the next document.
+        assert not module._inference_lock.locked()
+        monkeypatch.setattr(module, "MAX_AUDIO_SECONDS", 60)
+        assert client.post("/synthesize", data=data).status_code == 200
+
+
+@pytest.mark.parametrize(("audio_format", "size"), [("mp3", 12000), ("wav", 2 * RATE * 3 // 2)])
+def test_the_size_of_the_file_has_a_budget(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, audio_format: str, size: int
+) -> None:
+    module = sys.modules["piper_tts_server"]
+    data = {"text": "Um. Dois.", "format": audio_format}
+    for budget, status in ((size, 200), (size - 100, 413)):
+        monkeypatch.setattr(module, "MAX_AUDIO_BYTES", budget)
+        assert client.post("/synthesize", data=data).status_code == status
+
+
+def test_the_engine_stops_at_the_budget(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An endless voice proves that the rest of the text is not spoken."""
+    module = sys.modules["piper_tts_server"]
+    spoken: list[int] = []
+
+    def endless(text: str, syn_config: Any = None) -> Iterator[Any]:
+        while True:
+            spoken.append(1)
+            yield SimpleNamespace(audio_int16_bytes=SENTENCES[0])
+
+    voice = SimpleNamespace(config=SimpleNamespace(sample_rate=RATE), synthesize=endless)
+    monkeypatch.setattr(module, "_get_voice", lambda name: voice)
+    monkeypatch.setattr(module, "MAX_AUDIO_SECONDS", 3)
+    assert client.post("/synthesize", data={"text": "Um."}).status_code == 413
+    assert len(spoken) == 4
+
+
+def test_no_configuration_lets_a_wav_pass_its_own_limit(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PIPER_MAX_AUDIO_BYTES", str(2**40))
+    spec = importlib.util.spec_from_file_location("piper_tts_other", SERVER_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.MAX_AUDIO_BYTES < 2**32
+
+
+@pytest.mark.parametrize("value", ["-0.1", "10.1", "nan"])
+def test_an_invalid_pause_is_refused(client: TestClient, value: str) -> None:
+    data = {"text": "Um.", "sentence_silence": value}
+    assert client.post("/synthesize", data=data).status_code == 422
+
+
 @pytest.mark.parametrize("audio_format", ["mp3", "wav"])
 def test_two_requests_never_run_the_model_at_the_same_time(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, audio_format: str
