@@ -26,6 +26,7 @@ from tests.unit.test_durable_provider_returned import (
     occupied,
 )
 from tests.unit.test_durable_provider_returned import owner as owner
+from tests.unit.test_openai_vlm_provider import chat_response, provider_with
 
 from acessilia_toolbox.core.errors import ProviderTimeoutError, ProviderUnavailableError
 from acessilia_toolbox.core.operations import ProviderCallEvidence, provider_call
@@ -187,6 +188,53 @@ def test_mineru_poll_refused_after_the_work_was_accepted(monkeypatch, accepted):
             media_type="application/pdf",
         )
     assert attempt.never_started is not accepted
+
+
+JUDGE = ("document.adjudicate.page", {"candidate_a": "a", "candidate_b": "b"})
+SAMPLES = ("table.recognize", {"samples": 2})
+
+
+@pytest.mark.parametrize("call", [JUDGE, SAMPLES], ids=["judge", "table-samples"])
+@pytest.mark.parametrize("answered", [0, 1])
+def test_a_second_inference_refused_after_the_first_one_ran(owner, monkeypatch, call, answered):
+    requests = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if len(requests) > answered:
+            raise httpx.ConnectError("refused", request=request)
+        return chat_response("A", logprobs=[("1", -0.1), ("2", -2.3)])
+
+    capability, parameters = call
+    vlm = provider_with(answer)
+    with monkeypatch.context() as patch:
+        after_provider(
+            patch, owner,
+            lambda _: vlm.execute(
+                capability, PNG, filename="p.png", media_type="image/png",
+                parameters=parameters,
+            ),
+        )
+        record = owner.run()
+    assert len(requests) == answered + 1
+    assert (record.state, record.error["code"]) == ("failed", "provider_unavailable")
+    if answered:
+        assert record.physical_execution == "possibly_active"
+        assert evidence(owner) == [(None, None)]
+    else:
+        assert record.physical_execution == "drained"
+        assert evidence(owner) == [("provider_not_entered", NEVER_STARTED)]
+
+
+def test_a_failure_after_sending_outweighs_a_later_refusal():
+    attempt = ProviderCallEvidence()
+    operation = type("Operation", (), {"provider_call": attempt})()
+    refused = httpx.ConnectError("refused")
+    with pytest.raises(ProviderUnavailableError), provider_call(operation):
+        note_if_never_connected(httpx.ReadTimeout("the first request may still run"))
+        note_if_never_connected(refused)
+        raise ProviderUnavailableError("unreachable") from refused
+    assert attempt == ProviderCallEvidence()
 
 
 def _handlers(path: Path) -> list[tuple[str, bool]]:

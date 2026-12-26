@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 
-from acessilia_toolbox.core.operations import note_never_started
+from acessilia_toolbox.core.operations import note_never_started, note_work_started
 
 # Keys sidecars use for the human-readable reason a request failed. FastAPI
 # (and therefore docling-serve, mineru-api and most of our sidecars) answers
@@ -31,6 +31,8 @@ def note_if_never_connected(failure: httpx.HTTPError) -> None:
     """
     if isinstance(failure, (httpx.ConnectError, httpx.ConnectTimeout)):
         note_never_started(failure)
+    else:
+        note_work_started()
 
 
 def _sanitize(value: Any, max_length: int) -> str:

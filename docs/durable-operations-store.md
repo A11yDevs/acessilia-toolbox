@@ -111,8 +111,8 @@ Each worker acquisition increments `ownership_generation` (fencing token) and re
   `provider_not_entered`, with a detail that names this case. Without it, a stopped service
   kept one slot per refused call and ended up blocking every capability (#376).
   Any other cancellation, timeout or error raised inside the provider call is never marked and
-  keeps its reservation, including a connection lost after the request was sent and a poll
-  refused after the service accepted the work. A local supervisor may confirm its own joined computation,
+  keeps its reservation, including a connection lost after the request was sent and a request
+  refused after the service answered an earlier one of the same call (a poll, a second inference). A local supervisor may confirm its own joined computation,
   without generalizing that evidence to independent HTTP providers. Live artifacts and
   terminal markers remain protected while the physical reservation is unresolved.
 - **Verifiable evidence required:** A `POSSIBLY_ACTIVE` attempt transitions to

@@ -26,6 +26,7 @@ from acessilia_toolbox.core.errors import (
 )
 from acessilia_toolbox.core.fingerprint import fingerprint_bytes
 from acessilia_toolbox.core.normalization.extraction import BinaryOutput, ExtractionResult
+from acessilia_toolbox.core.operations import note_work_started
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
 from acessilia_toolbox.providers.http_support import note_if_never_connected
 
@@ -116,6 +117,7 @@ class PandocSidecarProvider:
                 files={"file": (filename, payload, "application/json")},
                 data={"lang": lang},
             )
+            note_work_started()
         except httpx.TimeoutException as exc:
             note_if_never_connected(exc)
             raise ProviderTimeoutError(

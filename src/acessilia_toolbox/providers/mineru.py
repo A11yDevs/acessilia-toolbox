@@ -39,6 +39,7 @@ from acessilia_toolbox.core.errors import (
     ProviderUnavailableError,
 )
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
+from acessilia_toolbox.core.operations import note_work_started
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
 from acessilia_toolbox.providers.http_support import (
     format_http_error,
@@ -214,16 +215,14 @@ class MineruProvider:
         if "page_range" in effective:
             query["page_range"] = str(effective["page_range"])
 
-        #: MinerU may parse in the background: from its first answer on, a refused
-        #: poll says nothing about the work already accepted.
-        accepted = False
         try:
             response = client.post(
                 PARSE_PATH,
                 params=query,
                 files={"files": (filename, payload, media_type)},
             )
-            accepted = True
+            # MinerU may parse in the background: a refused poll says nothing about it.
+            note_work_started()
             deadline = perf_counter() + self.descriptor.timeout_seconds
             while response.status_code == 202:
                 task_id = response.json().get("task_id")
@@ -244,8 +243,7 @@ class MineruProvider:
                 )
             response.raise_for_status()
         except httpx.TimeoutException as exc:
-            if not accepted:
-                note_if_never_connected(exc)
+            note_if_never_connected(exc)
             raise ProviderTimeoutError(
                 f"MinerU timed out after {self.descriptor.timeout_seconds}s",
                 provider=self.descriptor.id,
@@ -261,8 +259,7 @@ class MineruProvider:
                 status_code=exc.response.status_code,
             ) from exc
         except httpx.HTTPError as exc:
-            if not accepted:
-                note_if_never_connected(exc)
+            note_if_never_connected(exc)
             raise ProviderUnavailableError(
                 f"MinerU is unreachable at {self.base_url}",
                 provider=self.descriptor.id,
