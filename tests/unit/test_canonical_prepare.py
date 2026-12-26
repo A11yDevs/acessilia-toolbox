@@ -243,6 +243,29 @@ def test_a_caption_that_does_not_name_one_table_stays_a_paragraph(
     assert shown["t"]["table_ast"].get("caption") in (None, "Another caption")
 
 
+def test_each_caption_goes_to_its_own_table_whatever_the_order() -> None:
+    """The link decides, not the distance: here every caption is nearest to another table."""
+    tables = [{**table_element(), "id": key} for key in ("a", "b", "c")]
+    captions = [
+        {**caption(f"of-{key}", f"Caption of {key}"), "parent_id": key} for key in ("c", "a", "b")
+    ]
+    mixed = [item for pair in zip(captions, tables, strict=True) for item in pair]
+
+    result = run(request(elements(*mixed)))
+
+    assert {block["id"]: block["table_ast"]["caption"] for block in blocks(result)} == {
+        key: f"Caption of {key}" for key in ("a", "b", "c")
+    }
+
+
+@pytest.mark.parametrize("text", [None, "", "  "])
+def test_a_caption_without_text_names_no_table(text: str | None) -> None:
+    result = run(request(elements({**caption(), "text": text}, table_element())))
+
+    assert [block["id"] for block in blocks(result)] == ["c", "t"] and result["omitted"] == []
+    assert "caption" not in blocks(result)[1]["table_ast"]
+
+
 def test_a_caption_on_another_page_stays_there() -> None:
     structure = elements(table_element(), caption(page_number=2))
     first = {**structure["pages"][0], "element_ids": ["t"]}
@@ -254,14 +277,17 @@ def test_a_caption_on_another_page_stays_there() -> None:
 
 
 def test_a_caption_takes_its_converted_formulas_to_the_table() -> None:
-    span = {"source": "x^2", "latex": "x^2", "mathml": "<math/>", "speech": "x squared"}
-    named = caption(text="Table 1. Values of $x^2$", metadata={"inline_math": [span]})
+    spans = [
+        {"source": source, "latex": source, "mathml": "<math/>", "speech": "spoken"}
+        for source in ("x^2", "y^2")
+    ]
+    named = caption(text="Table 1. $x^2$ and $y^2$", metadata={"inline_math": spans})
 
     result = run(request(elements(named, table_element())))
 
     [table] = blocks(result)
-    assert [item["source"] for item in table["metadata"]["inline_math"]] == ["x^2"]
-    assert [item["missing"] for item in result["math"]["expressions"]] == [[]]
+    assert [item["source"] for item in table["metadata"]["inline_math"]] == ["x^2", "y^2"]
+    assert [item["missing"] for item in result["math"]["expressions"]] == [[], []]
 
 
 # -- The closed metadata -------------------------------------------------------
