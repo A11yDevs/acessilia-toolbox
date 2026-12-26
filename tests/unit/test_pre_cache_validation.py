@@ -53,6 +53,7 @@ from acessilia_toolbox.operations import (
     docstruct_envelope,
     fusion_candidate,
     structure_arrange,
+    visual_context,
 )
 from acessilia_toolbox.providers import (
     ADAPTERS,
@@ -187,6 +188,17 @@ CASES = [
         _shrink(docstruct_envelope, "MAX_REQUEST_BYTES"),
         UploadTooLargeError,
         413,
+    ),
+    # A limit over several fields, which the request schema cannot state.
+    Case(
+        VISUAL,
+        lambda: envelope_payload(
+            envelope_sample("deduplicate_description")
+            | {"collapse_repetition": True, "surrounding_text": ["A source text."]}
+        ),
+        _shrink(visual_context, "MAX_COLLAPSE_INPUT_CHARS"),
+        InvalidInputError,
+        400,
     ),
     Case(
         ARRANGE,

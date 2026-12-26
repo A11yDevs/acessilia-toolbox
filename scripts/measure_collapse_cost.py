@@ -44,6 +44,7 @@ from acessilia_toolbox.operations.visual_context import (
     COLLAPSE_MAX_N,
     COLLAPSE_REPS,
     MAX_COLLAPSE_INPUT_CHARS,
+    MAX_DESCRIPTION,
 )
 
 #: Share of the character budget given to the description in the worst shape.
@@ -192,6 +193,26 @@ def specs() -> list[Spec]:
             [],
         )
     )
+    # Without sources there is nothing to scan: the bound is the description's own.
+    alone = {
+        "one loop": tokens(MAX_DESCRIPTION),
+        "four copies of every token": "".join(
+            f"{chr(97 + index % 26)} " * 4 for index in range(MAX_DESCRIPTION // 8)
+        ),
+        "one token of `<`": "<" * MAX_DESCRIPTION,
+    }
+    for label, description in alone.items():
+        built.append(
+            Spec(
+                f"no sources, {label}",
+                len(description),
+                f"description {len(description)} chars",
+                "none",
+                description,
+                [],
+                [],
+            )
+        )
     return built
 
 
