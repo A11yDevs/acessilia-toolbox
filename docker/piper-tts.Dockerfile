@@ -23,17 +23,17 @@ RUN pip install --no-cache-dir \
 # The default pt-BR voice is part of the image, so the image's digest covers it. The build
 # fails if the files at this tag of rhasspy/piper-voices are not the expected ones.
 ARG DEFAULT_VOICE=pt_BR-faber-medium
-ARG DEFAULT_VOICE_MD5=9bf6f0670e3651512a786434bd0a6efe
-ARG DEFAULT_VOICE_CONFIG_MD5=ab7990a354da6eca95f2f259f8f6464a
+# The voice on the main branch there is a later one, with other digests.
+ARG DEFAULT_VOICE_SHA256=858555e3a064209c57088fe6bd70c4c3dc54d03eaa00c45d5ecaf43a33f95aa7
+ARG DEFAULT_VOICE_CONFIG_SHA256=7e694de195ae3fc36dd732c445eb04fb49b649854893cb5506b978f0d50a1d6f
 RUN useradd --create-home --shell /bin/bash appuser && \
     mkdir -p /models && \
     curl -fsSL -o /models/${DEFAULT_VOICE}.onnx \
         https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/pt/pt_BR/faber/medium/${DEFAULT_VOICE}.onnx && \
     curl -fsSL -o /models/${DEFAULT_VOICE}.onnx.json \
         https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/pt/pt_BR/faber/medium/${DEFAULT_VOICE}.onnx.json && \
-    sha256sum /models/${DEFAULT_VOICE}.onnx /models/${DEFAULT_VOICE}.onnx.json && \
-    echo "${DEFAULT_VOICE_MD5}  /models/${DEFAULT_VOICE}.onnx" | md5sum -c - && \
-    echo "${DEFAULT_VOICE_CONFIG_MD5}  /models/${DEFAULT_VOICE}.onnx.json" | md5sum -c - && \
+    echo "${DEFAULT_VOICE_SHA256}  /models/${DEFAULT_VOICE}.onnx" | sha256sum -c - && \
+    echo "${DEFAULT_VOICE_CONFIG_SHA256}  /models/${DEFAULT_VOICE}.onnx.json" | sha256sum -c - && \
     chown -R appuser:appuser /home/appuser /app /models
 
 COPY docker/piper-tts/server.py /app/server.py

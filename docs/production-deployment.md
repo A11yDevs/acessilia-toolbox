@@ -214,7 +214,8 @@ MP3 (a call to the sidecar alone does not prove the chain):
 1. The job finishes without a warning about the MP3.
 2. The downloaded file is not empty, is `audio/mpeg` and plays to the end.
 3. The result of `audio.synthesize` names `piper-tts` as its provider, and its `toolchain` has
-   the expected `default_voice_sha256`.
+   the expected `default_voice_sha256`, the one that
+   `docker/piper-tts.Dockerfile` pins.
 4. With `piper-tts` stopped, a job reports the MP3 as unavailable and still delivers the other
    formats. Do this one in staging only.
 
