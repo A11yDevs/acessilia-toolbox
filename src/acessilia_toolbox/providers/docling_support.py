@@ -1,7 +1,8 @@
 """Shared support utilities for Docling providers.
 
-Centralizes coordinate normalization and page geometry extraction for
-docling-layout, docling-math and other docling-serve adapters.
+Centralizes coordinate normalization, page geometry extraction and the
+standard conversion options for docling-layout, docling-math and other
+docling-serve adapters.
 """
 
 from __future__ import annotations
@@ -9,6 +10,30 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from typing import Any, cast
+
+# The options every layout or OCR conversion sends (#358). docling-serve has a
+# configurable default pipeline (``default_pipeline`` in docling-jobkit), which
+# could be ``vlm``; naming the standard pipeline keeps a request off a vision
+# model whose output the adapter does not read. The enrichments that recognize
+# or describe content are not used either, and are turned off. They are sent
+# with every request and recorded in the extractor configuration of the result,
+# so what ran is visible in the result.
+DOCLING_CONVERT_OPTIONS: dict[str, Any] = {
+    "pipeline": "standard",
+    "do_formula_enrichment": False,
+    "do_code_enrichment": False,
+    "do_picture_classification": False,
+    "do_picture_description": False,
+    "do_chart_extraction": False,
+}
+
+
+def docling_convert_params() -> dict[str, str]:
+    """Serialize ``DOCLING_CONVERT_OPTIONS`` into docling-serve multipart fields."""
+    return {
+        key: ("true" if value else "false") if isinstance(value, bool) else str(value)
+        for key, value in DOCLING_CONVERT_OPTIONS.items()
+    }
 
 
 def float_or_none(value: Any) -> float | None:
@@ -104,4 +129,11 @@ def top_left_bbox(bbox: Any, page_height: float | None) -> tuple[float, float, f
     return (min(left, right), min(top, bottom), max(left, right), max(top, bottom))
 
 
-__all__ = ["extract_page_number", "float_or_none", "page_height", "top_left_bbox"]
+__all__ = [
+    "DOCLING_CONVERT_OPTIONS",
+    "docling_convert_params",
+    "extract_page_number",
+    "float_or_none",
+    "page_height",
+    "top_left_bbox",
+]

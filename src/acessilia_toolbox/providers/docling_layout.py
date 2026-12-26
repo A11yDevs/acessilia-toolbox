@@ -22,6 +22,8 @@ from acessilia_toolbox.core.errors import (
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
 from acessilia_toolbox.providers.docling_support import (
+    DOCLING_CONVERT_OPTIONS,
+    docling_convert_params,
     extract_page_number,
     float_or_none,
     page_height,
@@ -100,6 +102,7 @@ class DoclingLayoutProvider:
                 "capability": capability_id,
                 "component_versions": components,
                 **dict(parameters or {}),
+                **DOCLING_CONVERT_OPTIONS,
             },
         )
 
@@ -151,7 +154,7 @@ class DoclingLayoutProvider:
             response = client.post(
                 CONVERT_PATH,
                 files={"files": (filename, payload, media_type)},
-                data={"to_formats": ["json"]},
+                data={"to_formats": ["json"], **docling_convert_params()},
             )
             response.raise_for_status()
         except httpx.TimeoutException as exc:

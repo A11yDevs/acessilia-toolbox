@@ -24,6 +24,8 @@ from acessilia_toolbox.core.errors import (
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
 from acessilia_toolbox.providers.docling_support import (
+    DOCLING_CONVERT_OPTIONS,
+    docling_convert_params,
     extract_page_number,
     page_height,
     top_left_bbox,
@@ -107,6 +109,7 @@ class DoclingOcrProvider:
                 "ocr_lang": ocr_lang,
                 "component_versions": components,
                 **params,
+                **DOCLING_CONVERT_OPTIONS,
                 "docling_ocr_lang": docling_lang,
             },
         )
@@ -193,6 +196,7 @@ class DoclingOcrProvider:
                     "to_formats": ["json"],
                     "force_ocr": str(force_ocr).lower(),
                     "ocr_lang": ocr_lang,
+                    **docling_convert_params(),
                 },
             )
             response.raise_for_status()
