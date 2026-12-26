@@ -17,6 +17,7 @@ from typing import Any
 import jsonschema
 import pytest
 from fastapi.testclient import TestClient
+from tests.fixtures.doubtful_tables import DOUBTFUL_TABLES, width_warnings
 
 from acessilia_toolbox.api.app import create_app
 from acessilia_toolbox.core.capability import CapabilityRegistry
@@ -266,6 +267,42 @@ def test_content_that_looks_misread_is_exported_and_named_in_the_receipt(
     receipt = json.loads(store.get(document["receipt"]["artifact_id"]))
     found = [item for item in receipt["warnings"] if item["message_id"] == finding]
     assert found and {item["parameters"]["block_id"] for item in found} == {block["id"]}
+
+
+@pytest.mark.parametrize("output_format", ["txt", "html"])
+@pytest.mark.parametrize("block,place,words", DOUBTFUL_TABLES, ids=["inferred-header", "span"])
+def test_a_table_doubtful_under_its_header_is_exported_and_named_in_the_receipt(
+    store, output_format, block, place, words
+):
+    value = request_for(output_format)
+    value["document"]["sections"][0]["blocks"].append(block)
+
+    document = run(executor(store), body(value)).document
+
+    text = store.get(document["artifact"]["artifact_id"]).decode("utf-8")
+    assert [word for word in words if word not in text] == []
+    receipt = json.loads(store.get(document["receipt"]["artifact_id"]))
+    assert (block["id"], *place) in width_warnings(receipt)
+
+
+@pytest.mark.parametrize("output_format", ["txt", "html"])
+def test_a_file_made_under_another_docstruct_is_not_reused(store, monkeypatch, output_format):
+    runner = executor(store, cache=MemoryCache())
+    installed = docstruct_export.version
+    with monkeypatch.context() as old:
+        old.setattr(
+            docstruct_export,
+            "version",
+            lambda name: "0.6.7" if name == "acessilia-docstruct" else installed(name),
+        )
+        previous = run(runner, body(request_for(output_format)))
+        assert run(runner, body(request_for(output_format))).provenance.cache_hit
+
+    current = run(runner, body(request_for(output_format)))
+
+    assert previous.provenance.model_versions["docstruct"] == "0.6.7"
+    assert current.provenance.model_versions["docstruct"] == installed("acessilia-docstruct")
+    assert not current.provenance.cache_hit
 
 
 # --- Labels ----------------------------------------------------------------------

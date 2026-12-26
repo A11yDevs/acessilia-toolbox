@@ -115,9 +115,18 @@ lists it under `warnings`. No contract, schema or composition revision changes.
 
 **Update the Core first**: it must already be running 0.3.87 or newer (A11yDevs/acessilia#1313).
 An older one refuses the canonical document, the exports, the fusion candidates and the text
-normalization of this release. The Toolbox can return to 0.6.7 while the Core stays; the Core
-must not go below 0.3.87 while this Toolbox is running or while a job retains a fusion
-candidate made under 0.6.8.
+normalization of this release.
+
+**Rollback:** return the Toolbox to 0.6.7 first, and keep the Core at 0.3.87 or newer, in every
+replica and worker. The Core may go below 0.3.87 only when no unfinished job can still recover
+an answer made under 0.6.8. This is not only about fusion candidates: the canonical document,
+each export and the text normalization are durable operations too. A resumed job that asks the
+same again names the operation it had admitted, and the Toolbox returns the retained answer,
+which still names 0.6.8, even after it went back to 0.6.7. The older Core refuses that answer
+and the job fails. The execution cache does not matter here: it is separated by version, and the
+identity of an operation is not. Let those jobs finish or cancel them first. If you cannot
+confirm that none is left, do not roll the Core back, and do not delete journals or retained
+results to get around the refusal.
 
 ## Docstruct 0.6.7
 
@@ -134,8 +143,8 @@ composition revision changes.
 **Update the Core first**: it must already be running 0.3.86 or newer (A11yDevs/acessilia#1311).
 An older one refuses the canonical document, the exports, the fusion candidates and the text
 normalization of this release. The Toolbox can return to 0.6.6 while the Core stays; the Core
-must not go below 0.3.86 while this Toolbox is running or while a job retains a fusion
-candidate made under 0.6.7.
+must not go below 0.3.86 while this Toolbox is running or while an unfinished job can recover
+an answer made under 0.6.7, of any capability (see the rollback of 0.6.8 above).
 
 ## Docstruct 0.6.6
 
@@ -154,7 +163,8 @@ contract, schema or composition revision changes.
 The order of deployment, the rollback and the separation between cache and retained
 results are the ones described below for 0.6.4, with these versions: the Toolbox can
 return to 0.6.5 while the Core stays, and the Core must not go below 0.3.83 while this
-Toolbox is running or while a job retains a fusion candidate made under 0.6.6. The
+Toolbox is running or while an unfinished job can recover an answer made under 0.6.6, of any
+capability (see the rollback of 0.6.8 above). The
 `pdf-ua-render` sidecar must not go back alone either: return the Toolbox first, or both
 together. On a server that follows `develop`, the update takes the Toolbox and its running
 sidecars to the same commit, once all their images are published.
@@ -184,7 +194,8 @@ A11yDevs/acessilia#1297, which shows the warning to a user who gave no e-mail.
 The order of deployment, the rollback and the separation between cache and retained
 results are the ones described below for 0.6.4, with these versions: the Toolbox can
 return to 0.6.4 while the Core stays, and the Core must not go below 0.3.78 while this
-Toolbox is running or while a job retains a fusion candidate made under 0.6.5.
+Toolbox is running or while an unfinished job can recover an answer made under 0.6.5, of any
+capability (see the rollback of 0.6.8 above).
 
 ## Docstruct 0.6.4
 
@@ -213,7 +224,8 @@ Order of deployment:
 
 Rollback: the Toolbox can return to 0.6.3 while the Core keeps both changes. Do not
 roll the Core back to a version without them while this Toolbox is running, or while
-it still has to read fusion candidates produced under 0.6.4.
+it can still recover an answer produced under 0.6.4, of any capability (see the rollback
+of 0.6.8 above).
 
 Cache and retained results are different. A cache entry written under 0.6.3 is not
 reused: the same request runs again under 0.6.4. A result already retained, by the
