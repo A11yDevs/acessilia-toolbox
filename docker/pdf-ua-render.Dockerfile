@@ -99,18 +99,19 @@ WORKDIR /app
 # PDF 1.7 ListNumbering values. Raw pdftotext must also have no split words
 # at line ends and no non-whitespace control characters, and the tables' captions
 # as written, without a number added by LaTeX, each in the Caption of its Table.
-# The default smoke has a code block, and the page must show it as written: every
+# The default smoke has code blocks, two of them equal, and the page must show each as written: every
 # word, indentation, repeated spaces, tabs, blank lines and a line wider than the page.
+# Quotes and dashes must be as received, in code and in prose.
 COPY --chown=appuser:appuser docker/pdf-ua-render/smoke.json \
     docker/pdf-ua-render/table-smoke.json docker/pdf-ua-render/smoke_check.py /tmp/
 RUN luaotfload-tool --update && \
-    pandoc --from json --to pdf --standalone --syntax-highlighting=none \
+    pandoc --from json --to latex-smart --standalone --syntax-highlighting=none \
         --pdf-engine=lualatex --template=/app/templates/pdf_ua.tex \
         --lua-filter=/app/filters/formula_alt.lua \
         -V lang=pt-BR -o /tmp/smoke.pdf /tmp/smoke.json && \
     python /tmp/smoke_check.py /tmp/smoke.pdf --require-double-struck --require-lists \
-        --code=/tmp/smoke.json && \
-    pandoc --from json --to pdf --standalone --syntax-highlighting=none \
+        --require-quotes --code=/tmp/smoke.json && \
+    pandoc --from json --to latex-smart --standalone --syntax-highlighting=none \
         --pdf-engine=lualatex --template=/app/templates/pdf_ua.tex \
         --lua-filter=/app/filters/formula_alt.lua \
         -V lang=pt-BR -o /tmp/smoke-table.pdf /tmp/table-smoke.json && \

@@ -242,7 +242,7 @@ def render(
             "--from",
             "json",
             "--to",
-            "pdf",
+            "latex-smart",
             "--standalone",
             "--syntax-highlighting=none",
             f"--pdf-engine={ENGINE}",
