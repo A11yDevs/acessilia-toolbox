@@ -71,6 +71,12 @@ class DoclingLayoutProvider:
         self.descriptor = descriptor
         self.base_url = (descriptor.endpoint or "").rstrip("/")
 
+    def effective_options(
+        self, parameters: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """The conversion options sent to docling-serve; no parameter changes them."""
+        return dict(DOCLING_CONVERT_OPTIONS)
+
     def execute(
         self,
         capability_id: str,
@@ -83,8 +89,9 @@ class DoclingLayoutProvider:
         started_at = datetime.now(UTC)
         started_clock = perf_counter()
 
+        options = self.effective_options(parameters)
         with self._client() as client:
-            raw = self._convert(client, payload, filename, media_type)
+            raw = self._convert(client, payload, filename, media_type, options)
             layout = self._build_layout(raw)
             versions = self._server_versions(client)
 
@@ -106,7 +113,7 @@ class DoclingLayoutProvider:
                 "capability": capability_id,
                 "component_versions": components,
                 **dict(parameters or {}),
-                **DOCLING_CONVERT_OPTIONS,
+                **options,
             },
         )
 
@@ -152,13 +159,18 @@ class DoclingLayoutProvider:
         )
 
     def _convert(
-        self, client: httpx.Client, payload: bytes | BinaryIO, filename: str, media_type: str
+        self,
+        client: httpx.Client,
+        payload: bytes | BinaryIO,
+        filename: str,
+        media_type: str,
+        options: Mapping[str, Any],
     ) -> dict[str, Any]:
         try:
             response = client.post(
                 CONVERT_PATH,
                 files={"files": (filename, payload, media_type)},
-                data={"to_formats": ["json"], **docling_convert_params()},
+                data={"to_formats": ["json"], **docling_convert_params(options)},
             )
             note_answer(response)
             response.raise_for_status()

@@ -70,6 +70,22 @@ class DoclingOcrProvider:
         self.descriptor = descriptor
         self.base_url = (descriptor.endpoint or "").rstrip("/")
 
+    def effective_options(
+        self, parameters: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """The conversion options sent to docling-serve.
+
+        A request chooses only ``force_ocr`` and the language, which is here in
+        the form docling-serve receives (``iso:pt-BR``).
+        """
+        params = parameters or {}
+        tags = self._language_tags(params.get("ocr_lang", DEFAULT_OCR_LANG))
+        return {
+            **DOCLING_CONVERT_OPTIONS,
+            "force_ocr": params.get("force_ocr", True),
+            "ocr_lang": [ISO_PREFIX + tag for tag in tags],
+        }
+
     def execute(
         self,
         capability_id: str,
@@ -83,14 +99,12 @@ class DoclingOcrProvider:
         started_clock = perf_counter()
 
         params = dict(parameters or {})
-        ocr_lang = params.get("ocr_lang", DEFAULT_OCR_LANG)
-        force_ocr = params.get("force_ocr", True)
-        tags = self._language_tags(ocr_lang)
-        docling_lang = [ISO_PREFIX + tag for tag in tags]
+        options = self.effective_options(params)
+        language = options["ocr_lang"][0].removeprefix(ISO_PREFIX)
 
         with self._client() as client:
-            raw = self._convert(client, payload, filename, media_type, force_ocr, docling_lang)
-            ocr_result = self._extract_ocr(raw, language=tags[0])
+            raw = self._convert(client, payload, filename, media_type, options)
+            ocr_result = self._extract_ocr(raw, language=language)
             versions = self._server_versions(client)
 
         reported_version = _pick_version(versions, "")
@@ -109,12 +123,12 @@ class DoclingOcrProvider:
                 "extractor": "docling-serve",
                 "base_url": self.base_url,
                 "capability": capability_id,
-                "force_ocr": force_ocr,
-                "ocr_lang": ocr_lang,
                 "component_versions": components,
                 **params,
-                **DOCLING_CONVERT_OPTIONS,
-                "docling_ocr_lang": docling_lang,
+                **options,
+                # The language as requested, and as sent.
+                "ocr_lang": params.get("ocr_lang", DEFAULT_OCR_LANG),
+                "docling_ocr_lang": options["ocr_lang"],
             },
         )
 
@@ -189,8 +203,7 @@ class DoclingOcrProvider:
         payload: bytes | BinaryIO,
         filename: str,
         media_type: str,
-        force_ocr: bool,
-        ocr_lang: list[str],
+        options: Mapping[str, Any],
     ) -> dict[str, Any]:
         try:
             response = client.post(
@@ -198,9 +211,8 @@ class DoclingOcrProvider:
                 files={"files": (filename, payload, media_type)},
                 data={
                     "to_formats": ["json"],
-                    "force_ocr": str(force_ocr).lower(),
-                    "ocr_lang": ocr_lang,
-                    **docling_convert_params(),
+                    **docling_convert_params(options),
+                    "force_ocr": str(options["force_ocr"]).lower(),
                 },
             )
             note_answer(response)
@@ -216,7 +228,7 @@ class DoclingOcrProvider:
             if exc.response.status_code == 404 and _MISSING_RESULT in message:
                 message += (
                     f" (the conversion failed inside docling-serve; "
-                    f"ocr_lang sent: {', '.join(ocr_lang)})"
+                    f"ocr_lang sent: {', '.join(options['ocr_lang'])})"
                 )
             raise ProviderExecutionError(
                 message,

@@ -1,14 +1,17 @@
 """Shared support utilities for Docling providers.
 
-Centralizes coordinate normalization, page geometry extraction and the
-standard conversion options for docling-layout, docling-math and other
-docling-serve adapters.
+Centralizes coordinate normalization and page geometry extraction for
+docling-layout, docling-math and other docling-serve adapters, and the fixed
+conversion options of docling-layout and docling-ocr. docling-math runs a
+vision model on purpose and document.structure.extract has its own options:
+neither uses these.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from types import MappingProxyType
 from typing import Any, cast
 
 # The options every layout or OCR conversion sends (#358). docling-serve has a
@@ -16,23 +19,23 @@ from typing import Any, cast
 # could be ``vlm``; naming the standard pipeline keeps a request off a vision
 # model whose output the adapter does not read. The enrichments that recognize
 # or describe content are not used either, and are turned off. They are sent
-# with every request and recorded in the extractor configuration of the result,
-# so what ran is visible in the result.
-DOCLING_CONVERT_OPTIONS: dict[str, Any] = {
+# with every request and are part of the execution cache key, through each
+# adapter's ``effective_options``. Read-only: no request can change them.
+DOCLING_CONVERT_OPTIONS: Mapping[str, str | bool] = MappingProxyType({
     "pipeline": "standard",
     "do_formula_enrichment": False,
     "do_code_enrichment": False,
     "do_picture_classification": False,
     "do_picture_description": False,
     "do_chart_extraction": False,
-}
+})
 
 
-def docling_convert_params() -> dict[str, str]:
-    """Serialize ``DOCLING_CONVERT_OPTIONS`` into docling-serve multipart fields."""
+def docling_convert_params(options: Mapping[str, Any]) -> dict[str, Any]:
+    """Serialize an adapter's effective options into docling-serve multipart fields."""
     return {
-        key: ("true" if value else "false") if isinstance(value, bool) else str(value)
-        for key, value in DOCLING_CONVERT_OPTIONS.items()
+        key: str(value).lower() if isinstance(value, bool) else value
+        for key, value in options.items()
     }
 
 
