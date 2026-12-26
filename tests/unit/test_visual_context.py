@@ -21,7 +21,7 @@ from tests.fixtures.docstruct_envelope import (
 
 from acessilia_toolbox.core.errors import InvalidInputError
 from acessilia_toolbox.operations import visual_context
-from acessilia_toolbox.operations.visual_context import MAX_COLLAPSE_INPUT_CHARS
+from acessilia_toolbox.operations.visual_context import MAX_COLLAPSE_INPUT_CHARS, MAX_DESCRIPTION
 
 FRAGMENTS = json.loads(
     (ROOT / "tests/fixtures/visual_context/deduplicate_description_oracle.json").read_text(
@@ -407,8 +407,8 @@ def test_oversized_collapse_input_is_refused_before_any_work(
 
 @pytest.mark.parametrize(
     "sizes",
-    [(6_000, 0, 0), (1, 5_999, 0), (1, 0, 5_999), (2_000, 2_000, 2_000)],
-    ids=["description", "scene", "surrounding", "all-three"],
+    [(1, 5_999, 0), (1, 0, 5_999), (2_000, 2_000, 2_000)],
+    ids=["scene", "surrounding", "all-three"],
 )
 def test_collapse_runs_on_exactly_the_input_limit(
     monkeypatch: pytest.MonkeyPatch, sizes: tuple[int, int, int]
@@ -422,6 +422,36 @@ def test_collapse_runs_on_exactly_the_input_limit(
     assert (MAX_COLLAPSE_INPUT_CHARS, sum(sizes)) == (6_000, 6_000)
     assert run(collapse_request(*sizes))["repetition_collapsed"] is False
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("copies", [4, 5, 6, 8])
+@pytest.mark.parametrize("size", [1, 2, 12])
+def test_a_long_description_without_sources_is_collapsed_whole(copies: int, size: int) -> None:
+    """A repetition past the bound with sources is seen as one run, wherever it falls."""
+    before = " ".join(f"word{index}" for index in range(2_000))[: MAX_COLLAPSE_INPUT_CHARS - 20]
+    loop = " ".join(f"loop{index}" for index in range(size))
+    after = "tail\n\nwith  its\tspacing"
+    text = "\n\n".join([before, " ".join([loop] * copies), after])
+    assert len(text) > MAX_COLLAPSE_INPUT_CHARS
+
+    result = run(dedup_request(text, collapse_repetition=True))
+
+    kept = loop if copies >= visual_context.COLLAPSE_REPS else " ".join([loop] * copies)
+    assert result["repetition_collapsed"] is (copies >= visual_context.COLLAPSE_REPS)
+    # The first copy is the one kept, with the white space that followed it.
+    separator = " " if copies >= visual_context.COLLAPSE_REPS else "\n\n"
+    assert result["text"] == f"{before}\n\n{kept}{separator}{after}"
+
+
+def test_empty_source_entries_do_not_bound_the_description() -> None:
+    body = dedup_request(
+        "d" * MAX_DESCRIPTION,
+        scene_text=[""],
+        surrounding_text=[""],
+        collapse_repetition=True,
+    )
+
+    assert run(body)["text"] == "d" * MAX_DESCRIPTION
 
 
 def test_the_collapse_limit_does_not_apply_without_collapsing():

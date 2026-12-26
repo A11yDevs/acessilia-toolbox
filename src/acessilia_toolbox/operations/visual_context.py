@@ -62,7 +62,9 @@ MAX_CONTEXT_ITEM_CHARS = 160
 COLLAPSE_REPS = 5
 COLLAPSE_MAX_N = 12
 #: Characters of ``description`` plus every ``scene_text`` and
-#: ``surrounding_text`` entry accepted when ``collapse_repetition`` is true.
+#: ``surrounding_text`` entry accepted when ``collapse_repetition`` is true and
+#: there is at least one source entry with text. Only the scan of the sources is
+#: expensive: a description alone is bounded by ``MAX_DESCRIPTION``.
 #: docstruct's collapse cannot be interrupted, so its input is bounded instead,
 #: at the largest size whose measured cost keeps the slowest input inside the
 #: 30 s budget (see ``docs/visual-context.md``, Latency).
@@ -401,8 +403,8 @@ def _squash(text: str) -> str:
 
 
 def _check_collapse_input(request: DeduplicateDescriptionRequest) -> None:
-    sources = (*request.scene_text, *request.surrounding_text)
-    if len(request.description) + sum(map(len, sources)) > MAX_COLLAPSE_INPUT_CHARS:
+    sources = sum(map(len, (*request.scene_text, *request.surrounding_text)))
+    if sources and len(request.description) + sources > MAX_COLLAPSE_INPUT_CHARS:
         raise InvalidInputError(
             "input is too large to collapse repetition",
             reason="limit_exceeded",
