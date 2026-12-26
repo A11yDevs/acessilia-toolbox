@@ -29,6 +29,7 @@ from acessilia_toolbox.providers.docling_support import (
 )
 from acessilia_toolbox.providers.http_support import (
     format_http_error,
+    note_answer,
     note_if_never_connected,
 )
 
@@ -156,6 +157,7 @@ class DoclingLayoutProvider:
                 files={"files": (filename, payload, media_type)},
                 data={"to_formats": ["json"]},
             )
+            note_answer(response)
             response.raise_for_status()
         except httpx.TimeoutException as exc:
             note_if_never_connected(exc)

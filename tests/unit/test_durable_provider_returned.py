@@ -3,7 +3,8 @@
 The normal return of the provider call is the termination evidence. What the
 executor does afterwards (cancellation checkpoint, version check, output
 validation, storage, cache) can fail the operation without undoing it. An error
-raised *by* the provider call is still no evidence at all (DO-03, AR-03).
+raised *by* a remote provider call is no evidence by itself (DO-03, AR-03); what its
+adapter noted about the request may be (test_durable_failed_provider_call.py).
 
 Every case runs through both owners of a durable attempt: the internal
 dispatcher and the synchronous REST request.

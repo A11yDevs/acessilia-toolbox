@@ -30,6 +30,7 @@ from acessilia_toolbox.core.normalization.extraction import BinaryOutput, Extrac
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
 from acessilia_toolbox.providers.http_support import (
     format_http_error,
+    note_answer,
     note_if_never_connected,
 )
 
@@ -243,6 +244,7 @@ class PiperTtsProvider:
     ) -> tuple[bytes, float | None, dict[str, str] | None]:
         try:
             response = client.post(SYNTHESIZE_PATH, data=data)
+            note_answer(response, unavailable_is_final=True)
         except httpx.TimeoutException as exc:
             note_if_never_connected(exc)
             raise ProviderTimeoutError(

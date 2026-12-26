@@ -38,7 +38,7 @@ from acessilia_toolbox.core.errors import (
 )
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
-from acessilia_toolbox.providers.http_support import note_if_never_connected
+from acessilia_toolbox.providers.http_support import note_answer, note_if_never_connected
 
 LOG = logging.getLogger(__name__)
 
@@ -138,6 +138,7 @@ class VeraPdfProvider:
                 files={"file": (filename, payload, "application/pdf")},
                 data={"profile": profile},
             )
+            note_answer(response, unavailable_is_final=True)
         except httpx.TimeoutException as exc:
             note_if_never_connected(exc)
             raise ProviderTimeoutError(

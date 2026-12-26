@@ -25,6 +25,7 @@ from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
 from acessilia_toolbox.providers.http_support import (
     format_http_error,
+    note_answer,
     note_if_never_connected,
 )
 from acessilia_toolbox.providers.pure_chem import normalize_mhchem
@@ -77,6 +78,7 @@ class DoclingChemProvider:
                         "prompt": prompt,
                     },
                 )
+                note_answer(response)
                 response.raise_for_status()
                 body = response.json()
                 versions = self._server_versions(client)

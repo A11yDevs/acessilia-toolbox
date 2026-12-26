@@ -43,6 +43,7 @@ from acessilia_toolbox.core.operations import note_work_started
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
 from acessilia_toolbox.providers.http_support import (
     format_http_error,
+    note_answer,
     note_if_never_connected,
 )
 from acessilia_toolbox.providers.mineru_document import MineruDocument
@@ -241,6 +242,7 @@ class MineruProvider:
                     f"/v1/tasks/{quote(task_id, safe='')}/result",
                     params={"response_format": "json"},
                 )
+            note_answer(response)
             response.raise_for_status()
         except httpx.TimeoutException as exc:
             note_if_never_connected(exc)

@@ -1,14 +1,14 @@
-"""A stopped service must not keep a physical slot per refused call (#376).
+"""A failed call keeps its physical slot only while work may be running (#376, #378).
 
 A request whose connection was never established was never sent, so no remote work
-can be running. Everything that fails after the request left keeps its slot (AR-03).
+can be running. A service that answered, with an error too, has ended its work. What
+fails after the request left and before an answer keeps its slot (AR-03).
 Sockets are real: only the transport knows whether a connection existed.
 """
 
 from __future__ import annotations
 
 import ast
-import json
 import socket
 import sys
 import threading
@@ -18,28 +18,35 @@ from pathlib import Path
 
 import httpx
 import pytest
-from tests.fixtures.durable_async import PNG
+from tests.fixtures.durable_async import PNG, PROVIDER
 from tests.fixtures.durable_rest import _qualified_sqlite_if_older_host  # noqa: F401
 from tests.unit.test_durable_provider_returned import (
     after_provider,
     evidence,
     occupied,
+    request_cancel,
 )
 from tests.unit.test_durable_provider_returned import owner as owner
 from tests.unit.test_openai_vlm_provider import chat_response, provider_with
 
-from acessilia_toolbox.core.errors import ProviderTimeoutError, ProviderUnavailableError
+from acessilia_toolbox.core.errors import (
+    ProviderTimeoutError,
+    ProviderUnavailableError,
+    ToolboxError,
+)
 from acessilia_toolbox.core.operations import ProviderCallEvidence, provider_call
 from acessilia_toolbox.core.provider import ProviderDescriptor
 from acessilia_toolbox.providers import (
+    docling,
     edge_tts_provider,
     mineru,
     music_omr,
     piper_tts_provider,
 )
-from acessilia_toolbox.providers.http_support import note_if_never_connected
+from acessilia_toolbox.providers.http_support import note_answer, note_if_never_connected
 
 NEVER_STARTED = "the provider call failed before any work was sent or started"
+ENDED = "the provider call failed after all the work it started had ended"
 PROVIDERS = Path(piper_tts_provider.__file__).parent
 
 
@@ -164,12 +171,26 @@ def test_recovering_from_a_refusal_proves_nothing_about_a_later_failure():
     assert attempt == ProviderCallEvidence()
 
 
-@pytest.mark.parametrize("accepted", [False, True], ids=["submission", "poll"])
-def test_mineru_poll_refused_after_the_work_was_accepted(monkeypatch, accepted):
+REFUSED = httpx.ConnectError("refused")
+ACCEPTED = httpx.Response(202, json={"task_id": "t1"})
+FAILED = httpx.Response(409, json={"status": "failed"})
+
+
+@pytest.mark.parametrize(("answers", "expected"), [
+    ([REFUSED], ProviderCallEvidence(never_started=True)),
+    ([FAILED], ProviderCallEvidence(ended=True)),
+    ([ACCEPTED, FAILED], ProviderCallEvidence(ended=True)),
+    ([ACCEPTED, REFUSED], ProviderCallEvidence()),
+    ([ACCEPTED, httpx.ReadTimeout("poll")], ProviderCallEvidence()),
+], ids=["refused", "failed", "poll-failed", "poll-refused", "poll-timeout"])
+def test_mineru_may_work_after_it_accepted(monkeypatch, answers, expected):
+    pending = list(answers)
+
     def answer(request: httpx.Request) -> httpx.Response:
-        if accepted and request.method == "POST":
-            return httpx.Response(202, content=json.dumps({"task_id": "t1"}))
-        raise httpx.ConnectError("refused", request=request)
+        reply = pending.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
 
     monkeypatch.setattr(mineru, "sleep", lambda _: None)
     provider = mineru.MineruProvider(
@@ -182,12 +203,85 @@ def test_mineru_poll_refused_after_the_work_was_accepted(monkeypatch, accepted):
     monkeypatch.setattr(provider, "_client", lambda *args, **kwargs: client)
     attempt = ProviderCallEvidence()
     operation = type("Operation", (), {"provider_call": attempt})()
-    with pytest.raises(ProviderUnavailableError), provider_call(operation):
+    with pytest.raises(ToolboxError), provider_call(operation):
         provider.execute(
             "document.structure.extract", b"%PDF-1.4", filename="a.pdf",
             media_type="application/pdf",
         )
-    assert attempt.never_started is not accepted
+    assert pending == []
+    assert attempt == expected
+
+
+def test_docling_without_content_has_ended(monkeypatch):
+    provider = docling.DoclingProvider(
+        ProviderDescriptor(
+            id="docling", version="1", capabilities=["document.structure.extract"],
+            endpoint="http://docling",
+        )
+    )
+    client = httpx.Client(
+        base_url="http://docling",
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"document": {}})),
+    )
+    monkeypatch.setattr(provider, "_client", lambda *args, **kwargs: client)
+    attempt = ProviderCallEvidence()
+    operation = type("Operation", (), {"provider_call": attempt})()
+    with pytest.raises(ToolboxError, match="no document content"), provider_call(operation):
+        provider.execute(
+            "document.structure.extract", b"%PDF-1.4", filename="a.pdf",
+            media_type="application/pdf",
+        )
+    assert attempt == ProviderCallEvidence(ended=True)
+
+
+@pytest.mark.parametrize(("status", "released"), [
+    (400, True), (404, True), (409, True), (422, True), (500, True), (503, True),
+    # A gateway may give up on a service that goes on, and 202 is a promise.
+    (202, False), (408, False), (502, False), (504, False),
+])
+def test_an_error_answer_ends_the_work_unless_it_may_go_on(
+    owner, monkeypatch, status, released
+):
+    def handle(request):
+        request.send_response(status)
+        request.end_headers()
+
+    with server(handle) as url, monkeypatch.context() as patch:
+        after_provider(patch, owner, lambda _: speak(url))
+        record = owner.run()
+    assert record.state == "failed"
+    assert record.physical_execution == ("drained" if released else "possibly_active")
+    assert evidence(owner) == [
+        ("provider_termination_confirmed", ENDED) if released else (None, None)
+    ]
+    assert owner.run("next").state == ("finished" if released else "queued")
+
+
+@pytest.mark.parametrize("unavailable_is_final", [False, True])
+def test_unavailable_is_final_only_for_our_own_sidecars(unavailable_is_final):
+    attempt = ProviderCallEvidence()
+    operation = type("Operation", (), {"provider_call": attempt})()
+    with pytest.raises(ProviderUnavailableError), provider_call(operation):
+        note_answer(httpx.Response(503), unavailable_is_final=unavailable_is_final)
+        raise ProviderUnavailableError("not ready")
+    assert attempt == ProviderCallEvidence(ended=unavailable_is_final)
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_a_provider_of_this_process_that_raised_has_ended(owner, monkeypatch, cancelled):
+    def fail(_):
+        if cancelled:
+            request_cancel(owner)
+        raise ProviderTimeoutError("raised by the only computation there was")
+
+    descriptor = owner.runner._providers.get(PROVIDER)
+    with monkeypatch.context() as patch:
+        patch.setattr(descriptor, "transport", "in_process")
+        after_provider(patch, owner, fail)
+        record = owner.run()
+    assert record.state == ("cancelled" if cancelled else "failed")
+    assert evidence(owner) == [("provider_termination_confirmed", ENDED)]
+    assert owner.run("next").state == "finished"
 
 
 JUDGE = ("document.adjudicate.page", {"candidate_a": "a", "candidate_b": "b"})
@@ -218,20 +312,21 @@ def test_a_second_inference_refused_after_the_first_one_ran(owner, monkeypatch, 
         record = owner.run()
     assert len(requests) == answered + 1
     assert (record.state, record.error["code"]) == ("failed", "provider_unavailable")
-    if answered:
-        assert record.physical_execution == "possibly_active"
-        assert evidence(owner) == [(None, None)]
-    else:
-        assert record.physical_execution == "drained"
-        assert evidence(owner) == [("provider_not_entered", NEVER_STARTED)]
+    # The slot is free either way, but only the first refusal says that nothing ran.
+    assert record.physical_execution == "drained"
+    assert evidence(owner) == [
+        ("provider_termination_confirmed", ENDED) if answered
+        else ("provider_not_entered", NEVER_STARTED)
+    ]
 
 
-def test_a_failure_after_sending_outweighs_a_later_refusal():
+def test_a_lost_request_outweighs_what_later_ones_say():
     attempt = ProviderCallEvidence()
     operation = type("Operation", (), {"provider_call": attempt})()
     refused = httpx.ConnectError("refused")
     with pytest.raises(ProviderUnavailableError), provider_call(operation):
         note_if_never_connected(httpx.ReadTimeout("the first request may still run"))
+        note_answer(httpx.Response(500))
         note_if_never_connected(refused)
         raise ProviderUnavailableError("unreachable") from refused
     assert attempt == ProviderCallEvidence()
@@ -255,3 +350,9 @@ def test_every_sidecar_adapter_notes_a_refused_connection():
     handlers = [item for path in sorted(PROVIDERS.glob("*.py")) for item in _handlers(path)]
     assert len(handlers) >= 32
     assert [where for where, noted in handlers if not noted] == []
+
+
+def test_every_sidecar_adapter_notes_the_answer_it_gets():
+    for path in sorted(PROVIDERS.glob("*.py")):
+        source = path.read_text(encoding="utf-8-sig")
+        assert source.count("client.post(") == source.count("  note_answer("), path.name

@@ -21,6 +21,7 @@ from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
 from acessilia_toolbox.providers.http_support import (
     format_http_error,
+    note_answer,
     note_if_never_connected,
 )
 from acessilia_toolbox.providers.teleocr_document import TeleOCRDocument
@@ -168,6 +169,7 @@ class TeleOCRProvider:
                     files={"file": (filename, payload, media_type)},
                     data={"parameters": json.dumps(config.model_dump())},
                 )
+                note_answer(response)
                 response.raise_for_status()
                 document = TeleOCRDocument(response.json())
         except httpx.TimeoutException as exc:

@@ -110,9 +110,17 @@ Each worker acquisition increments `ownership_generation` (fencing token) and re
   timeout) or because its package is not installed, the adapter notes it on the attempt and the caller confirms
   `provider_not_entered`, with a detail that names this case. Without it, a stopped service
   kept one slot per refused call and ended up blocking every capability (#376).
+  A failed call also ends when its work did (#378), confirmed as
+  `provider_termination_confirmed` with a detail that names this case. The adapter notes the
+  answer to each execution request, and the slot is released when the last one was final and
+  none was lost. An error answer is final, and so is an answer the adapter cannot use. Not
+  final: `202`, which promises work; `408`, `499`, `502`, `503` and `504`, where a timeout or a
+  gateway may hide a service that goes on. The `503` of the sidecars in `docker/` is final,
+  because they give it before starting any work. A provider with `transport: in_process` has no
+  other computation, so its exception ends it.
   Any other cancellation, timeout or error raised inside the provider call is never marked and
-  keeps its reservation, including a connection lost after the request was sent and a request
-  refused after the service answered an earlier one of the same call (a poll, a second inference). A local supervisor may confirm its own joined computation,
+  keeps its reservation, including a connection lost after the request was sent and a poll that
+  fails after the service accepted the work. A local supervisor may confirm its own joined computation,
   without generalizing that evidence to independent HTTP providers. Live artifacts and
   terminal markers remain protected while the physical reservation is unresolved.
 - **Verifiable evidence required:** A `POSSIBLY_ACTIVE` attempt transitions to

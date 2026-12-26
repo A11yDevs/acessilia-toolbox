@@ -20,7 +20,7 @@ from acessilia_toolbox.core.errors import (
 )
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
-from acessilia_toolbox.providers.http_support import note_if_never_connected
+from acessilia_toolbox.providers.http_support import note_answer, note_if_never_connected
 from acessilia_toolbox.providers.nougat_document import NougatDocument
 
 PREDICT_PATH = "/predict"
@@ -110,6 +110,7 @@ class NougatProvider:
         files = {"file": (filename, payload, media_type)}
         try:
             response = client.post(PREDICT_PATH, files=files)
+            note_answer(response)
         except httpx.TimeoutException as exc:
             note_if_never_connected(exc)
             raise ProviderTimeoutError(

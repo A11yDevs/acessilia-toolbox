@@ -545,6 +545,8 @@ class ProviderCallEvidence:
     returned: bool = False
     #: The provider execution call failed before any of its work was sent or started.
     never_started: bool = False
+    #: The provider execution call failed after all the work it started had ended.
+    ended: bool = False
 
 
 def _provider_call(operation: CancellableOperation | None) -> ProviderCallEvidence | None:
@@ -581,6 +583,10 @@ class _CallNotes:
     """What the adapter noted during one provider execution call."""
 
     work_started: bool = False
+    #: The service gave a final answer to the last request it received.
+    answered: bool = False
+    #: A request was sent and nothing will tell whether its work ended.
+    lost: bool = False
     never_started: list[BaseException] = field(default_factory=list)
 
 
@@ -597,6 +603,28 @@ def note_work_started() -> None:
     notes = _CALL_NOTES.get()
     if notes is not None:
         notes.work_started = True
+        notes.answered = False
+
+
+def note_work_ended() -> None:
+    """Record that the service finished, or refused, the work it had received.
+
+    For adapters, through ``providers.http_support``: a failure after it, such as an
+    error answer or an unusable document, leaves nothing running.
+    """
+    notes = _CALL_NOTES.get()
+    if notes is not None:
+        notes.work_started = notes.answered = True
+
+
+def note_work_lost() -> None:
+    """Record that a request was sent and its outcome will never be known.
+
+    It outweighs every other note of the same call, whatever a later request answers.
+    """
+    notes = _CALL_NOTES.get()
+    if notes is not None:
+        notes.work_started = notes.lost = True
 
 
 def note_never_started(failure: BaseException) -> None:
@@ -612,12 +640,15 @@ def note_never_started(failure: BaseException) -> None:
 
 
 @contextlib.contextmanager
-def provider_call(operation: CancellableOperation | None) -> Iterator[None]:
+def provider_call(
+    operation: CancellableOperation | None, *, in_process: bool = False
+) -> Iterator[None]:
     """Run one provider execution call, collecting what its failure proves.
 
-    The attempt is marked only when no work started and the error that leaves the
-    call was caused by a noted failure: an adapter that recovers from it and fails
-    later proves nothing.
+    ``never_started`` needs that no work started and that the error leaving the call
+    was caused by a noted failure: an adapter that recovers from it and fails later
+    proves nothing. ``ended`` needs a final answer to every request that was sent.
+    An ``in_process`` provider has no other computation: when it raises, it ended.
     """
     notes = _CallNotes()
     token = _CALL_NOTES.set(notes)
@@ -628,8 +659,11 @@ def provider_call(operation: CancellableOperation | None) -> Iterator[None]:
         cause: BaseException | None = error
         while cause is not None and not any(cause is noted for noted in notes.never_started):
             cause = cause.__cause__
-        if evidence is not None and cause is not None and not notes.work_started:
-            evidence.never_started = True
+        if evidence is not None:
+            if cause is not None and not notes.work_started:
+                evidence.never_started = True
+            elif in_process or (notes.answered and not notes.lost):
+                evidence.ended = True
         raise
     finally:
         _CALL_NOTES.reset(token)
@@ -653,6 +687,8 @@ __all__ = [
     "mark_provider_not_entered",
     "mark_provider_returned",
     "note_never_started",
+    "note_work_ended",
+    "note_work_lost",
     "note_work_started",
     "provider_call",
 ]
