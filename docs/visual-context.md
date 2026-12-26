@@ -63,6 +63,22 @@ not send it again with `collapse_repetition=true`.
 defect A11yDevs/acessilia#658 (a transcribed scene can drop a short fragment the
 description does not carry). Fixing it changes `composition`, not the contract.
 
+## `check_formula_reading`
+
+What a vision model read of a formula, checked as `math.recognize@2` checks its own
+reading. Input: `latex` and `text_layer`, the text the PDF holds for the formula, or
+`null`.
+
+| Field | Meaning |
+|---|---|
+| `latex` | The LaTeX without delimiters and without its equation number |
+| `equation_number` | The number that was apart at the end, such as `2.1` for `\tag{2.1}` or `\qquad (2.1)`, or `null`. An ambiguous one stays in `latex`. |
+| `text_layer_agreement` | From 0 to 1, how many visible symbols of `latex` and `text_layer` are the same. `null` without a text layer, without LaTeX, or when neither has a visible symbol. |
+
+Whether the agreement is enough is the caller's decision. The operation was added without a
+new `composition`, because it changes no other answer. An older Toolbox refuses it as
+`invalid_input`.
+
 ## Binding
 
 - `input_digest`: SHA-256 of the canonical JSON of the request without
@@ -82,6 +98,7 @@ characters.
 | `pages` / `elements` | 2,000 / 20,000 |
 | `scene_text` / `surrounding_text` / `mentioned_elements` | 5,000 / 64 / 1,000 items of 10,000 characters |
 | `description` / element `text` | 100,000 / 1,000,000 characters |
+| `latex` / `text_layer` | 100,000 characters each |
 | With `collapse_repetition=true`: `description` plus every `scene_text` and `surrounding_text` entry | 6,000 characters in total |
 | Execution budget | 30 s |
 

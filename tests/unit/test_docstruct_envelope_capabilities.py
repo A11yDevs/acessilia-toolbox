@@ -157,7 +157,7 @@ def test_published_schemas_are_closed_flat_and_discriminated(capability: str) ->
         jsonschema.Draft202012Validator.check_schema(published)
         assert published["type"] == "object"
         branches = {ref["$ref"].rsplit("/", 1)[-1] for ref in published["oneOf"]}
-        assert len(branches) == (2 if capability == VISUAL else 4)
+        assert len(branches) == (3 if capability == VISUAL else 4)
         assert '"allOf"' not in json.dumps(published)
         for definition in published["$defs"].values():
             assert definition["type"] == "object"
@@ -165,7 +165,7 @@ def test_published_schemas_are_closed_flat_and_discriminated(capability: str) ->
 
 
 @pytest.mark.parametrize("kind", ["request", "result"])
-def test_published_operations_are_exactly_the_six_approved(kind: str) -> None:
+def test_published_operations_are_exactly_the_approved_ones(kind: str) -> None:
     operations = {
         definition["properties"]["operation"]["const"]
         for capability in BOTH

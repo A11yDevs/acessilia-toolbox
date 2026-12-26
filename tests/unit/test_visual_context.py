@@ -428,3 +428,74 @@ def test_the_collapse_limit_does_not_apply_without_collapsing():
     body = collapse_request(2_000, 2_000, 2_001, collapse_repetition=False)
 
     assert run(body)["repetition_collapsed"] is False
+
+
+def formula_reading(latex: str, text_layer: str | None = None) -> dict[str, Any]:
+    result = run(
+        {
+            "contract": "visual-context@1",
+            "operation": "check_formula_reading",
+            "latex": latex,
+            "text_layer": text_layer,
+        }
+    )
+    return {key: result[key] for key in ("latex", "equation_number", "text_layer_agreement")}
+
+
+@pytest.mark.parametrize(
+    "latex, expression, number",
+    [
+        (r"$$x = y \tag{2.1}$$", "x = y", "2.1"),
+        (r"\[\frac{a}{b} \qquad (3)\]", r"\frac{a}{b}", "3"),
+        ("x = y (4)", "x = y", "4"),
+        ("f(1)", "f(1)", None),
+        (r"\sin(2)", r"\sin(2)", None),
+        ("", "", None),
+    ],
+)
+def test_the_equation_number_of_a_reading_is_apart(latex, expression, number):
+    assert formula_reading(latex) == {
+        "latex": expression, "equation_number": number, "text_layer_agreement": None
+    }
+
+
+def test_the_agreement_leaves_the_equation_number_out():
+    assert formula_reading(r"x = y \tag{12345}", "x = y")["text_layer_agreement"] == 1.0
+    assert formula_reading("a = b", "x + y")["text_layer_agreement"] == 0.0
+    assert formula_reading("x = y", "  ")["text_layer_agreement"] is None
+    assert formula_reading("", "x = y")["text_layer_agreement"] is None
+    assert formula_reading(r"\quad", "\u200b")["text_layer_agreement"] is None
+
+
+def test_the_reading_is_checked_as_math_recognize_checks_its_own():
+    from acessilia_toolbox.operations.math_recognize import (
+        build_math_recognition_document,
+        parse_math_recognize_v2_request,
+    )
+
+    latex, hint = r"\frac{a}{b} = c \tag{7}", "a b = c"
+    document = build_math_recognition_document(
+        {"latex": latex, "confidence": 0.9},
+        parse_math_recognize_v2_request(
+            media_type="image/png", parameters={"text_layer_hint": hint}
+        ),
+        provider="pp-formulanet",
+        provider_version="1.0",
+    )
+    [candidate] = document["candidates"]
+
+    assert formula_reading(latex, hint) == {
+        "latex": candidate["latex"],
+        "equation_number": document["equation_number"]["label"],
+        "text_layer_agreement": candidate["text_layer_agreement"],
+    }
+
+
+@pytest.mark.parametrize("change", [{"latex": None}, {"latex": "x" * 100_001}, {"scene_text": []}])
+def test_an_invalid_formula_reading_is_refused(change):
+    body = {
+        "contract": "visual-context@1", "operation": "check_formula_reading",
+        "latex": "x", "text_layer": None, **change,
+    }
+    with pytest.raises(InvalidInputError):
+        execute_bytes(VISUAL, payload(body))

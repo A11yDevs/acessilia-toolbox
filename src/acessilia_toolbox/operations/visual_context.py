@@ -1,4 +1,4 @@
-"""Version-1 DTOs and the two operations of ``document.visual.context@1``.
+"""Version-1 DTOs and the three operations of ``document.visual.context@1``.
 
 C-10 phase 1 (A11yDevs/acessilia#1135) composes existing pure docstruct
 functions; it decides nothing the caller owns:
@@ -12,6 +12,11 @@ functions; it decides nothing the caller owns:
   redundant-sentence removal, logo confirmation and scene-text residue.
   ``repetition_collapsed`` is true exactly when the collapse stage was requested
   *and* cut at least one token; it is never derived from the request alone.
+- ``check_formula_reading``: a vision model's LaTeX for a formula, with its
+  delimiters stripped and its equation number apart
+  (:func:`docstruct.text.equations.split_equation_number`), and how well it agrees
+  with the text layer (:func:`docstruct.text.latex.latex_text_agreement`). It is what
+  ``math.recognize@2`` does for its own reading.
 
 See ``docs/visual-context.md``.
 """
@@ -24,6 +29,8 @@ from typing import Annotated, Any, Literal
 
 from docstruct.fusion.repetition import collapse, token_norm
 from docstruct.geometry.boxes import OrientedBox
+from docstruct.text.equations import split_equation_number
+from docstruct.text.latex import bare_latex, latex_text_agreement
 from docstruct.visual_text import (
     analyze_visual_text_ownership,
     collect_picture_context,
@@ -53,6 +60,7 @@ MAX_SURROUNDING_TEXTS = 64
 MAX_MENTIONED_ELEMENTS = 1_000
 MAX_SHORT_TEXT = 10_000
 MAX_DESCRIPTION = 100_000
+MAX_FORMULA_CHARS = 100_000
 MAX_ELEMENT_TEXT = 1_000_000
 MAX_CONTEXT_ITEMS = 6
 MAX_CONTEXT_ITEM_CHARS = 160
@@ -195,12 +203,17 @@ class DeduplicateDescriptionRequest(EnvelopeDTO):
     collapse_repetition: bool
 
 
-VisualContextRequest = Annotated[
-    AnalyzeOwnershipRequest | DeduplicateDescriptionRequest, Field(discriminator="operation")
-]
-VisualContextRequestAdapter: TypeAdapter[
-    AnalyzeOwnershipRequest | DeduplicateDescriptionRequest
-] = TypeAdapter(VisualContextRequest)
+class CheckFormulaReadingRequest(EnvelopeDTO):
+    contract: Literal["visual-context@1"]
+    operation: Literal["check_formula_reading"]
+    latex: Annotated[str, Field(max_length=MAX_FORMULA_CHARS)]
+    #: What the PDF's text layer holds for the formula; ``null`` compares nothing.
+    text_layer: Annotated[str, Field(max_length=MAX_FORMULA_CHARS)] | None
+
+
+AnyRequest = AnalyzeOwnershipRequest | DeduplicateDescriptionRequest | CheckFormulaReadingRequest
+VisualContextRequest = Annotated[AnyRequest, Field(discriminator="operation")]
+VisualContextRequestAdapter: TypeAdapter[AnyRequest] = TypeAdapter(VisualContextRequest)
 
 
 # -- Results ------------------------------------------------------------------
@@ -259,12 +272,18 @@ class DeduplicateResult(EnvelopeDTO):
     repetition_collapsed: bool
 
 
-VisualContextResult = Annotated[
-    OwnershipResult | DeduplicateResult, Field(discriminator="operation")
-]
-VisualContextResultAdapter: TypeAdapter[OwnershipResult | DeduplicateResult] = TypeAdapter(
-    VisualContextResult
-)
+class FormulaReadingResult(EnvelopeDTO):
+    contract: Literal["visual-context@1"]
+    operation: Literal["check_formula_reading"]
+    binding: Binding
+    latex: Annotated[str, Field(max_length=MAX_FORMULA_CHARS)]
+    equation_number: Annotated[str, Field(min_length=1)] | None
+    text_layer_agreement: Annotated[float, Field(ge=0, le=1)] | None
+
+
+AnyResult = OwnershipResult | DeduplicateResult | FormulaReadingResult
+VisualContextResult = Annotated[AnyResult, Field(discriminator="operation")]
+VisualContextResultAdapter: TypeAdapter[AnyResult] = TypeAdapter(VisualContextResult)
 
 
 # -- Execution ----------------------------------------------------------------
@@ -449,17 +468,37 @@ def _deduplicate_description(
     )
 
 
+def _check_formula_reading(
+    request: CheckFormulaReadingRequest, binding: Binding
+) -> FormulaReadingResult:
+    latex, number = split_equation_number(bare_latex(request.latex))
+    text_layer = (request.text_layer or "").strip()
+    return FormulaReadingResult(
+        contract=CONTRACT,
+        operation="check_formula_reading",
+        binding=binding,
+        latex=latex,
+        equation_number=number,
+        # The number is not compared: the text layer may hold it or not.
+        text_layer_agreement=latex_text_agreement(latex, text_layer)
+        if latex and text_layer
+        else None,
+    )
+
+
 def run_visual_context(
-    request: AnalyzeOwnershipRequest | DeduplicateDescriptionRequest,
+    request: AnyRequest,
     raw: Mapping[str, Any],
     check_deadline: Callable[[], None],
-) -> OwnershipResult | DeduplicateResult:
+) -> AnyResult:
     """Execute one validated visual-context operation; ``raw`` is the request as received."""
     binding = Binding.model_validate(binding_values(raw, COMPOSITION))
     if isinstance(request, AnalyzeOwnershipRequest):
         return _analyze_ownership(request, binding, check_deadline)
     if isinstance(request, DeduplicateDescriptionRequest):
         return _deduplicate_description(request, binding, check_deadline)
+    if isinstance(request, CheckFormulaReadingRequest):
+        return _check_formula_reading(request, binding)
     raise InvalidInputError("unsupported visual-context operation")
 
 

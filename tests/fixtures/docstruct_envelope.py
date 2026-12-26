@@ -21,6 +21,7 @@ SCHEMAS = {VISUAL: "visual-context", TABLES: "table-normalize"}
 OPERATIONS = {
     "analyze_ownership": VISUAL,
     "deduplicate_description": VISUAL,
+    "check_formula_reading": VISUAL,
     "assess_garble": TABLES,
     "backfill_from_text": TABLES,
     "normalize_structured": TABLES,
@@ -189,6 +190,12 @@ _SAMPLES: dict[str, dict[str, Any]] = {
     "deduplicate_description": dedup_request(
         scene_text=["ZECA"], surrounding_text=["Some context"], mentioned_elements=["sign"]
     ),
+    "check_formula_reading": {
+        "contract": "visual-context@1",
+        "operation": "check_formula_reading",
+        "latex": r"x = y \tag{1}",
+        "text_layer": "x = y (1)",
+    },
     "assess_garble": table_request(
         "assess_garble",
         placeholder_text="Table detected",
