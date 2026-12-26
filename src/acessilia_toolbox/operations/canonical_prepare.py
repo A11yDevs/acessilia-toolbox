@@ -68,7 +68,7 @@ from acessilia_toolbox.operations.docstruct_envelope import (
 )
 from acessilia_toolbox.operations.table_normalize import OutputTableAst
 
-COMPOSITION = "canonical-prepare/1.0.0"
+COMPOSITION = "canonical-prepare/1.1.0"
 CONTRACT: Literal["canonical-prepare@1"] = "canonical-prepare@1"
 
 MAX_REQUEST_BYTES = 16 * 1024 * 1024
@@ -522,6 +522,7 @@ class OmittedElement(EnvelopeDTO):
         "scene_text",
         "empty_list_item",
         "consumed_by_list",
+        "table_caption",
         "not_on_a_page",
     ]
 

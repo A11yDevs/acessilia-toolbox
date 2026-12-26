@@ -101,6 +101,7 @@ before answering, and a lost element is an error.
 | `scene_text` | was read into the picture it lies in |
 | `empty_list_item` | is a list item without recoverable text |
 | `consumed_by_list` | was used to complete a list |
+| `table_caption` | is the caption of a table on the same page, now in `table_ast.caption` |
 | `not_on_a_page` | is listed by no page, such as a Docling group |
 
 ## Limits and errors
