@@ -125,29 +125,30 @@ def toolchain() -> dict[str, str]:
 
 
 def _missing_components() -> list[str]:
+    """What ``/render`` needs and is not there."""
     missing = [name for name in ("pandoc", ENGINE) if shutil.which(name) is None]
     if not TEMPLATE_PATH.is_file():
         missing.append(f"template {TEMPLATE_PATH}")
-    if not FORMULA_ALT_FILTER_PATH.is_file():
-        missing.append(f"filter {FORMULA_ALT_FILTER_PATH}")
-    return missing + _missing_docx_components()
+    for path in (FORMULA_ALT_FILTER_PATH, REPEATED_TITLE_FILTER_PATH):
+        if not path.is_file():
+            missing.append(f"filter {path}")
+    return missing
 
 
 def _missing_docx_components() -> list[str]:
-    """What ``/render/docx`` needs besides Pandoc and is not there."""
-    return [
-        f"{kind} {path}"
-        for kind, path in (
-            ("template", DOCX_TEMPLATE_PATH),
-            ("filter", REPEATED_TITLE_FILTER_PATH),
-        )
-        if not path.is_file()
-    ]
+    """What ``/render/docx`` needs and is not there."""
+    missing = [] if shutil.which("pandoc") else ["pandoc"]
+    if not DOCX_TEMPLATE_PATH.is_file():
+        missing.append(f"template {DOCX_TEMPLATE_PATH}")
+    if not REPEATED_TITLE_FILTER_PATH.is_file():
+        missing.append(f"filter {REPEATED_TITLE_FILTER_PATH}")
+    return missing
 
 
 @app.get("/health")
 def health() -> dict[str, Any]:
-    missing = _missing_components()
+    # Both routes, each missing component once.
+    missing = list(dict.fromkeys(_missing_components() + _missing_docx_components()))
     if missing:
         raise HTTPException(status_code=503, detail=f"missing: {', '.join(missing)}")
     return {"status": "ok", "version": SERVER_VERSION}
@@ -309,8 +310,6 @@ def render_docx(
     content = file.file.read()
     _parse_ast(content, RAW_DOCX_FORMATS, "OpenXML")
     _check_lang(lang)
-    if shutil.which("pandoc") is None:
-        raise HTTPException(status_code=503, detail="missing: pandoc")
     if missing := _missing_docx_components():
         raise HTTPException(status_code=503, detail=f"missing: {', '.join(missing)}")
 

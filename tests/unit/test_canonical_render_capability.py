@@ -507,6 +507,34 @@ def test_a_file_made_under_another_docstruct_is_not_reused(
     assert run(runner, request_for(output_format)).provenance.cache_hit
 
 
+@pytest.mark.parametrize(
+    ("output_format", "name", "shapes"),
+    [
+        ("docx", "docx_template_sha256", True),
+        ("docx", "repeated_title_filter_sha256", True),
+        ("docx", "template_sha256", False),
+        ("docx", "formula_alt_filter_sha256", False),
+        ("pdf_ua", "template_sha256", True),
+        ("pdf_ua", "repeated_title_filter_sha256", True),
+        ("pdf_ua", "formula_alt_filter_sha256", True),
+        ("pdf_ua", "docx_template_sha256", False),
+    ],
+)
+def test_only_the_renderer_files_that_shape_a_format_are_in_its_identity(
+    store, sidecar, monkeypatch, output_format, name, shapes
+):
+    """The version is the same: only the content of one template or filter differs."""
+    runner = executor(store, cache=MemoryCache())
+    run(runner, request_for(output_format))
+    monkeypatch.setitem(VERSIONS, name, "cd" * 32)
+
+    changed = run(runner, request_for(output_format))
+
+    assert changed.provenance.cache_hit is not shapes
+    receipt = json.loads(store.get(changed.document["receipt"]["artifact_id"]))
+    assert (receipt["renderer"]["toolchain"].get(name) == "cd" * 32) is shapes
+
+
 def test_a_repeated_operation_replays_a_time_limited_result(store, sidecar, monkeypatch):
     monkeypatch.setattr("acessilia_toolbox.api.auth.TOOLBOX_API_KEY", "render-key")
     sidecar.refused = {"x_{0}"}

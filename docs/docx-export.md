@@ -70,21 +70,21 @@ Download it with `GET /v1/artifacts/{artifact_id}`.
 
 ## Title
 
-The document's title is printed above the body, unless the first thing the body prints
-is a heading with the same text: then only the heading is printed. The title stays in the
-file's properties. See [PDF/UA export](pdf-ua-export.md#title).
+The document's title is printed above the body, unless the first thing printed after it is
+a heading with the same plain text: then only the heading is printed. The title stays in the
+file's properties. For the exact rule, see [PDF/UA export](pdf-ua-export.md#title).
 
 ## Cache
 
 The capability is cacheable. The key covers the AST, `lang`, the sidecar
-version and the Pandoc version. TeX Live and the PDF/UA template do not shape a
+version, the Pandoc version and the digests of `templates/docx.openxml` and
+`filters/repeated_title.lua`. TeX Live and the PDF/UA template do not shape a
 DOCX, so upgrading them keeps the cached DOCX files. As with PDF/UA, a cache hit
 is served only while the stored file still exists, so the capability requires an
 artifact store.
 
-The sidecar has a single version number for both routes, so a change to
-`templates/docx.openxml` or `filters/repeated_title.lua` needs a new
-`SERVER_VERSION`, and any sidecar release, even one that only fixes the PDF path, invalidates the cached DOCX
+The sidecar has a single version number for both routes, so any sidecar
+release, even one that only fixes the PDF path, invalidates the cached DOCX
 files too.
 
 ## Build

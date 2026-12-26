@@ -36,7 +36,7 @@ class PandocPdfUaProvider(CanonicalPandocProvider):
         ("document.export.pdf_ua", 2): MAX_BYTES
     }
     # Everything the sidecar reports that shapes the PDF bytes. All of it enters
-    # the cache key, so a TeX Live, Pandoc or template change never reuses an old PDF.
+    # the cache key, so a TeX Live, Pandoc, template or filter change never reuses an old PDF.
     VERSION_KEYS = (
         "version",
         "pandoc",
@@ -44,6 +44,8 @@ class PandocPdfUaProvider(CanonicalPandocProvider):
         "engine_version",
         "latex_kernel",
         "template_sha256",
+        "formula_alt_filter_sha256",
+        "repeated_title_filter_sha256",
     )
 
     def _document(self, content: bytes, toolchain: dict[str, str]) -> dict[str, Any]:

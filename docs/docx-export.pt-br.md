@@ -75,21 +75,21 @@ Baixe-o com `GET /v1/artifacts/{artifact_id}`.
 ## Título
 
 O título do documento é impresso acima do corpo, a não ser que a primeira coisa impressa
-no corpo seja um cabeçalho com o mesmo texto: nesse caso, só o cabeçalho é impresso. O
-título continua nas propriedades do arquivo. Veja a
+depois dele seja um cabeçalho com o mesmo texto simples: nesse caso, só o cabeçalho é
+impresso. O título continua nas propriedades do arquivo. Para a regra exata, veja a
 [exportação PDF/UA](pdf-ua-export.md#title).
 
 ## Cache
 
-A capacidade usa cache. A chave cobre o AST, `lang`, a versão do sidecar e a
-versão do Pandoc. O TeX Live e o template de PDF/UA não influenciam o DOCX, então
+A capacidade usa cache. A chave cobre o AST, `lang`, a versão do sidecar, a
+versão do Pandoc e os digests de `templates/docx.openxml` e de
+`filters/repeated_title.lua`. O TeX Live e o template de PDF/UA não influenciam o DOCX, então
 atualizá-los mantém os DOCX em cache. Como na PDF/UA, um acerto de cache só é
 servido enquanto o arquivo armazenado existir; por isso a capacidade exige um
 armazenamento de artefatos.
 
-O sidecar tem um único número de versão para as duas rotas, então uma mudança em
-`templates/docx.openxml` ou em `filters/repeated_title.lua` exige um novo
-`SERVER_VERSION`, e qualquer release do sidecar, mesmo uma que só corrija o caminho do PDF, também invalida
+O sidecar tem um único número de versão para as duas rotas, então qualquer
+release do sidecar, mesmo uma que só corrija o caminho do PDF, também invalida
 os DOCX em cache.
 
 ## Build

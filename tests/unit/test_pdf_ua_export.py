@@ -277,23 +277,30 @@ def test_binary_outputs_require_an_artifact_store_before_rendering() -> None:
     assert not any(call.url.path == "/render" for call in calls)
 
 
-def test_toolchain_upgrade_changes_the_cache_key(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("latex_kernel", "2026-06-01 pl0"),
+        ("template_sha256", "cd" * 32),
+        ("formula_alt_filter_sha256", "cd" * 32),
+        ("repeated_title_filter_sha256", "cd" * 32),
+    ],
+)
+def test_a_change_to_what_shapes_the_pdf_changes_the_cache_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
     handler, _ = sidecar()
     executor = executor_with(
         provider_with(handler), store=FilesystemArtifactStore(tmp_path), cache=MemoryCache()
     )
     before = export(executor).provenance.cache_key
 
-    original_versions = dict(VERSIONS)
-    VERSIONS["latex_kernel"] = "2026-06-01 pl0"
-    try:
-        after = export(executor)
-    finally:
-        VERSIONS.clear()
-        VERSIONS.update(original_versions)
+    monkeypatch.setitem(VERSIONS, name, value)
+    after = export(executor)
 
     assert after.provenance.cache_key != before
     assert not after.provenance.cache_hit
+    assert after.document["toolchain"][name] == value
 
 
 # ── Sidecar server ──────────────────────────────────────────────────────
