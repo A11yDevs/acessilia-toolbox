@@ -800,7 +800,11 @@ def test_piper_uses_synthesis_header_version_and_refreshes_reused_adapter(
         return httpx.Response(
             200,
             content=mp3_bytes,
-            headers={"X-Piper-Version": state["header"], "content-type": "audio/mpeg"},
+            headers={
+                "X-Piper-Version": state["header"],
+                "X-Sentence-Silence-Seconds": "0.35",
+                "content-type": "audio/mpeg",
+            },
         )
 
     desc = providers().get("piper-tts").model_copy(update={"endpoint": "http://piper-tts:5012"})
@@ -1082,6 +1086,7 @@ def test_piper_real_sidecar_format_caches_and_detects_engine_voice_and_version_d
             content=mp3_bytes,
             headers={
                 "X-Piper-Version": state["header_version"],
+                "X-Sentence-Silence-Seconds": "0.35",
                 "X-Piper-Engine": state["header_engine"],
                 "content-type": "audio/mpeg",
             },

@@ -46,6 +46,10 @@ DEFAULT_AUDIO_FORMAT = "mp3"
 #: ``format`` parameter -> media type the sidecar must answer with.
 AUDIO_FORMATS: dict[str, str] = {"mp3": "audio/mpeg", "wav": "audio/wav"}
 DURATION_HEADER = "X-Audio-Duration-Seconds"
+#: Seconds of silence between sentences, titles and lines, and the longest accepted.
+DEFAULT_SENTENCE_SILENCE = 0.35
+MAX_SENTENCE_SILENCE = 10.0
+SENTENCE_SILENCE_HEADER = "X-Sentence-Silence-Seconds"
 
 
 def _compute_wav_duration(payload: bytes) -> float | None:
@@ -68,6 +72,30 @@ def _header_duration(response: httpx.Response) -> float | None:
     except ValueError:
         return None
     return seconds if math.isfinite(seconds) and seconds >= 0 else None
+
+
+def _sentence_silence(value: Any) -> float:
+    """The silence as a number, so ``"0.5"`` and ``0.5`` share one cache key."""
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        seconds = math.nan
+    if isinstance(value, bool) or not 0 <= seconds <= MAX_SENTENCE_SILENCE:
+        raise InvalidInputError(
+            f"sentence_silence must be from 0 to {MAX_SENTENCE_SILENCE:g} seconds, "
+            f"got {value!r}",
+            capability="audio.synthesize",
+        )
+    return seconds
+
+
+def _lines_as_sentences(text: str) -> str:
+    """Put a blank line after each line, where Piper ends a sentence.
+
+    Piper reads a single line break as a space, so a line without a final stop, such
+    as a title or a line of code, would run into the next one.
+    """
+    return "\n\n".join(line for line in text.splitlines() if line.strip())
 
 
 def _canonical_piper_components(raw: Mapping[str, str]) -> dict[str, str]:
@@ -133,6 +161,14 @@ class PiperTtsProvider:
         for opt_key in ("speaker_id", "length_scale", "noise_scale", "noise_w"):
             if opt_key in params and params[opt_key] is not None:
                 options[opt_key] = params[opt_key]
+        # Always present: the pause is part of the cache key, so audio stored with
+        # another one is not reused.
+        silence = params.get("sentence_silence")
+        if silence is None:
+            silence = config.get("default_sentence_silence")
+        options["sentence_silence"] = _sentence_silence(
+            DEFAULT_SENTENCE_SILENCE if silence is None else silence
+        )
         return options
 
     def execute(
@@ -175,10 +211,15 @@ class PiperTtsProvider:
                 "text payload contains no content to synthesize", capability=capability_id
             )
 
+        # In Markdown a single line break continues the paragraph.
+        if media_type == "text/plain":
+            clean_text = _lines_as_sentences(clean_text)
+
         form_data: dict[str, Any] = {
             "text": clean_text,
             "voice": voice,
             "format": audio_format,
+            "sentence_silence": str(options["sentence_silence"]),
         }
         for opt_key in ("speaker_id", "length_scale", "noise_scale", "noise_w"):
             if opt_key in options:
@@ -285,6 +326,13 @@ class PiperTtsProvider:
             raise ProviderExecutionError(
                 f"piper-tts returned {returned or 'no media type'}, expected {media_type}; "
                 "update the piper-tts sidecar",
+                provider=self.descriptor.id,
+            )
+
+        # The same holds for a sidecar that does not know the pause.
+        if float(data["sentence_silence"]) > 0 and SENTENCE_SILENCE_HEADER not in response.headers:
+            raise ProviderExecutionError(
+                "piper-tts ignored sentence_silence; update the piper-tts sidecar",
                 provider=self.descriptor.id,
             )
 

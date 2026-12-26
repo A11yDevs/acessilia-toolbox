@@ -38,6 +38,9 @@ versions.
 - `piper-tts` now answers `audio/mpeg` by default. Send `format: "wav"` for the former
   output. The Toolbox and the `piper-tts` sidecar must be updated together: with an older
   sidecar the call fails instead of storing WAV as MP3.
+- Piper pauses 0.35 s between sentences, and at the end of each line of a `text/plain`
+  document, so titles no longer run into the next line. `PIPER_SENTENCE_SILENCE` or the
+  `sentence_silence` parameter changes it; `0` removes the added silence.
 - `edge-tts` sends the text of the document to Microsoft and is off by default. A
   deployment serves it with `TOOLBOX_EDGE_TTS_ENABLED=true`; otherwise it is absent from
   `/v1/providers` and a request for it fails with `provider_not_found`.

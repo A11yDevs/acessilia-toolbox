@@ -83,6 +83,7 @@ PIPER_TTS_URL=http://piper-tts:5012
 PIPER_TTS_PORT=5012
 # PIPER_TTS_IMAGE=ghcr.io/a11ydevs/acessilia-toolbox-piper-tts:develop
 #PIPER_DOWNLOAD_VOICES=false
+#PIPER_SENTENCE_SILENCE=0.35
 ```
 
 **Parâmetros:**
@@ -95,6 +96,16 @@ PIPER_TTS_PORT=5012
 | `length_scale` | `float` | `null` | Escala de velocidade/duração (ex.: `1.1` para mais lento, `0.9` mais rápido) |
 | `noise_scale` | `float` | `null` | Escala de ruído de fonemas (padrão `0.667`) |
 | `noise_w` | `float` | `null` | Escala de largura de ruído de fonemas (padrão `0.8`) |
+| `sentence_silence` | `float` | `0.35` | Segundos de silêncio entre frases, de `0` a `10` |
+
+O padrão de `sentence_silence` é `PIPER_SENTENCE_SILENCE`, lido pela Toolbox; recrie o
+contêiner dela depois de mudá-lo. O valor faz parte da chave do cache, então um novo vale
+também para documentos já falados. Em `text/plain`, cada linha é uma frase própria: um título
+ou uma linha de código sem ponto final não emenda na linha seguinte. Em `text/markdown`, só
+uma linha em branco separa.
+
+A Toolbox e o sidecar devem ser atualizados juntos: com um sidecar que não conhece
+`sentence_silence`, a chamada falha em vez de guardar um áudio sem a pausa.
 
 `/health` só responde 200 depois que a voz padrão foi carregada e uma palavra virou um MP3
 válido naquele processo; caso contrário, responde 503 com o motivo. `/version` informa o

@@ -458,6 +458,8 @@ providers:
       default_voice: pt_BR-faber-medium
       default_format: mp3
       default_language: pt-BR
+      # Seconds of silence between sentences, titles and lines.
+      default_sentence_silence: ${PIPER_SENTENCE_SILENCE:-0.35}
 
   - id: pure-chem
     version: "1.0.0"

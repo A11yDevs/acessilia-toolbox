@@ -85,6 +85,7 @@ PIPER_TTS_URL=http://piper-tts:5012
 PIPER_TTS_PORT=5012
 # PIPER_TTS_IMAGE=ghcr.io/a11ydevs/acessilia-toolbox-piper-tts:develop
 #PIPER_DOWNLOAD_VOICES=false
+#PIPER_SENTENCE_SILENCE=0.35
 ```
 
 **Parameters:**
@@ -97,6 +98,16 @@ PIPER_TTS_PORT=5012
 | `length_scale` | `float` | `null` | Speed/duration scale (e.g. `1.1` for slower, `0.9` for faster) |
 | `noise_scale` | `float` | `null` | Phoneme noise scale (default `0.667`) |
 | `noise_w` | `float` | `null` | Phoneme width noise scale (default `0.8`) |
+| `sentence_silence` | `float` | `0.35` | Seconds of silence between sentences, from `0` to `10` |
+
+The default of `sentence_silence` is `PIPER_SENTENCE_SILENCE`, read by the Toolbox; recreate
+its container after a change. The value is part of the cache key, so a new one takes effect on
+documents already spoken. In `text/plain`, each line is a sentence of its own: a title or a
+line of code without a final stop does not run into the next line. In `text/markdown`, only a
+blank line separates.
+
+The Toolbox and the sidecar must be updated together: a sidecar that does not know
+`sentence_silence` makes the call fail instead of storing audio without the pause.
 
 `/health` answers 200 only after the default voice loaded and one word became a valid MP3 in
 that process; otherwise it answers 503 with the reason. `/version` reports the SHA-256 of that

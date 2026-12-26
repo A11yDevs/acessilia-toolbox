@@ -91,6 +91,21 @@ def test_mp3_is_one_stream_encoded_sentence_by_sentence(client: TestClient) -> N
     assert (encoder.fed, encoder.rate) == (SENTENCES, RATE)
 
 
+def test_the_pause_goes_only_between_sentences(client: TestClient) -> None:
+    data = {"text": "Um. Dois.", "format": "mp3", "sentence_silence": "0.35"}
+    response = client.post("/synthesize", data=data)
+    [encoder] = FakeEncoder.created
+    assert encoder.fed == [SENTENCES[0], bytes(2 * int(RATE * 0.35)), SENTENCES[1]]
+    assert response.headers["x-audio-duration-seconds"] == "1.850"
+    assert response.headers["x-sentence-silence-seconds"] == "0.35"
+
+
+@pytest.mark.parametrize("value", ["-0.1", "10.1", "nan"])
+def test_an_invalid_pause_is_refused(client: TestClient, value: str) -> None:
+    data = {"text": "Um.", "sentence_silence": value}
+    assert client.post("/synthesize", data=data).status_code == 422
+
+
 @pytest.mark.parametrize("audio_format", ["mp3", "wav"])
 def test_two_requests_never_run_the_model_at_the_same_time(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, audio_format: str

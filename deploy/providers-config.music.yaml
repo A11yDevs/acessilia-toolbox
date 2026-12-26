@@ -365,6 +365,7 @@ providers:
     default_voice: pt_BR-faber-medium
     default_format: mp3
     default_language: pt-BR
+    default_sentence_silence: ${PIPER_SENTENCE_SILENCE:-0.35}
 - id: pure-chem
   version: 1.0.0
   transport: in_process
