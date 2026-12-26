@@ -75,6 +75,12 @@ class DocstructEnvelopeProvider:
         """The capability's own byte limit, or ``None`` for the shared one."""
         return None
 
+    def check_request(self, request: Any) -> None:
+        """Refuse a valid request over a limit its schema cannot state.
+
+        Runs before the cache is read. None by default.
+        """
+
     def __init__(self, descriptor: ProviderDescriptor) -> None:
         require_implemented_version(descriptor, self.implemented_version)
         self.descriptor = descriptor
@@ -148,6 +154,7 @@ class DocstructEnvelopeProvider:
             max_bytes=self.max_request_bytes(),
             name_fields=self.names_invalid_fields,
         )
+        self.check_request(request)
         return ValidatedRequest(
             capability_id,
             capability_version,

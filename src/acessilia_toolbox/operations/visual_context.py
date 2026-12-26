@@ -62,7 +62,9 @@ MAX_CONTEXT_ITEM_CHARS = 160
 COLLAPSE_REPS = 5
 COLLAPSE_MAX_N = 12
 #: Characters of ``description`` plus every ``scene_text`` and
-#: ``surrounding_text`` entry accepted when ``collapse_repetition`` is true.
+#: ``surrounding_text`` entry accepted when ``collapse_repetition`` is true and
+#: a source entry is not empty (white space counts). Only the scan of the sources is
+#: expensive: a description alone is bounded by ``MAX_DESCRIPTION``.
 #: docstruct's collapse cannot be interrupted, so its input is bounded instead,
 #: at the largest size whose measured cost keeps the slowest input inside the
 #: 30 s budget (see ``docs/visual-context.md``, Latency).
@@ -400,9 +402,17 @@ def _squash(text: str) -> str:
     return " ".join(text.split())
 
 
-def _check_collapse_input(request: DeduplicateDescriptionRequest) -> None:
-    sources = (*request.scene_text, *request.surrounding_text)
-    if len(request.description) + sum(map(len, sources)) > MAX_COLLAPSE_INPUT_CHARS:
+def check_collapse_input(request: AnalyzeOwnershipRequest | DeduplicateDescriptionRequest) -> None:
+    """Refuse an input too large to collapse beside its sources.
+
+    The provider asks before the cache is read, so a stored answer never admits
+    a request this contract refuses; the operation asks again, for a caller that
+    runs it directly.
+    """
+    if not isinstance(request, DeduplicateDescriptionRequest) or not request.collapse_repetition:
+        return
+    sources = sum(map(len, (*request.scene_text, *request.surrounding_text)))
+    if sources and len(request.description) + sources > MAX_COLLAPSE_INPUT_CHARS:
         raise InvalidInputError(
             "input is too large to collapse repetition",
             reason="limit_exceeded",
@@ -416,8 +426,8 @@ def _deduplicate_description(
     check_deadline: Callable[[], None],
 ) -> DeduplicateResult:
     base, cut = request.description, 0
+    check_collapse_input(request)
     if request.collapse_repetition:
-        _check_collapse_input(request)
         # Repetition the source itself shows is legitimate and is kept.
         refs = [
             token_norm(" ".join(request.scene_text)).split(),
@@ -477,5 +487,6 @@ __all__ = [
     "OwnershipResult",
     "VisualContextRequestAdapter",
     "VisualContextResultAdapter",
+    "check_collapse_input",
     "run_visual_context",
 ]
