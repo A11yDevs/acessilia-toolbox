@@ -489,7 +489,8 @@ def _check_formula_reading(
         binding=binding,
         latex=latex,
         equation_number=number,
-        # The number is not compared: the text layer may hold it or not.
+        # Only the reading loses its number. One the text layer holds still counts, as in
+        # ``math.recognize@2``, and lowers the score.
         text_layer_agreement=latex_text_agreement(latex, text_layer)
         if latex and text_layer
         else None,

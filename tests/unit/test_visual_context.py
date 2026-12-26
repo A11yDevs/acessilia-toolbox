@@ -503,7 +503,7 @@ def test_the_equation_number_of_a_reading_is_apart(latex, expression, number):
     }
 
 
-def test_the_agreement_leaves_the_equation_number_out():
+def test_the_agreement_leaves_the_number_of_the_reading_out():
     assert formula_reading(r"x = y \tag{12345}", "x = y")["text_layer_agreement"] == 1.0
     assert formula_reading("a = b", "x + y")["text_layer_agreement"] == 0.0
     assert formula_reading("x = y", "  ")["text_layer_agreement"] is None
@@ -511,13 +511,29 @@ def test_the_agreement_leaves_the_equation_number_out():
     assert formula_reading(r"\quad", "\u200b")["text_layer_agreement"] is None
 
 
-def test_the_reading_is_checked_as_math_recognize_checks_its_own():
+@pytest.mark.parametrize(
+    "latex, text_layer, score",
+    [
+        (r"x=y \tag{2.12}", "x=y", 1.0),
+        (r"x=y \tag{2.12}", "x=y (2.12)", 6 / 9),
+        (r"x=y \tag{1}", "x=y (2)", 6 / 7),
+        ("f(1)", "f(1)", 1.0),
+        ("x = f(1)", "x = f(1)", 1.0),
+    ],
+)
+def test_a_number_in_the_text_layer_still_counts(latex, text_layer, score):
+    """The score the Core and math.recognize@2 always had, kept by the migration."""
+    assert formula_reading(latex, text_layer)["text_layer_agreement"] == pytest.approx(score)
+
+
+@pytest.mark.parametrize("hint", ["a b = c", "a b = c (7)"])
+def test_the_reading_is_checked_as_math_recognize_checks_its_own(hint):
     from acessilia_toolbox.operations.math_recognize import (
         build_math_recognition_document,
         parse_math_recognize_v2_request,
     )
 
-    latex, hint = r"\frac{a}{b} = c \tag{7}", "a b = c"
+    latex = r"\frac{a}{b} = c \tag{7}"
     document = build_math_recognition_document(
         {"latex": latex, "confidence": 0.9},
         parse_math_recognize_v2_request(

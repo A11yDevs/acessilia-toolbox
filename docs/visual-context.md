@@ -78,6 +78,12 @@ reading. Input: `latex` and `text_layer`, the text the PDF holds for the formula
 | `equation_number` | The number that was apart at the end, such as `2.1` for `\tag{2.1}` or `\qquad (2.1)`, or `null`. An ambiguous one stays in `latex`. |
 | `text_layer_agreement` | From 0 to 1, how many visible symbols of `latex` and `text_layer` are the same. `null` without a text layer, without LaTeX, or when neither has a visible symbol. |
 
+The number is taken out of `latex` only. When the text layer holds it too, its digits still
+count and lower the score, most in a short formula: `x=y \tag{2.12}` scores 1.0 against
+`x=y` and 0.67 against `x=y (2.12)`. `math.recognize@2` scores its readings the same way.
+The score counts symbols, whatever their order: it is evidence, not proof that two formulas
+are equal.
+
 Whether the agreement is enough is the caller's decision. The operation was added without a
 new `composition`, because it changes no other answer. An older Toolbox refuses it as
 `invalid_input`.
