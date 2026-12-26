@@ -100,7 +100,10 @@ contract, schema or composition revision changes.
 The order of deployment, the rollback and the separation between cache and retained
 results are the ones described below for 0.6.4, with these versions: the Toolbox can
 return to 0.6.5 while the Core stays, and the Core must not go below 0.3.83 while this
-Toolbox is running or while a job retains a fusion candidate made under 0.6.6.
+Toolbox is running or while a job retains a fusion candidate made under 0.6.6. The
+`pdf-ua-render` sidecar must not go back alone either: return the Toolbox first, or both
+together. On a server that follows `develop`, the update takes the Toolbox and its running
+sidecars to the same commit, once all their images are published.
 
 ## Code listings read by Docling keep their lines
 

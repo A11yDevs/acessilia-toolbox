@@ -6,6 +6,7 @@ import hashlib
 import importlib.metadata
 import importlib.util
 import json
+import re
 from collections.abc import Iterator
 from copy import deepcopy
 from pathlib import Path
@@ -400,6 +401,19 @@ def test_the_pin_matches_the_declared_dependency() -> None:
         importlib.metadata.version("acessilia-docstruct")
         == docstruct_envelope.PINNED_DOCSTRUCT_VERSION
     )
+
+
+def test_every_pin_in_the_code_is_the_installed_version() -> None:
+    """Each operation that refuses another Docstruct has its own literal; none may stay behind."""
+    literal = re.compile(r'^((?:PINNED_)?DOCSTRUCT_(?:VERSION|PIN)) = "([^"]+)"', re.M)
+    pins = {
+        f"{path.name}:{name}": pinned
+        for path in (ROOT / "src").rglob("*.py")
+        for name, pinned in literal.findall(path.read_text(encoding="utf-8"))
+    }
+
+    assert len(pins) == 5
+    assert set(pins.values()) == {importlib.metadata.version("acessilia-docstruct")}, pins
 
 
 def stepping_clock(*values: float):

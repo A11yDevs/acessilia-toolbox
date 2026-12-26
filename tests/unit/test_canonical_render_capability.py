@@ -467,6 +467,30 @@ def test_the_cache_answers_a_complete_recovery_and_separates_the_policies(store,
         run(runner, request_for(formulas=2))
 
 
+@pytest.mark.parametrize("output_format", ["docx", "pdf_ua"])
+def test_a_file_made_under_another_docstruct_is_not_reused(
+    store, sidecar, monkeypatch, output_format
+):
+    """Docstruct builds the AST, so a file of 0.6.5 has no captions to give under 0.6.6."""
+    runner = executor(store, cache=MemoryCache())
+    installed = pandoc_canonical.version
+    with monkeypatch.context() as old:
+        old.setattr(
+            pandoc_canonical,
+            "version",
+            lambda name: "0.6.5" if name == "acessilia-docstruct" else installed(name),
+        )
+        previous = run(runner, request_for(output_format))
+        assert run(runner, request_for(output_format)).provenance.cache_hit
+
+    current = run(runner, request_for(output_format))
+
+    assert previous.provenance.model_versions["docstruct"] == "0.6.5"
+    assert current.provenance.model_versions["docstruct"] == installed("acessilia-docstruct")
+    assert not current.provenance.cache_hit
+    assert run(runner, request_for(output_format)).provenance.cache_hit
+
+
 def test_a_repeated_operation_replays_a_time_limited_result(store, sidecar, monkeypatch):
     monkeypatch.setattr("acessilia_toolbox.api.auth.TOOLBOX_API_KEY", "render-key")
     sidecar.refused = {"x_{0}"}
