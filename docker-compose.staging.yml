@@ -288,8 +288,7 @@ services:
     container_name: piper-tts-staging
     ports:
       - "127.0.0.1:${PIPER_TTS_PORT:-5012}:5012"
-    volumes:
-      - piper-models:/models
+    # No volume: it would keep the voice of the first image after an update.
     environment:
       PIPER_DOWNLOAD_VOICES: ${PIPER_DOWNLOAD_VOICES:-false}
     healthcheck:
@@ -327,5 +326,4 @@ volumes:
   minio-data:
   nougat-models:
   nougat-torch-models:
-  piper-models:
   valkey-data:

@@ -98,12 +98,16 @@ PIPER_TTS_PORT=5012
 | `noise_scale` | `float` | `null` | Phoneme noise scale (default `0.667`) |
 | `noise_w` | `float` | `null` | Phoneme width noise scale (default `0.8`) |
 
-`/health` answers 200 only after the default voice loaded and spoke one word in that process;
-otherwise it answers 503 with the reason. `/version` reports the SHA-256 of that voice's
-model, which goes to the `toolchain` of each result.
+`/health` answers 200 only after the default voice loaded and one word became a valid MP3 in
+that process; otherwise it answers 503 with the reason. `/version` reports the SHA-256 of that
+voice's model and of its configuration, which go to the `toolchain` of each result.
+
+The Compose files mount no volume on `/models`: a named volume is filled from the image only
+once, and would keep that voice after an update of the image.
 
 Another voice must be in `/models`. With `PIPER_DOWNLOAD_VOICES=true` the sidecar downloads
-the known ones (`pt_BR-edresson-low`, `en_US-lessac-medium`) when a request names them. It is
+the known ones (`pt_BR-edresson-low`, `en_US-lessac-medium`) when a request names them; they
+are lost when the container is recreated. It is
 off by default, and production does not use it: the image's digest does not cover such a file.
 
 The sidecar encodes the MP3 sentence by sentence into one stream, so a long document does

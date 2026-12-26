@@ -87,6 +87,8 @@ def test_production_resolves_without_host_ports_or_deployment_secret_leaks(produ
         "missing-registry",
         "extra-service",
         "other-piper",
+        "piper-voice-volume",
+        "piper-other-voice",
     ],
 )
 def test_preflight_rejects_unsafe_or_incompatible_stack(production, defect):
@@ -121,6 +123,12 @@ def test_preflight_rejects_unsafe_or_incompatible_stack(production, defect):
         (directory / "providers-config.yaml").unlink()
     elif defect == "other-piper":
         env["PIPER_TTS_URL"] = "http://piper.invalid:5012"
+    elif defect == "piper-voice-volume":
+        services["piper-tts"]["volumes"] = [
+            {"type": "volume", "source": "voices", "target": "/models"}
+        ]
+    elif defect == "piper-other-voice":
+        services["piper-tts"]["environment"] = {"PIPER_DEFAULT_VOICE": "pt_BR-edresson-low"}
     elif defect == "extra-service":
         services["unexpected"] = {"image": "unexpected:latest"}
     with pytest.raises(ValueError):

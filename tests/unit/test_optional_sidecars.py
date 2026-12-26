@@ -180,3 +180,11 @@ def test_asking_for_a_disabled_optional_provider_is_a_clear_error() -> None:
     with pytest.raises(ProviderNotFoundError) as raised:
         providers.resolve("document.structure.extract", "nougat")
     assert raised.value.http_status == 404
+
+
+@pytest.mark.parametrize(
+    "compose_file",
+    ["docker-compose.yml", "docker-compose.staging.yml", "docker-compose.production.yml"],
+)
+def test_no_volume_hides_the_voice_of_the_piper_image(compose_file: str) -> None:
+    assert "volumes" not in _compose(compose_file)["services"]["piper-tts"]

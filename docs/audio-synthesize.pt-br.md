@@ -96,12 +96,17 @@ PIPER_TTS_PORT=5012
 | `noise_scale` | `float` | `null` | Escala de ruído de fonemas (padrão `0.667`) |
 | `noise_w` | `float` | `null` | Escala de largura de ruído de fonemas (padrão `0.8`) |
 
-`/health` só responde 200 depois que a voz padrão foi carregada e falou uma palavra naquele
-processo; caso contrário, responde 503 com o motivo. `/version` informa o SHA-256 do modelo
-dessa voz, que vai para o `toolchain` de cada resultado.
+`/health` só responde 200 depois que a voz padrão foi carregada e uma palavra virou um MP3
+válido naquele processo; caso contrário, responde 503 com o motivo. `/version` informa o
+SHA-256 do modelo dessa voz e o da sua configuração, que vão para o `toolchain` de cada
+resultado.
+
+Os arquivos do Compose não montam volume em `/models`: um volume nomeado é preenchido pela
+imagem uma única vez e manteria aquela voz depois de uma atualização da imagem.
 
 Outra voz precisa estar em `/models`. Com `PIPER_DOWNLOAD_VOICES=true`, o sidecar baixa as
-conhecidas (`pt_BR-edresson-low`, `en_US-lessac-medium`) quando um pedido as nomeia. Isso vem
+conhecidas (`pt_BR-edresson-low`, `en_US-lessac-medium`) quando um pedido as nomeia; elas se
+perdem quando o contêiner é recriado. Isso vem
 desligado, e a produção não usa: o digest da imagem não cobre esse arquivo.
 
 O sidecar codifica o MP3 frase por frase em um único fluxo; assim, um documento longo não

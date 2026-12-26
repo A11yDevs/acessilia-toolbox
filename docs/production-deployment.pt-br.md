@@ -218,7 +218,7 @@ Aceitação, primeiro em homologação e depois em produção, com um job do Cor
 1. O job termina sem aviso sobre o MP3.
 2. O arquivo baixado não está vazio, é `audio/mpeg` e toca até o fim.
 3. O resultado de `audio.synthesize` informa `piper-tts` como provedor, e seu `toolchain` tem o
-   `default_voice_sha256` esperado, o mesmo que
+   `default_voice_sha256` e o `default_voice_config_sha256` esperados, os mesmos que
    `docker/piper-tts.Dockerfile` fixa.
 4. Com o `piper-tts` parado, um job informa que o MP3 não está disponível e ainda entrega os
    outros formatos. Faça este só em homologação.

@@ -26,6 +26,11 @@ RATE = 22050
 SENTENCES = [b"\x01\x00" * RATE, b"\x02\x00" * (RATE // 2)]
 
 
+def mp3(pcm: bytes) -> bytes:
+    """What the fake encoder gives: a frame header and the size of 64 kbit/s."""
+    return b"\xff\xf3" + bytes(len(pcm) * 8000 // (2 * RATE))
+
+
 class FakeEncoder:
     """Records what the server feeds; ``flush`` marks the end of the stream."""
 
@@ -45,7 +50,7 @@ class FakeEncoder:
 
     def encode(self, pcm: bytes) -> bytes:
         self.fed.append(pcm)
-        return b"M"
+        return mp3(pcm)
 
     def flush(self) -> bytes:
         return b"E"
@@ -66,6 +71,7 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[TestClie
     voice = SimpleNamespace(config=SimpleNamespace(sample_rate=RATE), synthesize=synthesize)
     monkeypatch.setattr(module, "_get_voice", lambda name: voice)
     (tmp_path / "pt_BR-faber-medium.onnx").write_bytes(b"model")
+    (tmp_path / "pt_BR-faber-medium.onnx.json").write_bytes(b"config")
     encoder = ModuleType("lameenc")
     monkeypatch.setattr(encoder, "Encoder", FakeEncoder, raising=False)
     monkeypatch.setitem(sys.modules, "lameenc", encoder)
@@ -80,7 +86,7 @@ def test_mp3_is_one_stream_encoded_sentence_by_sentence(client: TestClient) -> N
     assert response.status_code == 200
     assert response.headers["content-type"] == "audio/mpeg"
     assert response.headers["x-audio-duration-seconds"] == "1.500"
-    assert response.content == b"MME"
+    assert response.content == mp3(SENTENCES[0]) + mp3(SENTENCES[1]) + b"E"
     [encoder] = FakeEncoder.created
     assert (encoder.fed, encoder.rate) == (SENTENCES, RATE)
 
@@ -129,33 +135,43 @@ def test_unknown_format_is_refused(client: TestClient) -> None:
 
 def test_health_needs_a_default_voice_that_spoke(client: TestClient) -> None:
     assert client.get("/health").status_code == 200
-    assert client.get("/version").json()["default_voice_sha256"] == (
-        hashlib.sha256(b"model").hexdigest()
-    )
+    version = client.get("/version").json()
+    assert version["default_voice_sha256"] == hashlib.sha256(b"model").hexdigest()
+    assert version["default_voice_config_sha256"] == hashlib.sha256(b"config").hexdigest()
 
 
-@pytest.mark.parametrize("defect", ["no-model", "broken-model", "silent"])
+@pytest.mark.parametrize(
+    "defect", ["no-model", "no-config", "broken-model", "silent", "empty-mp3", "not-mp3"],
+)
 def test_health_fails_while_the_default_voice_cannot_speak(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, defect: str
 ) -> None:
-    """The port answers in all three cases, so an open port proves nothing."""
+    """The port answers in all these cases, so an open port proves nothing."""
     module = sys.modules["piper_tts_server"]
 
     def broken(text: str, syn_config: Any = None) -> Iterator[Any]:
         if defect == "broken-model":
             raise RuntimeError("invalid graph")
-        return iter([])
+        if defect == "silent":
+            return iter([])
+        return iter([SimpleNamespace(audio_int16_bytes=pcm) for pcm in SENTENCES])
 
     voice = SimpleNamespace(config=SimpleNamespace(sample_rate=RATE), synthesize=broken)
     if defect == "no-model":
         (tmp_path / "pt_BR-faber-medium.onnx").unlink()
+    elif defect == "no-config":
+        (tmp_path / "pt_BR-faber-medium.onnx.json").unlink()
+    elif defect.endswith("mp3"):
+        output = b"" if defect == "empty-mp3" else bytes(20000)
+        monkeypatch.setattr(FakeEncoder, "encode", lambda self, pcm: output)
     else:
         monkeypatch.setattr(module, "_get_voice", lambda name: voice)
 
     module._check_default_voice()
 
-    assert client.get("/health").status_code == 503
-    assert client.get("/version").json()["default_voice_sha256"] == ""
+    health = client.get("/health")
+    assert health.status_code == 503 and health.json()["detail"]
+    assert "default_voice_sha256" not in client.get("/version").json()
 
 
 @pytest.mark.parametrize("allowed", [False, True])

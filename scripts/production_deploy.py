@@ -129,6 +129,9 @@ def check_config(config: dict, directory: Path) -> dict:
     # An old address left in .env would send the text elsewhere, or nowhere.
     if env.get("PIPER_TTS_URL", "").rstrip("/") != "http://piper-tts:5012":
         raise ValueError("PIPER_TTS_URL must address this stack's piper-tts service")
+    # The voice is the one inside the approved image: nothing here may replace or hide it.
+    if any(services["piper-tts"].get(key) for key in ("volumes", "environment", "command")):
+        raise ValueError("piper-tts must run its image as built, without volumes or environment")
     upstream = urlsplit(env.get("VLM_SERVE_URL", ""))
     if (
         upstream.scheme not in {"http", "https"}

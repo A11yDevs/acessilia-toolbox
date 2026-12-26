@@ -43,8 +43,9 @@ _loaded_voices: dict[str, Any] = {}
 _model_lock = threading.Lock()
 _inference_lock = threading.Lock()
 
-#: SHA-256 of the default voice's model, set once it has spoken; until then /health fails.
-_default_voice_sha256: str | None = None
+#: SHA-256 of the default voice's model and of its configuration, set once it has spoken;
+#: until then /health fails.
+_default_voice_digests: dict[str, str] = {}
 _default_voice_error = "the default voice was not loaded yet"
 
 # Mapping of known popular voices to their Hugging Face paths for on-demand downloading
@@ -161,26 +162,41 @@ def _encode_mp3(chunks: Iterator[Any], sample_rate: int) -> tuple[bytes, float]:
     return bytes(encoded), pcm_bytes / (2 * sample_rate)
 
 
+def _sha256(path: Path) -> str:
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
 def _check_default_voice() -> None:
     """Load the default voice and speak one word with it, the way a request does."""
-    global _default_voice_error, _default_voice_sha256
-    _default_voice_sha256 = None
+    global _default_voice_error
+    _default_voice_digests.clear()
     try:
         voice = _get_voice(DEFAULT_VOICE)
         with _inference_lock:
-            _, seconds = _encode_mp3(voice.synthesize("Pronto."), voice.config.sample_rate)
+            audio, seconds = _encode_mp3(
+                voice.synthesize("Pronto."), voice.config.sample_rate
+            )
         if seconds <= 0:
             raise RuntimeError("the default voice produced no audio")
-        with (MODELS_DIR / f"{DEFAULT_VOICE}.onnx").open("rb") as model:
-            _default_voice_sha256 = hashlib.file_digest(model, "sha256").hexdigest()
+        # At a constant bit rate the size follows from the time; a frame starts with 11 set bits.
+        expected = seconds * MP3_BIT_RATE_KBPS * 1000 / 8
+        if len(audio) < expected or audio[0] != 0xFF or audio[1] & 0xE0 != 0xE0:
+            raise RuntimeError(
+                f"the encoder gave no valid MP3: {len(audio)} bytes for {seconds:.2f} s"
+            )
+        _default_voice_digests.update(
+            default_voice_sha256=_sha256(MODELS_DIR / f"{DEFAULT_VOICE}.onnx"),
+            default_voice_config_sha256=_sha256(MODELS_DIR / f"{DEFAULT_VOICE}.onnx.json"),
+        )
     except HTTPException as exc:
         _default_voice_error = str(exc.detail)
     except Exception as exc:
         _default_voice_error = f"{type(exc).__name__}: {exc}"
-    if _default_voice_sha256 is None:
+    if not _default_voice_digests:
         LOG.error("Default voice '%s' is not usable: %s", DEFAULT_VOICE, _default_voice_error)
     else:
-        LOG.info("Default voice '%s' ready (sha256 %s)", DEFAULT_VOICE, _default_voice_sha256)
+        LOG.info("Default voice '%s' ready: %s", DEFAULT_VOICE, _default_voice_digests)
 
 
 @asynccontextmanager
@@ -199,7 +215,7 @@ app = FastAPI(title="piper-tts", lifespan=lifespan)
 @app.get("/health")
 def health():
     """Healthy only after the default voice spoke in this process."""
-    if _default_voice_sha256 is None:
+    if not _default_voice_digests:
         raise HTTPException(status_code=503, detail=_default_voice_error)
     return {"status": "ok", "version": "1.2.0", "models_dir": str(MODELS_DIR)}
 
@@ -211,7 +227,7 @@ def version():
         "piper": PIPER_VERSION,
         "engine": "piper-onnx",
         "default_voice": DEFAULT_VOICE,
-        "default_voice_sha256": _default_voice_sha256 or "",
+        **_default_voice_digests,
     }
 
 
