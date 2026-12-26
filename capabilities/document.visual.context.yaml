@@ -9,11 +9,12 @@ description: >-
   confirmation and the scene-text residue). The capability returns evidence
   only: it never mutates elements, calls a model or decides what the caller
   adopts (A11yDevs/acessilia#1135). ``collapse_repetition`` is opt-in (send
-  ``false`` unless needed). When it is ``true`` and ``scene_text`` or
-  ``surrounding_text`` has text, ``description`` plus every entry of both may
-  total 6000 characters, else ``invalid_input``. Without such text there is
-  nothing to scan, the collapse is cheap, and ``description`` keeps its own
-  bound of 100000 characters. The 6000 bound comes from the measured cost curve
+  ``false`` unless needed). When it is ``true`` and any entry of
+  ``scene_text`` or ``surrounding_text`` is not empty (white space counts),
+  ``description`` plus every entry of both may total 6000 characters, else
+  ``invalid_input``. When every entry is empty there is nothing to scan, the
+  collapse is cheap, and ``description`` keeps its own bound of 100000
+  characters. The 6000 bound comes from the measured cost curve
   (``python scripts/measure_collapse_cost.py``): the slowest input shape found at
   the limit takes 13.58 s of wall clock, and widening it by the 1.81 times spread
   the same run showed stays inside the 30 s budget, which 7000 and 8000 characters
@@ -23,8 +24,8 @@ description: >-
   6000 and 7000 characters is not established by measurement; a hard wall-clock
   guarantee is deferred future work needing an interruptible or cheaper
   ``collapse`` in docstruct or a bound on tokens instead of characters. Second, a
-  slower host can still return ``provider_timeout``, so a caller with
-  longer sources must shorten them or send ``false``.
+  slower host can still return ``provider_timeout``, so a caller over the
+  bound sends ``false``; it must not drop sources it needs.
 
 input:
   schema: artifact/visual-context-request@1

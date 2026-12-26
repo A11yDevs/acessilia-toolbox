@@ -454,6 +454,20 @@ def test_empty_source_entries_do_not_bound_the_description() -> None:
     assert run(body)["text"] == "d" * MAX_DESCRIPTION
 
 
+def test_a_white_space_source_bounds_the_description() -> None:
+    body = dedup_request(
+        "d" * MAX_COLLAPSE_INPUT_CHARS, scene_text=[" "], collapse_repetition=True
+    )
+    with pytest.raises(InvalidInputError):
+        execute_bytes(VISUAL, payload(body))
+
+
+def test_a_description_over_its_own_bound_is_refused_without_sources() -> None:
+    body = dedup_request("d" * (MAX_DESCRIPTION + 1), scene_text=[], collapse_repetition=True)
+    with pytest.raises(InvalidInputError):
+        execute_bytes(VISUAL, payload(body))
+
+
 def test_the_collapse_limit_does_not_apply_without_collapsing():
     body = collapse_request(2_000, 2_000, 2_001, collapse_repetition=False)
 
