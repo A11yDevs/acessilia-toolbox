@@ -8,6 +8,12 @@ from typing import Any
 
 import httpx
 
+from acessilia_toolbox.core.operations import (
+    note_never_started,
+    note_work_ended,
+    note_work_lost,
+)
+
 # Keys sidecars use for the human-readable reason a request failed. FastAPI
 # (and therefore docling-serve, mineru-api and most of our sidecars) answers
 # with ``detail``; other services use ``message`` or ``error``.
@@ -18,6 +24,40 @@ DEFAULT_MAX_LENGTH = 500
 # ANSI escape sequences (CSI and two-character escapes). They must not reach a
 # log line or an API consumer: a sidecar can emit colored output or binary junk.
 _ANSI_ESCAPE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])")
+
+
+def note_if_never_connected(failure: httpx.HTTPError) -> None:
+    """Record that an execution request failed before a connection existed.
+
+    Nothing was sent, so the service cannot be working on it and the physical slot
+    of the attempt is released. Any other failure, a read timeout or a connection
+    lost included, may leave the service working and proves nothing (AR-03).
+    """
+    if isinstance(failure, (httpx.ConnectError, httpx.ConnectTimeout)):
+        note_never_started(failure)
+    else:
+        note_work_lost()
+
+
+#: Answers that do not prove that the service stopped: accepted for later, timed out,
+#: or given by a gateway in front of a service that may still be working.
+#: The 52x are Cloudflare's, for an origin that failed or is taking too long.
+UNPROVEN_STATUSES = frozenset({202, 408, 499, 502, 503, 504, 520, 522, 524})
+
+
+def note_answer(response: httpx.Response, *, unavailable_is_final: bool = False) -> None:
+    """Record what the answer to an execution request says about its work.
+
+    Only for a service that works while the request is open, so that an answer, an error
+    included, ends the work; the services are listed in
+    ``docs/durable-operations-store.md``. ``unavailable_is_final`` is for the
+    sidecars of this repository: they answer 503 only before they start any work.
+    """
+    status = response.status_code
+    if status in UNPROVEN_STATUSES and not (unavailable_is_final and status == 503):
+        note_work_lost()
+    else:
+        note_work_ended()
 
 
 def _sanitize(value: Any, max_length: int) -> str:

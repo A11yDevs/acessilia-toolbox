@@ -387,7 +387,11 @@ async def run_and_complete(
         provider_failure = exc
         cancelled = await _complete_failed(
             durable, acquired, exc,
-            provider_not_entered=not executor_entered or proxy.provider_call.not_entered,
+            provider_not_entered=(
+                not executor_entered
+                or proxy.provider_call.not_entered
+                or proxy.provider_call.never_started
+            ),
         )
         if cancelled:
             raise OperationCancelledError(
@@ -418,6 +422,29 @@ async def run_and_complete(
                         "the attempt failed or was cancelled afterwards"
                     ),
                 )
+            elif provider_failure is not None and proxy.provider_call.ended:
+                # The service answered every request it received, or the provider ran
+                # in this process: the call failed, and nothing is left running.
+                await run_blocking(
+                    durable.confirm_attempt_terminated,
+                    attempt_id=acquired.attempt_id,
+                    evidence_kind="provider_termination_confirmed",
+                    evidence_detail=(
+                        "the provider call failed after all the work it started had ended"
+                    ),
+                )
+            elif provider_failure is not None and proxy.provider_call.never_started:
+                # No connection for the execution request, or a package that is not
+                # installed: no work exists. A stopped service must not keep one
+                # slot per refused call.
+                await run_blocking(
+                    durable.confirm_attempt_terminated,
+                    attempt_id=acquired.attempt_id,
+                    evidence_kind="provider_not_entered",
+                    evidence_detail=(
+                        "the provider call failed before any work was sent or started"
+                    ),
+                )
             elif provider_failure is not None and (
                 not executor_entered or proxy.provider_call.not_entered
             ):
@@ -427,7 +454,7 @@ async def run_and_complete(
                 # cache hit whose waiting task was interrupted. Pre-entry adapter hooks
                 # (request validation, version probes) may have contacted the
                 # provider, but no execution call was started, so there is no
-                # execution to be uncertain about. This branch and the one above
+                # execution to be uncertain about. This branch and the three above
                 # are the only exceptional paths allowed to release the physical
                 # reservation; a cancellation or timeout raised inside the
                 # provider call never reaches either.

@@ -17,6 +17,7 @@ import jsonschema
 import pytest
 from docstruct.export.pandoc_ast import build_pandoc_ast, degrade_math_to_text
 from fastapi.testclient import TestClient
+from tests.fixtures.doubtful_tables import DOUBTFUL_TABLES, width_warnings
 
 from acessilia_toolbox.api.app import create_app
 from acessilia_toolbox.api.mcp import ToolboxMCPServer
@@ -202,6 +203,40 @@ def test_the_file_is_the_one_an_ast_caller_would_get(store, sidecar, output_form
     names = {ref.artifact_id: ref.filename for ref in result.artifacts}
     suffix = {"docx": "docx", "pdf_ua": "pdf"}[output_format]
     assert names[document["artifact"]["artifact_id"]] == f"apostila.{suffix}"
+
+
+@pytest.mark.parametrize("output_format", ["docx", "pdf_ua"])
+def test_a_table_caption_reaches_the_renderer_where_it_is_printed(store, sidecar, output_format):
+    """In the caption's blocks: Pandoc prints no short caption (A11yDevs/acessilia#1302)."""
+    value = request_for(output_format)
+    value["document"]["sections"][0]["blocks"].append(
+        {
+            "id": "rain",
+            "type": "table",
+            "table_ast": {"caption": "Tabela 1", "body": [{"cells": [{"text": "chuva"}]}]},
+        }
+    )
+
+    run(executor(store), value)
+
+    words = [{"t": "Str", "c": "Tabela"}, {"t": "Space"}, {"t": "Str", "c": "1"}]
+    tables = [b for b in json.loads(sidecar.renders[0])["blocks"] if b["t"] == "Table"]
+    assert tables[-1]["c"][1] == [None, [{"t": "Plain", "c": words}]]
+
+
+@pytest.mark.parametrize("output_format", ["docx", "pdf_ua"])
+@pytest.mark.parametrize("block,place,words", DOUBTFUL_TABLES, ids=["inferred-header", "span"])
+def test_a_table_doubtful_under_its_header_is_rendered_and_named_in_the_receipt(
+    store, sidecar, output_format, block, place, words
+):
+    value = request_for(output_format)
+    value["document"]["sections"][0]["blocks"].append(block)
+
+    document = run(executor(store), value).document
+
+    assert [word for word in words if f'"{word}"'.encode() not in sidecar.renders[-1]] == []
+    receipt = json.loads(store.get(document["receipt"]["artifact_id"]))
+    assert (block["id"], *place) in width_warnings(receipt)
 
 
 @pytest.mark.parametrize("output_format,refused", [("docx", None), ("pdf_ua", "x_{1}")])
@@ -446,6 +481,58 @@ def test_the_cache_answers_a_complete_recovery_and_separates_the_policies(store,
     assert len(sidecar.renders) == renders
     with pytest.raises(RenderRejectedError):
         run(runner, request_for(formulas=2))
+
+
+@pytest.mark.parametrize("output_format", ["docx", "pdf_ua"])
+def test_a_file_made_under_another_docstruct_is_not_reused(
+    store, sidecar, monkeypatch, output_format
+):
+    """Docstruct builds the AST, so a file of 0.6.5 has no captions to give under 0.6.6."""
+    runner = executor(store, cache=MemoryCache())
+    installed = pandoc_canonical.version
+    with monkeypatch.context() as old:
+        old.setattr(
+            pandoc_canonical,
+            "version",
+            lambda name: "0.6.5" if name == "acessilia-docstruct" else installed(name),
+        )
+        previous = run(runner, request_for(output_format))
+        assert run(runner, request_for(output_format)).provenance.cache_hit
+
+    current = run(runner, request_for(output_format))
+
+    assert previous.provenance.model_versions["docstruct"] == "0.6.5"
+    assert current.provenance.model_versions["docstruct"] == installed("acessilia-docstruct")
+    assert not current.provenance.cache_hit
+    assert run(runner, request_for(output_format)).provenance.cache_hit
+
+
+@pytest.mark.parametrize(
+    ("output_format", "name", "shapes"),
+    [
+        ("docx", "docx_template_sha256", True),
+        ("docx", "repeated_title_filter_sha256", True),
+        ("docx", "template_sha256", False),
+        ("docx", "formula_alt_filter_sha256", False),
+        ("pdf_ua", "template_sha256", True),
+        ("pdf_ua", "repeated_title_filter_sha256", True),
+        ("pdf_ua", "formula_alt_filter_sha256", True),
+        ("pdf_ua", "docx_template_sha256", False),
+    ],
+)
+def test_only_the_renderer_files_that_shape_a_format_are_in_its_identity(
+    store, sidecar, monkeypatch, output_format, name, shapes
+):
+    """The version is the same: only the content of one template or filter differs."""
+    runner = executor(store, cache=MemoryCache())
+    run(runner, request_for(output_format))
+    monkeypatch.setitem(VERSIONS, name, "cd" * 32)
+
+    changed = run(runner, request_for(output_format))
+
+    assert changed.provenance.cache_hit is not shapes
+    receipt = json.loads(store.get(changed.document["receipt"]["artifact_id"]))
+    assert (receipt["renderer"]["toolchain"].get(name) == "cd" * 32) is shapes
 
 
 def test_a_repeated_operation_replays_a_time_limited_result(store, sidecar, monkeypatch):

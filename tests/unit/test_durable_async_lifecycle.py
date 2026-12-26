@@ -713,7 +713,8 @@ def test_worker_loop_survives_a_non_toolbox_provider_error(
 
 def test_renewal_covers_reference_publication_and_graceful_stop(slice_, monkeypatch):
     dispatcher, _, _, artifacts = slice_
-    dispatcher.lease_ttl_s, dispatcher.renewal_interval_s = 0.15, 0.01
+    # Longer than any stall of a shared runner: an expired lease fences the owner out.
+    dispatcher.lease_ttl_s, dispatcher.renewal_interval_s = 2.0, 0.05
     asyncio.run(submit(dispatcher, artifacts))
     entered, release = threading.Event(), threading.Event()
     original = dispatcher.runner.store_artifact
@@ -731,7 +732,7 @@ def test_renewal_covers_reference_publication_and_graceful_stop(slice_, monkeypa
         try:
             assert await asyncio.to_thread(entered.wait, 3)
             stop.set()
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(2.2)
             assert not work.done()
             dispatcher.durable.reconcile()
             assert dispatcher.durable.get_operation(OPERATION, task_id=TASK).state == "running"

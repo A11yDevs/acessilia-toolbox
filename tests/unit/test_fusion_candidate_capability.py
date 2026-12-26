@@ -734,8 +734,8 @@ def test_publishing_the_992_guard_bumps_pin_and_revision_and_drops_the_old_cache
     from acessilia_toolbox.providers import docstruct_fusion
 
     assert fcand.REVISION == "fusion-candidate/1.0.1"
-    assert fcand.DOCSTRUCT_VERSION == "0.6.5"
-    assert DocstructFusionProvider(descriptor()).versions()["docstruct"] == "0.6.5"
+    assert fcand.DOCSTRUCT_VERSION == "0.6.8"
+    assert DocstructFusionProvider(descriptor()).versions()["docstruct"] == "0.6.8"
 
     case = next(c for c in POSITIVE if c["name"] == "dual-two-page-auto-pick")
     payload = payload_for(case)
@@ -761,11 +761,11 @@ def test_publishing_the_992_guard_bumps_pin_and_revision_and_drops_the_old_cache
     assert current.provenance.cache_hit is False
     assert current.provenance.cache_key != warmed.provenance.cache_key
     assert current.provenance.model_versions["composition"] == "fusion-candidate/1.0.1"
-    assert current.provenance.model_versions["docstruct"] == "0.6.5"
+    assert current.provenance.model_versions["docstruct"] == "0.6.8"
 
 
 def test_the_docstruct_version_alone_separates_the_cache(monkeypatch):
-    """0.6.4 to 0.6.5 keeps the composition revision: only the Docstruct version moves."""
+    """0.6.7 to 0.6.8 keeps the composition revision: only the Docstruct version moves."""
     from tests.unit.test_executor import DictCache
 
     from acessilia_toolbox.providers import docstruct_fusion
@@ -779,9 +779,9 @@ def test_the_docstruct_version_alone_separates_the_cache(monkeypatch):
         )
 
     with monkeypatch.context() as old:
-        old.setattr(fcand, "DOCSTRUCT_VERSION", "0.6.4")
-        old.setattr(docstruct_fusion, "DOCSTRUCT_VERSION", "0.6.4")
-        old.setattr(fcand, "version", lambda _: "0.6.4")
+        old.setattr(fcand, "DOCSTRUCT_VERSION", "0.6.7")
+        old.setattr(docstruct_fusion, "DOCSTRUCT_VERSION", "0.6.7")
+        old.setattr(fcand, "version", lambda _: "0.6.7")
         previous = execute()
         assert execute().provenance.cache_hit is True
 
@@ -798,9 +798,9 @@ def test_the_docstruct_version_alone_separates_the_cache(monkeypatch):
 
     # A rollback finds its own entry again, never the newer one.
     with monkeypatch.context() as old:
-        old.setattr(fcand, "DOCSTRUCT_VERSION", "0.6.4")
-        old.setattr(docstruct_fusion, "DOCSTRUCT_VERSION", "0.6.4")
-        old.setattr(fcand, "version", lambda _: "0.6.4")
+        old.setattr(fcand, "DOCSTRUCT_VERSION", "0.6.7")
+        old.setattr(docstruct_fusion, "DOCSTRUCT_VERSION", "0.6.7")
+        old.setattr(fcand, "version", lambda _: "0.6.7")
         rolled_back = execute()
     assert rolled_back.provenance.cache_hit is True
     assert rolled_back.document == previous.document

@@ -105,8 +105,36 @@ Each worker acquisition increments `ownership_generation` (fencing token) and re
   resubmission: repeating is the requester's decision, under a new operation identity. Adapter
   hooks run before that point (request validation, reported-version probes) may still
   contact a live endpoint; the evidence covers execution, not every provider request.
-  A cancellation, timeout or error raised inside the provider call is never marked and
-  keeps its reservation. A local supervisor may confirm its own joined computation,
+  The last exception is work that never started: when the provider call fails because no
+  connection to the service was ever established (refused, unknown host or connection
+  timeout) or because its package is not installed, the adapter notes it on the attempt and the caller confirms
+  `provider_not_entered`, with a detail that names this case. Without it, a stopped service
+  kept one slot per refused call and ended up blocking every capability (#376).
+  A failed call also ends when its work did (#378), confirmed as
+  `provider_termination_confirmed` with a detail that names this case. The adapter notes the
+  answer to each execution request, and the slot is released when the last one was final and
+  none was lost. An error answer is final, and so is an answer the adapter cannot use. Not
+  final: `202`, which promises work; `408`, `499`, `502`, `503`, `504`, `520`, `522` and
+  `524`, where a timeout or a gateway may hide a service that goes on. The `503` of the sidecars in `docker/` is final,
+  because they give it before starting any work. A provider with `transport: in_process` has no
+  other computation, so its exception ends it.
+
+  This rests on what each service does, checked in its source:
+
+  | Service | Where it works | What proves the end |
+  | --- | --- | --- |
+  | sidecars in `docker/` | inside the request | any final answer, and `503` |
+  | docling-serve 1.37.0, local engine | in a worker the request waits for | any final answer; when the wait expires it answers `504` |
+  | mineru-api 4.0.12 | in a task that outlives the request | `200`, `409`, or a `4xx` to the submission |
+  | nougat-ocr 0.1.17 | inside the request | any final answer |
+  | OpenAI-compatible models and TeleOCR | outside this repository, assumed inside the request | any final answer |
+
+  A new HTTP adapter, or a new version of one of these services, needs the same check before
+  it relies on `note_answer`.
+
+  Any other cancellation, timeout or error raised inside the provider call is never marked and
+  keeps its reservation, including a connection lost after the request was sent and a poll that
+  fails after the service accepted the work. A local supervisor may confirm its own joined computation,
   without generalizing that evidence to independent HTTP providers. Live artifacts and
   terminal markers remain protected while the physical reservation is unresolved.
 - **Verifiable evidence required:** A `POSSIBLY_ACTIVE` attempt transitions to

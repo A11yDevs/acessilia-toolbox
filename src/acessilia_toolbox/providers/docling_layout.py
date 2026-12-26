@@ -29,7 +29,11 @@ from acessilia_toolbox.providers.docling_support import (
     page_height,
     top_left_bbox,
 )
-from acessilia_toolbox.providers.http_support import format_http_error
+from acessilia_toolbox.providers.http_support import (
+    format_http_error,
+    note_answer,
+    note_if_never_connected,
+)
 
 CONVERT_PATH = "/v1/convert/file"
 
@@ -156,8 +160,10 @@ class DoclingLayoutProvider:
                 files={"files": (filename, payload, media_type)},
                 data={"to_formats": ["json"], **docling_convert_params()},
             )
+            note_answer(response)
             response.raise_for_status()
         except httpx.TimeoutException as exc:
+            note_if_never_connected(exc)
             raise ProviderTimeoutError(
                 f"docling-serve timed out after {self.descriptor.timeout_seconds}s",
                 provider=self.descriptor.id,
@@ -169,6 +175,7 @@ class DoclingLayoutProvider:
                 status_code=exc.response.status_code,
             ) from exc
         except httpx.HTTPError as exc:
+            note_if_never_connected(exc)
             raise ProviderUnavailableError(
                 f"docling-serve unreachable at {self.base_url}",
                 provider=self.descriptor.id,

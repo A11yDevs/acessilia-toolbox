@@ -5,8 +5,11 @@
     1,
     1
   ],
-  "meta": {},
+  "meta": {
+    "title": {"t": "MetaInlines", "c": [{"t": "Str", "c": "Ensaio"}, {"t": "Space"}, {"t": "Str", "c": "de tabelas"}]}
+  },
   "blocks": [
+    {"t": "Header", "c": [1, ["title", [], []], [{"t": "Str", "c": "Ensaio de tabelas"}]]},
     {
       "t": "Table",
       "c": [

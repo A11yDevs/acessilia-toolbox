@@ -373,11 +373,11 @@ def test_the_docstruct_version_alone_separates_the_cache(monkeypatch):
         )
 
     with monkeypatch.context() as old:
-        old.setattr(docstruct_text, "DOCSTRUCT_VERSION", "0.6.4")
+        old.setattr(docstruct_text, "DOCSTRUCT_VERSION", "0.6.7")
         previous = execute()
         assert execute().provenance.cache_hit
     current = execute()
-    assert previous.provenance.model_versions["docstruct"] == "0.6.4"
+    assert previous.provenance.model_versions["docstruct"] == "0.6.7"
     assert not current.provenance.cache_hit
     assert current.provenance.cache_key != previous.provenance.cache_key
     assert execute().provenance.cache_hit

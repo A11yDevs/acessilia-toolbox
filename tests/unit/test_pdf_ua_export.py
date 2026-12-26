@@ -277,23 +277,30 @@ def test_binary_outputs_require_an_artifact_store_before_rendering() -> None:
     assert not any(call.url.path == "/render" for call in calls)
 
 
-def test_toolchain_upgrade_changes_the_cache_key(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("latex_kernel", "2026-06-01 pl0"),
+        ("template_sha256", "cd" * 32),
+        ("formula_alt_filter_sha256", "cd" * 32),
+        ("repeated_title_filter_sha256", "cd" * 32),
+    ],
+)
+def test_a_change_to_what_shapes_the_pdf_changes_the_cache_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
     handler, _ = sidecar()
     executor = executor_with(
         provider_with(handler), store=FilesystemArtifactStore(tmp_path), cache=MemoryCache()
     )
     before = export(executor).provenance.cache_key
 
-    original_versions = dict(VERSIONS)
-    VERSIONS["latex_kernel"] = "2026-06-01 pl0"
-    try:
-        after = export(executor)
-    finally:
-        VERSIONS.clear()
-        VERSIONS.update(original_versions)
+    monkeypatch.setitem(VERSIONS, name, value)
+    after = export(executor)
 
     assert after.provenance.cache_key != before
     assert not after.provenance.cache_hit
+    assert after.document["toolchain"][name] == value
 
 
 # ── Sidecar server ──────────────────────────────────────────────────────
@@ -402,6 +409,19 @@ def test_template_defines_what_recent_pandoc_and_longtable_need() -> None:
     assert "pdfstandard=ua-1" in template
 
 
+def test_template_and_writer_keep_quotes_and_dashes_as_received() -> None:
+    """TeX ligatures turn straight quotes into closing ones. The plain latex writer needs
+    them for curly quotes and en dashes, so the template and the writer change together."""
+    template = (SERVER_PATH.parent / "templates" / "pdf_ua.tex").read_text(encoding="utf-8")
+    fonts = re.findall(r"^\\set(?:main|sans|mono)font\{.*$", template, re.M)
+    assert len(fonts) == 3
+    assert all(font.endswith("[Ligatures=TeXReset]") for font in fonts)
+    source = SERVER_PATH.read_text(encoding="utf-8")
+    dockerfile = (SERVER_PATH.parents[1] / "pdf-ua-render.Dockerfile").read_text(encoding="utf-8")
+    assert '"latex-smart",' in source
+    assert dockerfile.count("--to latex-smart ") == 2
+
+
 def test_template_leaves_headings_unnumbered_by_default() -> None:
     template = (SERVER_PATH.parent / "templates" / "pdf_ua.tex").read_text(encoding="utf-8")
     # Without this the article class tags "1", "1.1" inside each heading.
@@ -432,15 +452,29 @@ def test_server_renders_through_the_formula_alt_filter(
     post_ast(client, AST_BYTES)
 
     assert f"--lua-filter={server.FORMULA_ALT_FILTER_PATH}" in commands[0]
+    assert f"--lua-filter={server.REPEATED_TITLE_FILTER_PATH}" in commands[0]
 
 
-def test_toolchain_reports_the_formula_alt_filter_digest(server: Any) -> None:
+def test_toolchain_reports_the_digest_of_each_file_that_shapes_the_output(server: Any) -> None:
     server.toolchain.cache_clear()
     try:
-        digest = server.toolchain()["formula_alt_filter_sha256"]
+        reported = server.toolchain()
     finally:
         server.toolchain.cache_clear()
-    assert digest == hashlib.sha256(server.FORMULA_ALT_FILTER_PATH.read_bytes()).hexdigest()
+    for name, path in {
+        "template_sha256": server.TEMPLATE_PATH,
+        "formula_alt_filter_sha256": server.FORMULA_ALT_FILTER_PATH,
+        "repeated_title_filter_sha256": server.REPEATED_TITLE_FILTER_PATH,
+        "docx_template_sha256": server.DOCX_TEMPLATE_PATH,
+    }.items():
+        assert reported[name] == hashlib.sha256(path.read_bytes()).hexdigest(), name
+
+
+def test_both_templates_leave_out_a_title_that_the_body_prints() -> None:
+    templates = SERVER_PATH.parent / "templates"
+    for name, printed in {"pdf_ua.tex": "\\maketitle", "docx.openxml": "<w:p>"}.items():
+        template = (templates / name).read_text(encoding="utf-8")
+        assert f"$if(title-in-body)$\n$else$\n{printed}" in template.replace("    <", "<"), name
 
 
 def test_server_health_fails_without_the_formula_alt_filter(
@@ -718,8 +752,80 @@ def test_raw_text_guard_does_not_skip_extraction_failures(monkeypatch, tmp_path,
     ],
 )
 def test_smoke_check_wants_the_caption_without_an_added_number(text: str, accepted: bool) -> None:
-    errors = _smoke_check().caption_errors(text, ["Tabela 1 - Limites"])
+    errors = _smoke_check().line_errors(text, ["Tabela 1 - Limites"])
     assert (errors == []) is accepted
+
+
+CODE = "se a:\n    b  =  1\n\n\tcd ef gh\nfim"
+
+
+def _page(*rows: tuple[int, str]) -> list[tuple[str, float, float, float]]:
+    """Words of 10-point columns and rows, as page_words reads them."""
+    return [
+        (match.group(), 50.0 + 10 * match.start(), 50.0 + 10 * match.end(), 100.0 + 10 * row)
+        for row, line in rows
+        for match in re.finditer(r"\S+", line)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("rows", "error"),
+    [
+        ([(0, "se a:"), (1, "    b  =  1"), (3, "    cd ef gh"), (4, "fim")], None),
+        ([(0, "se a:"), (1, "    b  =  1"), (3, "    cd ef"), (4, "  gh"), (5, "fim")], None),
+        ([(0, "se a:"), (1, "    b  =  1"), (3, "    cd ef"), (4, "fim")], "missing"),
+        ([(0, "se a:"), (1, "b  =  1"), (3, "    cd ef gh"), (4, "fim")], "'b' at column 0"),
+        ([(0, "se a:"), (1, "    b = 1"), (3, "    cd ef gh"), (4, "fim")], "'=' at column 6"),
+        ([(0, "se a:"), (1, "    b  =  1"), (3, " cd ef gh"), (4, "fim")], "'cd' at column 1"),
+        ([(0, "se a:"), (1, "    b  =  1"), (2, "    cd ef gh"), (3, "fim")], "line 4 is on row 3"),
+        ([(0, "se a:"), (1, "    b"), (2, "  =  1"), (4, "    cd ef gh"), (5, "fim")], "repeated"),
+    ],
+    ids=["as-written", "broken-at-a-space", "cut", "indentation-lost", "spaces-collapsed",
+         "tab-as-one-space", "blank-line-lost", "broken-at-repeated-spaces"],
+)
+def test_smoke_check_compares_code_with_the_page(
+    rows: list[tuple[int, str]], error: str | None
+) -> None:
+    words = [*_page((0, "antes")), *_page(*((row + 1, line) for row, line in rows))]
+    errors = _smoke_check().code_errors(words, [CODE])
+    assert errors == [] if error is None else error in " ".join(errors)
+
+
+INDENTED = "    def m():\n        x"
+
+
+@pytest.mark.parametrize(
+    ("second", "error"),
+    [
+        ([(5, "    def m():"), (6, "        x")], None),
+        ([(5, "    def m():")], "missing"),
+        ([(5, "def m():"), (6, "    x")], "'def' at column 0"),
+    ],
+    ids=["as-written", "cut", "indentation-lost"],
+)
+def test_smoke_check_looks_for_each_of_two_equal_blocks(
+    second: list[tuple[int, str]], error: str | None
+) -> None:
+    """The first occurrence does not answer for the second, and the indentation of a
+    first line counts."""
+    words = _page((0, "antes"), (2, "    def m():"), (3, "        x"), *second)
+    errors = _smoke_check().code_errors(words, [INDENTED, INDENTED])
+    assert errors == [] if error is None else error in " ".join(errors)
+
+
+def test_smoke_check_reads_words_row_by_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Poppler gives code with wide gaps column by column."""
+    module = _smoke_check()
+    word = '<word xMin="{}" yMin="{}" xMax="{}" yMax="9">{}</word>'
+    output = "<page width=\"1\">" + "".join(
+        word.format(*each)
+        for each in [(1, 1, 2, "a"), (1, 5, 2, "c"), (7, 1, 8, "&lt;b"), (7, 5, 8, "d")]
+    )
+    monkeypatch.setattr(
+        module.subprocess, "run",
+        lambda *_, **__: subprocess.CompletedProcess([], 0, output.encode(), b""),
+    )
+    assert [text for text, *_ in module.page_words(Path("x.pdf"))] == ["a", "<b", "c", "d"]
 
 
 OUTLINE = """\
@@ -765,8 +871,10 @@ def test_smoke_check_reads_each_caption_in_the_caption_element_of_its_table() ->
         ('    Caption\n      "Tabela 2"\n', '    Caption\n      "Tabela 2"\n' * 2),
         ('      TH\n        "Outro"', '      TD\n        "Outro"'),
         ('      "Tabela 2"\n    TR\n', '      "Tabela 2"\n    TBody\n'),
+        ('        "Sem legenda"\n', '        "Sem legenda"\n    Caption\n      "Outra"\n'),
     ],
-    ids=["empty", "wrong-text", "missing", "header-cell", "twice", "no-header", "no-row"],
+    ids=["empty", "wrong-text", "missing", "header-cell", "twice", "no-header", "no-row",
+         "not-expected"],
 )
 def test_smoke_check_refuses_a_caption_that_is_not_tied_to_its_table(old: str, new: str) -> None:
     assert OUTLINE.count(old) == 1

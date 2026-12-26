@@ -73,7 +73,7 @@ usando ONNX Runtime (< 0.1 Real-Time Factor em CPUs modernas).
 Pelo Princípio 4, roda como um serviço sidecar HTTP isolado:
 - **Dockerfile:** `docker/piper-tts.Dockerfile`
 - **Porta Padrão:** `5012`
-- **Modelo Padrão:** `pt_BR-faber-medium` (baixado no build e armazenado em `/models`)
+- **Modelo Padrão:** `pt_BR-faber-medium` (parte da imagem, em `/models`; o build confere o digest)
 - **Imagem Publicada:** `ghcr.io/a11ydevs/acessilia-toolbox-piper-tts`
 
 **Configuração (`.env`):**
@@ -82,6 +82,10 @@ Pelo Princípio 4, roda como um serviço sidecar HTTP isolado:
 PIPER_TTS_URL=http://piper-tts:5012
 PIPER_TTS_PORT=5012
 # PIPER_TTS_IMAGE=ghcr.io/a11ydevs/acessilia-toolbox-piper-tts:develop
+#PIPER_DOWNLOAD_VOICES=false
+#PIPER_SENTENCE_SILENCE=0.35
+#PIPER_MAX_AUDIO_SECONDS=14400
+#PIPER_MAX_AUDIO_BYTES=268435456
 ```
 
 **Parâmetros:**
@@ -94,6 +98,39 @@ PIPER_TTS_PORT=5012
 | `length_scale` | `float` | `null` | Escala de velocidade/duração (ex.: `1.1` para mais lento, `0.9` mais rápido) |
 | `noise_scale` | `float` | `null` | Escala de ruído de fonemas (padrão `0.667`) |
 | `noise_w` | `float` | `null` | Escala de largura de ruído de fonemas (padrão `0.8`) |
+| `sentence_silence` | `float` | `0.35` | Segundos de silêncio entre frases, de `0` a `10` |
+
+O padrão de `sentence_silence` é `PIPER_SENTENCE_SILENCE`, lido pela Toolbox; recrie o
+contêiner dela depois de mudá-lo. O valor faz parte da chave do cache, então um novo vale
+também para documentos já falados. Em `text/plain`, cada linha é uma frase própria: um título
+ou uma linha de código sem ponto final não emenda na linha seguinte. Em `text/markdown`, só
+uma linha em branco separa.
+
+Com `0` não há silêncio adicional, mas as linhas de `text/plain` continuam a encerrar frases.
+
+A Toolbox e o sidecar devem ser atualizados juntos. O sidecar repete em
+`X-Sentence-Silence-Seconds` o silêncio que aplicou, e a chamada falha, sem guardar nada,
+quando ele não é o pedido. Um sidecar antigo não envia o cabeçalho: uma chamada com silêncio
+falha, e uma com `sentence_silence` `0` é aceita, pois esse sidecar não acrescenta nenhum.
+
+Cada resposta tem um orçamento, com fala e silêncio somados: `PIPER_MAX_AUDIO_SECONDS`
+(4 horas, cerca de 200.000 caracteres) e `PIPER_MAX_AUDIO_BYTES` (256 MiB, cerca de 1 h 40 min
+de WAV a 22.050 Hz; 4 horas de MP3 ocupam 115 MB). O sidecar lê os dois, para assim que o áudio
+passa de um deles e responde 413; a Toolbox informa entrada inválida. A produção usa os
+padrões, pois roda o sidecar sem variáveis de ambiente.
+
+`/health` só responde 200 depois que a voz padrão foi carregada e uma palavra virou um MP3
+válido naquele processo; caso contrário, responde 503 com o motivo. `/version` informa o
+SHA-256 do modelo dessa voz e o da sua configuração, que vão para o `toolchain` de cada
+resultado.
+
+Os arquivos do Compose não montam volume em `/models`: um volume nomeado é preenchido pela
+imagem uma única vez e manteria aquela voz depois de uma atualização da imagem.
+
+Outra voz precisa estar em `/models`. Com `PIPER_DOWNLOAD_VOICES=true`, o sidecar baixa as
+conhecidas (`pt_BR-edresson-low`, `en_US-lessac-medium`) quando um pedido as nomeia; elas se
+perdem quando o contêiner é recriado. Isso vem
+desligado, e a produção não usa: o digest da imagem não cobre esse arquivo.
 
 O sidecar codifica o MP3 frase por frase em um único fluxo; assim, um documento longo não
 mantém o áudio sem compressão na memória. Ele fala um documento por vez: um pedido espera

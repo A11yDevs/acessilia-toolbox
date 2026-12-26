@@ -40,6 +40,7 @@ from acessilia_toolbox.core.operations import (
     ensure_not_cancelled,
     mark_provider_not_entered,
     mark_provider_returned,
+    provider_call,
 )
 from acessilia_toolbox.core.output_validation import OutputValidator
 from acessilia_toolbox.core.pre_cache_validation import (
@@ -212,22 +213,24 @@ class CapabilityExecutor:
         except BaseException:
             mark_provider_not_entered(operation)
             raise
-        if validated is None:
-            extraction = invoke_provider(
-                dispatch,
-                manifest,
-                prepared.payload,
-                filename=filename,
-                media_type=media_type,
-                parameters=parameters,
-            )
-        else:
-            extraction = execute_validated(dispatch, validated, operation)
+        in_process = dispatch.descriptor.transport == "in_process"
+        with provider_call(operation, in_process=in_process):
+            if validated is None:
+                extraction = invoke_provider(
+                    dispatch,
+                    manifest,
+                    prepared.payload,
+                    filename=filename,
+                    media_type=media_type,
+                    parameters=parameters,
+                )
+            else:
+                extraction = execute_validated(dispatch, validated, operation)
         # The provider call returned, so its execution is over. Whatever fails from
         # here on (a cancellation checkpoint, an invalid document, a version
         # mismatch, storage or cache writes) is ours and does not undo that
-        # evidence: the durable caller may release the physical slot. An error or
-        # timeout raised by the call itself never reaches this line.
+        # evidence: the durable caller may release the physical slot. An error raised
+        # by the call never reaches this line; ``provider_call`` records what it proves.
         mark_provider_returned(operation)
         # The provider may have completed after the cancel arrived: its result
         # must not be normalized, stored, cached or returned.

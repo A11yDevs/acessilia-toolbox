@@ -182,7 +182,12 @@ def test_docx_is_stored_and_returned_by_reference(tmp_path: Path) -> None:
 def test_a_tex_upgrade_does_not_change_the_docx_cache_key(tmp_path: Path) -> None:
     store = FilesystemArtifactStore(tmp_path)
     before = export(executor_with(provider_with()[0], store)).provenance.cache_key
-    newer_tex = {**VERSIONS, "latex_kernel": "2026-06-01 pl0", "template_sha256": "cd" * 32}
+    newer_tex = {
+        **VERSIONS,
+        "latex_kernel": "2026-06-01 pl0",
+        "template_sha256": "cd" * 32,
+        "formula_alt_filter_sha256": "cd" * 32,
+    }
 
     after = export(executor_with(provider_with(versions=newer_tex)[0], store))
 
@@ -190,9 +195,16 @@ def test_a_tex_upgrade_does_not_change_the_docx_cache_key(tmp_path: Path) -> Non
 
 
 @pytest.mark.parametrize(
-    "change", [{"version": "1.2.0"}, {"pandoc": "3.10"}], ids=["sidecar", "pandoc"]
+    "change",
+    [
+        {"version": "1.2.0"},
+        {"pandoc": "3.10"},
+        {"docx_template_sha256": "cd" * 32},
+        {"repeated_title_filter_sha256": "cd" * 32},
+    ],
+    ids=["sidecar", "pandoc", "template", "filter"],
 )
-def test_a_sidecar_or_pandoc_upgrade_changes_the_docx_cache_key(
+def test_a_change_to_what_shapes_the_docx_changes_the_docx_cache_key(
     tmp_path: Path, change: dict[str, str]
 ) -> None:
     store = FilesystemArtifactStore(tmp_path)
@@ -203,6 +215,7 @@ def test_a_sidecar_or_pandoc_upgrade_changes_the_docx_cache_key(
 
     assert after.provenance.cache_key != before
     assert not after.provenance.cache_hit
+    assert after.document["toolchain"].items() >= change.items()
 
 
 def test_cache_hit_reuses_the_stored_docx_without_rendering(tmp_path: Path) -> None:
@@ -308,6 +321,8 @@ def test_server_runs_pandoc_sandboxed_with_the_language(
     assert "--sandbox" in command
     assert command[command.index("--to") + 1] == "docx"
     assert "lang=en-US" in command
+    assert f"--template={server.DOCX_TEMPLATE_PATH}" in command
+    assert f"--lua-filter={server.REPEATED_TITLE_FILTER_PATH}" in command
 
 
 def test_server_reports_pandoc_failures_as_unprocessable(
@@ -322,6 +337,49 @@ def test_server_reports_pandoc_failures_as_unprocessable(
     response = post_ast(client, AST_BYTES)
     assert response.status_code == 422
     assert "bad AST" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("name", ["DOCX_TEMPLATE_PATH", "REPEATED_TITLE_FILTER_PATH"])
+def test_server_without_a_file_of_its_own_is_not_ready(
+    server: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str
+) -> None:
+    monkeypatch.setattr(server.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(server, name, tmp_path / "missing")
+    assert post_ast(client, AST_BYTES).status_code == 503
+    assert client.get("/health").status_code == 503
+
+
+@pytest.mark.parametrize(
+    ("missing", "docx", "pdf"),
+    [
+        ("DOCX_TEMPLATE_PATH", 503, 422),
+        ("TEMPLATE_PATH", 422, 503),
+        ("FORMULA_ALT_FILTER_PATH", 422, 503),
+        ("REPEATED_TITLE_FILTER_PATH", 503, 503),
+    ],
+)
+def test_a_missing_file_stops_only_the_routes_that_use_it(
+    server: Any,
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    missing: str,
+    docx: int,
+    pdf: int,
+) -> None:
+    """422 is Pandoc's own refusal here: the route went on to run it."""
+    monkeypatch.setattr(server.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(
+        server.subprocess,
+        "run",
+        lambda command, **kwargs: subprocess.CompletedProcess(command, 1, b"", b"stop here"),
+    )
+    monkeypatch.setattr(server, missing, tmp_path / "missing")
+
+    files = {"file": ("ast.json", AST_BYTES, "application/json")}
+    assert client.post("/render/docx", files=files).status_code == docx
+    assert client.post("/render", files=files).status_code == pdf
+    assert client.get("/health").status_code == 503
 
 
 def test_server_without_pandoc_is_not_ready(

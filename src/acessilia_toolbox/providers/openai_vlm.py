@@ -49,6 +49,7 @@ from acessilia_toolbox.core.errors import (
 )
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
+from acessilia_toolbox.providers.http_support import note_answer, note_if_never_connected
 
 LOG = logging.getLogger(__name__)
 
@@ -502,12 +503,15 @@ class OpenAiCompatibleVlmProvider:
         try:
             with self._client() as client:
                 response = client.post(CHAT_PATH, json=body)
+                note_answer(response)
         except httpx.TimeoutException as exc:
+            note_if_never_connected(exc)
             raise ProviderTimeoutError(
                 f"{provider} did not answer within {self.descriptor.timeout_seconds}s",
                 provider=provider,
             ) from exc
         except httpx.RequestError as exc:
+            note_if_never_connected(exc)
             raise ProviderUnavailableError(
                 f"{provider} is not reachable at {self.base_url}: {exc}",
                 provider=provider,

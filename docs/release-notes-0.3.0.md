@@ -38,9 +38,19 @@ versions.
 - `piper-tts` now answers `audio/mpeg` by default. Send `format: "wav"` for the former
   output. The Toolbox and the `piper-tts` sidecar must be updated together: with an older
   sidecar the call fails instead of storing WAV as MP3.
+- Piper pauses 0.35 s between sentences, and at the end of each line of a `text/plain`
+  document, so titles no longer run into the next line. `PIPER_SENTENCE_SILENCE` or the
+  `sentence_silence` parameter changes it; `0` removes the added silence.
+- The `piper-tts` sidecar refuses a document whose audio exceeds 4 hours or 256 MiB
+  (`PIPER_MAX_AUDIO_SECONDS`, `PIPER_MAX_AUDIO_BYTES`).
 - `edge-tts` sends the text of the document to Microsoft and is off by default. A
   deployment serves it with `TOOLBOX_EDGE_TTS_ENABLED=true`; otherwise it is absent from
   `/v1/providers` and a request for it fails with `provider_not_found`.
+- The `piper-tts` sidecar is healthy only after its default voice spoke, reports the SHA-256 of
+  that voice, no longer uses the `piper-models` volume, which can be removed, and no longer downloads other voices unless `PIPER_DOWNLOAD_VOICES=true`.
+- The production Compose declares `piper-tts`. Set `PRODUCTION_PIPER_TTS_IMAGE` to an approved
+  digest before the next promotion; the check fails without it
+  ([production-deployment.md](production-deployment.md#piper-speech-sidecar)).
 
 See [audio-synthesize.md](audio-synthesize.md).
 
@@ -77,11 +87,104 @@ Version 2 validates the document as the TXT and HTML export does, builds the AST
 PDF/UA, can show as text only the formulas LaTeX refuses, in one request of up to 600 s.
 The providers and their configuration do not change ([canonical-render.md](canonical-render.md)).
 
+**Quotes in PDF/UA, versions 1 and 2.** Straight quotes, backticks and `<<` are printed as
+received. They became typographic characters, so code copied from the PDF did not run.
+
 **Table captions in PDF/UA, versions 1 and 2.** A caption is printed as received. LaTeX no
 longer adds "Table 1:" before it, so a caller of version 1 that sends a caption without a
 number and wants one must write it in the caption. In the structure tree the caption is now
 a `Caption` element of its table; it was tagged as a column header
 ([pdf-ua-export.md](pdf-ua-export.md#table-captions)).
+
+## `document.canonical.prepare@1`: composition 1.1.0
+
+A caption that the extraction ties to one table of the same page goes into
+`table_ast.caption`, so the exports print it as the caption of that table. It was a
+paragraph beside it. The caption's element is reported in `omitted` with the new reason
+`table_caption`. A table with several captions, or with another one of its own, keeps them
+as paragraphs ([canonical-prepare.md](canonical-prepare.md)).
+
+**Update the Core first**: it must already be running 0.3.85 or newer. An older one refuses
+the answers of this composition, and every job fails.
+
+## A title that is also the first heading is printed once
+
+In DOCX and PDF/UA, a title with the same text as the heading that opens the body was printed
+twice in a row, and a screen reader said it twice (A11yDevs/acessilia#1315). Only the heading is
+printed now. The title stays in the file's metadata. It is still printed when it differs, when it
+or the heading is not plain text (a formula, a note, a link), or when something else is printed
+between them, such as a subtitle ([pdf-ua-export.md](pdf-ua-export.md#title)).
+This holds for versions 1 and 2 of both capabilities. The `pdf-ua-render` sidecar goes from
+1.1.0 to 1.2.0, so files cached under 1.1.0 are rendered again. The cache key and the `toolchain`
+of the results now have the digest of each template and filter that shapes the format. The Core does not change, and
+the Toolbox and the sidecar can be updated or returned in any order.
+
+## Docstruct 0.6.8
+
+The pinned `acessilia-docstruct` moves from 0.6.7 to 0.6.8. In the TXT, and in the MP3 made
+from it, a caption with no space after the colon of its label ("Tabela:Chuva") gets no second
+label (A11yDevs/acessilia#1312). The content of HTML, DOCX and PDF/UA does not change.
+
+The audit examines the header the exports use, which is the first row when the reading marks
+none, so it now warns about unnamed columns in those tables too. A header cell that spans down
+into a shorter body row has the same warning. It does not block the export, and the receipt
+lists it under `warnings`. No contract, schema or composition revision changes.
+
+**Update the Core first**: it must already be running 0.3.87 or newer (A11yDevs/acessilia#1313).
+An older one refuses the canonical document, the exports, the fusion candidates and the text
+normalization of this release.
+
+**Rollback:** return the Toolbox to 0.6.7 first, and keep the Core at 0.3.87 or newer, in every
+replica and worker. The Core may go below 0.3.87 only when no unfinished job can still recover
+an answer made under 0.6.8. This is not only about fusion candidates: the canonical document,
+each export and the text normalization are durable operations too. A resumed job that asks the
+same again names the operation it had admitted, and the Toolbox returns the retained answer,
+which still names 0.6.8, even after it went back to 0.6.7. The older Core refuses that answer
+and the job fails. The execution cache does not matter here: it is separated by version, and the
+identity of an operation is not. Let those jobs finish or cancel them first. If you cannot
+confirm that none is left, do not roll the Core back, and do not delete journals or retained
+results to get around the refusal.
+
+## Docstruct 0.6.7
+
+The pinned `acessilia-docstruct` moves from 0.6.6 to 0.6.7. In the TXT of a Portuguese
+document, and in the MP3 made from it, the labels of a table are in Portuguese ("Linha 1:"),
+not in English ("Row 1:"). A caption that starts with its own label ("Tabela 1. ...") gets no
+other, in any language, unless no space follows its colon ("Tabela:Chuva", fixed in 0.6.8). The content of HTML, DOCX and PDF/UA does not change.
+
+The audit changes in the four formats: a table with text under a column that has no header,
+after the first named one, now gets the warning that rows of different widths already had. It
+does not block the export. The receipt lists it under `warnings`. No contract, schema or
+composition revision changes.
+
+**Update the Core first**: it must already be running 0.3.86 or newer (A11yDevs/acessilia#1311).
+An older one refuses the canonical document, the exports, the fusion candidates and the text
+normalization of this release. The Toolbox can return to 0.6.6 while the Core stays; the Core
+must not go below 0.3.86 while this Toolbox is running or while an unfinished job can recover
+an answer made under 0.6.7, of any capability (see the rollback of 0.6.8 above).
+
+## Docstruct 0.6.6
+
+The pinned `acessilia-docstruct` moves from 0.6.5 to 0.6.6. The caption of a table now
+reaches DOCX and PDF/UA; before, only TXT and HTML had it. TXT and HTML do not change. No
+contract, schema or composition revision changes.
+
+**Update the Core and the PDF renderer first.**
+
+- The Core in use must already be running 0.3.83 or newer (A11yDevs/acessilia#1303). An
+  older one refuses the canonical document, the exports, the fusion candidates and the text
+  normalization of this release.
+- The `pdf-ua-render` sidecar must be the one of this release. With an older one, a caption
+  that has its own number gets a second one from LaTeX, and is tagged as a column header.
+
+The order of deployment, the rollback and the separation between cache and retained
+results are the ones described below for 0.6.4, with these versions: the Toolbox can
+return to 0.6.5 while the Core stays, and the Core must not go below 0.3.83 while this
+Toolbox is running or while an unfinished job can recover an answer made under 0.6.6, of any
+capability (see the rollback of 0.6.8 above). The
+`pdf-ua-render` sidecar must not go back alone either: return the Toolbox first, or both
+together. On a server that follows `develop`, the update takes the Toolbox and its running
+sidecars to the same commit, once all their images are published.
 
 ## Code listings read by Docling keep their lines
 
@@ -108,7 +211,8 @@ A11yDevs/acessilia#1297, which shows the warning to a user who gave no e-mail.
 The order of deployment, the rollback and the separation between cache and retained
 results are the ones described below for 0.6.4, with these versions: the Toolbox can
 return to 0.6.4 while the Core stays, and the Core must not go below 0.3.78 while this
-Toolbox is running or while a job retains a fusion candidate made under 0.6.5.
+Toolbox is running or while an unfinished job can recover an answer made under 0.6.5, of any
+capability (see the rollback of 0.6.8 above).
 
 ## Docstruct 0.6.4
 
@@ -137,7 +241,8 @@ Order of deployment:
 
 Rollback: the Toolbox can return to 0.6.3 while the Core keeps both changes. Do not
 roll the Core back to a version without them while this Toolbox is running, or while
-it still has to read fusion candidates produced under 0.6.4.
+it can still recover an answer produced under 0.6.4, of any capability (see the rollback
+of 0.6.8 above).
 
 Cache and retained results are different. A cache entry written under 0.6.3 is not
 reused: the same request runs again under 0.6.4. A result already retained, by the

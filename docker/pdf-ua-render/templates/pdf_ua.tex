@@ -98,10 +98,13 @@
 }
 
 \usepackage{fontspec}
-\defaultfontfeatures{Ligatures=TeX}
-\setmainfont{DejaVu Sans}
-\setsansfont{DejaVu Sans}
-\setmonofont{DejaVu Sans Mono}
+% The text is printed as received: with the TeX ligatures, which fontspec turns on by
+% default, "a" became two closing quotes and code copied from the PDF did not run. So
+% Pandoc has to write with latex-smart: its latex writer puts `` and -- for “ and –.
+% A new text font needs the option too: \defaultfontfeatures does not undo that default.
+\setmainfont{DejaVu Sans}[Ligatures=TeXReset]
+\setsansfont{DejaVu Sans}[Ligatures=TeXReset]
+\setmonofont{DejaVu Sans Mono}[Ligatures=TeXReset]
 
 % unicode-math sets formulas in TeX Gyre DejaVu Math, the OpenType math font
 % matching the DejaVu Sans text (the default, Latin Modern, is serif), and gives
@@ -189,6 +192,28 @@
 % break point and overflows the margin; the text layer still extracts it as
 % one word. Hyphenating only those words would put the hyphen back in the
 % text layer, so this stays a visual limitation of the no-hyphenation rule.
+
+% LaTeX never breaks a line of verbatim, so code wider than the page ran past its
+% edge and was cut, in print and in the text layer. Here a code line breaks at a
+% space and continues indented; the spaces that start a line or repeat never break,
+% so its own indentation stays. A longer token without spaces still overflows.
+% A tab is four spaces: LaTeX sets it as one, which flattened tab-indented code.
+\makeatletter
+\let\AccessiliaVerbatimFont\verbatim@font
+\def\verbatim@font{%
+  \AccessiliaVerbatimFont
+  \rightskip\z@\@plus 1fil\relax
+  \advance\leftskip 2em\relax
+  \parindent-2em\relax
+  \let\@xobeysp\AccessiliaCodeSpace
+  \let\@xobeytab\AccessiliaCodeTab}
+\def\AccessiliaCodeSpace{%
+  \ifvmode\leavevmode\penalty\@M
+  \else\ifnum\lastnodetype=11 \penalty\@M\else\penalty\z@\fi\fi
+  \ }
+\def\AccessiliaCodeTab{%
+  \AccessiliaCodeSpace\AccessiliaCodeSpace\AccessiliaCodeSpace\AccessiliaCodeSpace}
+\makeatother
 
 \usepackage{hyperref}
 \usepackage{bookmark}
@@ -289,8 +314,12 @@ $else$
 $endif$
 
 \begin{document}
+% With title-in-body (filters/repeated_title.lua), the first heading prints the title.
 $if(title)$
+$if(title-in-body)$
+$else$
 \maketitle
+$endif$
 $endif$
 
 $body$

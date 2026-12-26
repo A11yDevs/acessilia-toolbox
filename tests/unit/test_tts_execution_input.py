@@ -58,9 +58,15 @@ def synthesis_case(
         if request.url.path == "/version":
             return httpx.Response(200, json={"version": "1.2.0", "piper": "1.2.0"})
         if request.url.path == "/synthesize":
-            synthesized.extend(parse_qs(request.content.decode("utf-8"))["text"])
+            form = parse_qs(request.content.decode("utf-8"))
+            synthesized.extend(form["text"])
             return httpx.Response(
-                200, content=audio, headers={"content-type": "audio/mpeg"}
+                200,
+                content=audio,
+                headers={
+                    "content-type": "audio/mpeg",
+                    "X-Sentence-Silence-Seconds": form["sentence_silence"][0],
+                },
             )
         pytest.fail(f"unexpected Piper request: {request.url.path}")
 

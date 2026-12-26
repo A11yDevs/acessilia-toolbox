@@ -216,7 +216,8 @@ def test_build_smoke_checks_raw_text_and_list_numbering(server: Any, tmp_path: P
     pdf.write_bytes(response.content)
     result = subprocess.run(
         [sys.executable, str(SERVER_PATH.parent / "smoke_check.py"), str(pdf),
-         "--require-lists", "--require-double-struck"],
+         "--require-lists", "--require-double-struck", "--require-quotes",
+         f"--code={SERVER_PATH.parent / 'smoke.json'}"],
         capture_output=True, text=True, timeout=60,
     )
     assert result.returncode == 0, result.stdout + result.stderr

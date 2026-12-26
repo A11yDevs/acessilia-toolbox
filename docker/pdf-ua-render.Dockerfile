@@ -99,25 +99,34 @@ WORKDIR /app
 # PDF 1.7 ListNumbering values. Raw pdftotext must also have no split words
 # at line ends and no non-whitespace control characters, and the tables' captions
 # as written, without a number added by LaTeX, each in the Caption of its Table.
+# The default smoke has code blocks, two of them equal, and the page must show each as written: every
+# word, indentation, repeated spaces, tabs, blank lines and a line wider than the page.
+# Quotes and dashes must be as received, in code and in prose.
+# The table smoke's title is also its first heading, and the PDF prints it once.
+# title_check.py covers when a title is printed, in DOCX and PDF, and that the DOCX
+# template is still the default of this Pandoc plus one condition.
 COPY --chown=appuser:appuser docker/pdf-ua-render/smoke.json \
-    docker/pdf-ua-render/table-smoke.json docker/pdf-ua-render/smoke_check.py /tmp/
+    docker/pdf-ua-render/table-smoke.json docker/pdf-ua-render/smoke_check.py \
+    docker/pdf-ua-render/title_check.py /tmp/
 RUN luaotfload-tool --update && \
-    pandoc --from json --to pdf --standalone --syntax-highlighting=none \
+    pandoc --from json --to latex-smart --standalone --syntax-highlighting=none \
         --pdf-engine=lualatex --template=/app/templates/pdf_ua.tex \
         --lua-filter=/app/filters/formula_alt.lua \
+        --lua-filter=/app/filters/repeated_title.lua \
         -V lang=pt-BR -o /tmp/smoke.pdf /tmp/smoke.json && \
-    python /tmp/smoke_check.py /tmp/smoke.pdf --require-double-struck --require-lists && \
-    pandoc --from json --to pdf --standalone --syntax-highlighting=none \
+    python /tmp/smoke_check.py /tmp/smoke.pdf --require-double-struck --require-lists \
+        --require-quotes --code=/tmp/smoke.json && \
+    pandoc --from json --to latex-smart --standalone --syntax-highlighting=none \
         --pdf-engine=lualatex --template=/app/templates/pdf_ua.tex \
         --lua-filter=/app/filters/formula_alt.lua \
+        --lua-filter=/app/filters/repeated_title.lua \
         -V lang=pt-BR -o /tmp/smoke-table.pdf /tmp/table-smoke.json && \
-    python /tmp/smoke_check.py /tmp/smoke-table.pdf "--caption=Tabela 1 - Limites" \
+    python /tmp/smoke_check.py /tmp/smoke-table.pdf "--line=Ensaio de tabelas" \
+        "--caption=Tabela 1 - Limites" \
         "--caption=Tabela 2 - Valores de n" \
         "t igual a 2 mais h no cabeçalho" "x diferente de um na célula" "n na legenda" && \
-    printf '%s' '{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[{"t":"Para","c":[{"t":"Str","c":"ok"}]}]}' \
-        | pandoc --from json --to docx --standalone --sandbox --metadata lang=pt-BR \
-            -o /tmp/smoke.docx && \
-    rm /tmp/smoke.json /tmp/table-smoke.json /tmp/smoke_check.py /tmp/smoke.pdf /tmp/smoke-table.pdf /tmp/smoke.docx
+    python /tmp/title_check.py /app && \
+    rm /tmp/smoke.json /tmp/table-smoke.json /tmp/smoke_check.py /tmp/title_check.py /tmp/smoke.pdf /tmp/smoke-table.pdf
 
 EXPOSE 5007
 

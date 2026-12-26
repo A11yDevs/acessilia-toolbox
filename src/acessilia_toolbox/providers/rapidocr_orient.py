@@ -20,7 +20,11 @@ from acessilia_toolbox.core.errors import (
 from acessilia_toolbox.core.fingerprint import fingerprint_parameters
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
-from acessilia_toolbox.providers.http_support import format_http_error
+from acessilia_toolbox.providers.http_support import (
+    format_http_error,
+    note_answer,
+    note_if_never_connected,
+)
 
 LOG = logging.getLogger(__name__)
 
@@ -163,12 +167,15 @@ class RapidOcrOrientProvider:
 
         try:
             response = client.post(ORIENT_PATH, files=files, data=data)
+            note_answer(response, unavailable_is_final=True)
         except httpx.TimeoutException as exc:
+            note_if_never_connected(exc)
             raise ProviderTimeoutError(
                 f"RapidOCR orientation request timed out after {self.descriptor.timeout_seconds}s",
                 provider=self.descriptor.id,
             ) from exc
         except httpx.RequestError as exc:
+            note_if_never_connected(exc)
             raise ProviderUnavailableError(
                 f"RapidOCR orientation service is not reachable at {self.base_url}: {exc}",
                 provider=self.descriptor.id,

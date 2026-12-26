@@ -39,10 +39,19 @@ from acessilia_toolbox.core.errors import (
     ProviderUnavailableError,
 )
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
+from acessilia_toolbox.core.operations import note_work_lost, note_work_started
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
-from acessilia_toolbox.providers.http_support import format_http_error
+from acessilia_toolbox.providers.http_support import (
+    format_http_error,
+    note_answer,
+    note_if_never_connected,
+)
 from acessilia_toolbox.providers.mineru_document import MineruDocument
 
+#: mineru-api parses in a background task that outlives the request, and gives these only
+#: when the task is over (``409`` when it failed). Any other answer to a poll, and a server
+#: error to the submission, may come while the task runs.
+FINAL_STATUSES = frozenset({200, 409})
 PARSE_PATH = "/v1/file_parse"
 HEALTH_PATH = "/v1/health"
 
@@ -217,6 +226,9 @@ class MineruProvider:
                 params=query,
                 files={"files": (filename, payload, media_type)},
             )
+            # MinerU may parse in the background: a refused poll says nothing about it.
+            note_work_started()
+            accepted = response.status_code == 202
             deadline = perf_counter() + self.descriptor.timeout_seconds
             while response.status_code == 202:
                 task_id = response.json().get("task_id")
@@ -235,8 +247,15 @@ class MineruProvider:
                     f"/v1/tasks/{quote(task_id, safe='')}/result",
                     params={"response_format": "json"},
                 )
+            if response.status_code in FINAL_STATUSES or (
+                not accepted and response.status_code < 500
+            ):
+                note_answer(response)
+            else:
+                note_work_lost()
             response.raise_for_status()
         except httpx.TimeoutException as exc:
+            note_if_never_connected(exc)
             raise ProviderTimeoutError(
                 f"MinerU timed out after {self.descriptor.timeout_seconds}s",
                 provider=self.descriptor.id,
@@ -252,6 +271,7 @@ class MineruProvider:
                 status_code=exc.response.status_code,
             ) from exc
         except httpx.HTTPError as exc:
+            note_if_never_connected(exc)
             raise ProviderUnavailableError(
                 f"MinerU is unreachable at {self.base_url}",
                 provider=self.descriptor.id,

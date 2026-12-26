@@ -73,6 +73,12 @@ it builds a cell, and a formula in a table cell would otherwise get no
 default `/Alt`; a span without the class renders its content as before, and
 other writers (`document.export.docx`) ignore the span.
 
+### Quotes and dashes
+
+The text is printed as received. Pandoc writes with `latex-smart` and the fonts have no TeX
+ligatures, so `"a"`, `'b'`, a backtick, `<<` and `--` stay as they are, in code and in prose,
+and `“a”` and `–` stay typographic. With the ligatures, `"a"` became `”a”`.
+
 ### Math font
 
 Formulas are set with `unicode-math` in TeX Gyre DejaVu Math, the OpenType
@@ -91,6 +97,26 @@ one it has, so the text layer reads `≰` for `\nleqq`, not `≦` negated; the
 `/Alt` is unaffected. The symbols TeX Gyre DejaVu Math has no glyph for
 (`\bigstar`, `\subseteqq`, `\pitchfork`, …) fall back to STIX Two Math
 instead of rendering as nothing.
+
+### Title
+
+The title of a document often comes from its first heading, and a reader would hear it
+twice. `filters/repeated_title.lua` compares them, and leaves out the title above the body
+only when all of this holds:
+
+- the first thing the body prints is a heading, and no metadata is printed between it and the
+  title (subtitle, author, date, abstract and the like);
+- both are plain text: a formula, a note, a link, a subscript or any formatting keeps the
+  title, since its text alone does not carry its meaning;
+- the texts are equal, but for letter case and for the number and kind of spaces, no-break
+  spaces included. An accented letter written as one character and as two counts as a
+  difference.
+
+In doubt the title is printed: twice is better than lost. The heading always stays, for
+navigation by headings, and the title stays in the PDF's metadata. `document.export.docx`
+does the same, with `templates/docx.openxml`, Pandoc's own template with that condition.
+`title_check.py` checks these cases in the image build, and that the template still matches
+the installed Pandoc.
 
 ### Heading numbers
 
@@ -131,6 +157,13 @@ and looks for each caption's text in the `Caption` of its table.
 | `\g__tbl_struct_table_tl`, `g__tag_struct_kids_…_seq` | latex-lab, tagpdf | The children of the table's element |
 | `\MathCollectTrue`, `\l__math_content_template_tl` | latex-lab | A formula's element and alternate text |
 
+### Long code lines
+
+A code line wider than the page breaks at a space and continues on the next line, indented
+by 2 em; its own indentation, repeated spaces and blank lines stay. A tab is set as four
+spaces, whatever its column. LaTeX would let it run past the page
+edge, where it is cut. A single token wider than the page, a long URL for one, still is.
+
 ## Response
 
 The PDF is never inlined. The executor stores it in the artifact store and the
@@ -156,9 +189,10 @@ bytes, so a consumer that already holds that id can skip the download.
 ## Cache
 
 The capability is cacheable. The key covers the AST, `lang` and everything the
-sidecar reports on `/version`: Pandoc, engine, LaTeX kernel, the template
-digest and the formula alt filter digest. Rendering the same document again returns the stored PDF without running
-LaTeX; upgrading any component produces a new key. Valkey holds only the small
+sidecar reports on `/version` that shapes a PDF: its own version, Pandoc, engine, LaTeX
+kernel, and the digests of the template and of the two filters. A sidecar before 1.2.0
+does not report the title filter. Rendering the same document again
+returns the stored PDF without running LaTeX; upgrading any component produces a new key. Valkey holds only the small
 JSON result, never the PDF.
 
 A cache hit is served only while the stored PDF still exists. If the object was

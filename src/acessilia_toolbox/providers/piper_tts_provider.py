@@ -28,7 +28,11 @@ from acessilia_toolbox.core.errors import (
 from acessilia_toolbox.core.fingerprint import fingerprint_bytes
 from acessilia_toolbox.core.normalization.extraction import BinaryOutput, ExtractionResult
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
-from acessilia_toolbox.providers.http_support import format_http_error
+from acessilia_toolbox.providers.http_support import (
+    format_http_error,
+    note_answer,
+    note_if_never_connected,
+)
 
 LOG = logging.getLogger(__name__)
 
@@ -42,6 +46,10 @@ DEFAULT_AUDIO_FORMAT = "mp3"
 #: ``format`` parameter -> media type the sidecar must answer with.
 AUDIO_FORMATS: dict[str, str] = {"mp3": "audio/mpeg", "wav": "audio/wav"}
 DURATION_HEADER = "X-Audio-Duration-Seconds"
+#: Seconds of silence between sentences, titles and lines, and the longest accepted.
+DEFAULT_SENTENCE_SILENCE = 0.35
+MAX_SENTENCE_SILENCE = 10.0
+SENTENCE_SILENCE_HEADER = "X-Sentence-Silence-Seconds"
 
 
 def _compute_wav_duration(payload: bytes) -> float | None:
@@ -64,6 +72,33 @@ def _header_duration(response: httpx.Response) -> float | None:
     except ValueError:
         return None
     return seconds if math.isfinite(seconds) and seconds >= 0 else None
+
+
+def _sentence_silence(value: Any) -> float:
+    """The silence as a number: ``"0.5"`` and ``0.5`` are the same effective option.
+
+    Their cache keys still differ, because the key also has the parameters as sent.
+    """
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError, OverflowError):
+        seconds = math.nan
+    if isinstance(value, bool) or not 0 <= seconds <= MAX_SENTENCE_SILENCE:
+        raise InvalidInputError(
+            f"sentence_silence must be from 0 to {MAX_SENTENCE_SILENCE:g} seconds, "
+            f"got {value!r}",
+            capability="audio.synthesize",
+        )
+    return seconds
+
+
+def _lines_as_sentences(text: str) -> str:
+    """Put a blank line after each line, where Piper ends a sentence.
+
+    Piper reads a single line break as a space, so a line without a final stop, such
+    as a title or a line of code, would run into the next one.
+    """
+    return "\n\n".join(line for line in text.splitlines() if line.strip())
 
 
 def _canonical_piper_components(raw: Mapping[str, str]) -> dict[str, str]:
@@ -129,6 +164,14 @@ class PiperTtsProvider:
         for opt_key in ("speaker_id", "length_scale", "noise_scale", "noise_w"):
             if opt_key in params and params[opt_key] is not None:
                 options[opt_key] = params[opt_key]
+        # Always present: the pause is part of the cache key, so audio stored with
+        # another one is not reused.
+        silence = params.get("sentence_silence")
+        if silence is None:
+            silence = config.get("default_sentence_silence")
+        options["sentence_silence"] = _sentence_silence(
+            DEFAULT_SENTENCE_SILENCE if silence is None else silence
+        )
         return options
 
     def execute(
@@ -171,10 +214,15 @@ class PiperTtsProvider:
                 "text payload contains no content to synthesize", capability=capability_id
             )
 
+        # In Markdown a single line break continues the paragraph.
+        if media_type == "text/plain":
+            clean_text = _lines_as_sentences(clean_text)
+
         form_data: dict[str, Any] = {
             "text": clean_text,
             "voice": voice,
             "format": audio_format,
+            "sentence_silence": str(options["sentence_silence"]),
         }
         for opt_key in ("speaker_id", "length_scale", "noise_scale", "noise_w"):
             if opt_key in options:
@@ -240,11 +288,14 @@ class PiperTtsProvider:
     ) -> tuple[bytes, float | None, dict[str, str] | None]:
         try:
             response = client.post(SYNTHESIZE_PATH, data=data)
+            note_answer(response, unavailable_is_final=True)
         except httpx.TimeoutException as exc:
+            note_if_never_connected(exc)
             raise ProviderTimeoutError(
                 f"piper-tts synthesis timed out: {exc}", provider=self.descriptor.id
             ) from exc
         except httpx.RequestError as exc:
+            note_if_never_connected(exc)
             raise ProviderUnavailableError(
                 f"piper-tts sidecar unreachable: {exc}", provider=self.descriptor.id
             ) from exc
@@ -257,6 +308,11 @@ class PiperTtsProvider:
         if response.status_code == 404:
             raise InvalidInputError(
                 format_http_error(self.descriptor.id, response, action="model or voice not found"),
+                capability="audio.synthesize",
+            )
+        if response.status_code == 413:
+            raise InvalidInputError(
+                format_http_error(self.descriptor.id, response, action="refused the audio"),
                 capability="audio.synthesize",
             )
         if response.status_code == 503:
@@ -281,6 +337,11 @@ class PiperTtsProvider:
                 provider=self.descriptor.id,
             )
 
+        # The same holds for the pause: the sidecar repeats the one it applied.
+        self._check_sentence_silence(
+            float(data["sentence_silence"]), response.headers.get(SENTENCE_SILENCE_HEADER)
+        )
+
         piper_v = (response.headers.get("X-Piper-Version") or "").strip()
         piper_eng = (response.headers.get("X-Piper-Engine") or "").strip()
         synthesis_versions: dict[str, str] | None = None
@@ -296,6 +357,28 @@ class PiperTtsProvider:
             else _header_duration(response)
         )
         return response.content, duration, synthesis_versions
+
+    def _check_sentence_silence(self, requested: float, reported: str | None) -> None:
+        """Refuse audio whose pause is not the requested one, before it is stored.
+
+        A sidecar older than the parameter reports nothing and adds no silence, so its
+        answer is right only for a request without silence.
+        """
+        if reported is None:
+            if requested == 0:
+                return
+            problem = "ignored sentence_silence"
+        else:
+            try:
+                applied = float(reported)
+            except ValueError:
+                applied = math.nan
+            if applied == requested:
+                return
+            problem = f"reported sentence_silence {reported!r}, expected {requested}"
+        raise ProviderExecutionError(
+            f"piper-tts {problem}; update the piper-tts sidecar", provider=self.descriptor.id
+        )
 
     def _fetch_server_versions(self, client: httpx.Client) -> dict[str, str] | None:
         """Query /version directly without reusing stale cached metadata."""

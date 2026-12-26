@@ -6,13 +6,14 @@ Produces WAV or MP3 audio for consumption by the Acessilia Toolbox.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import logging
 import os
 import threading
 import urllib.request
 import wave
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -31,12 +32,33 @@ except Exception:
 MODELS_DIR = Path(os.getenv("PIPER_MODELS_DIR", "/models"))
 DEFAULT_VOICE = os.getenv("PIPER_DEFAULT_VOICE", "pt_BR-faber-medium")
 
+#: Off by default: a voice fetched at run time is not in the image, so its digest does not
+#: cover it, and the request depends on another site.
+DOWNLOAD_VOICES = os.getenv("PIPER_DOWNLOAD_VOICES", "false").strip().lower() == "true"
+
 #: Constant bit rate of the MP3: mono speech at the 16-22 kHz of the Piper voices.
 MP3_BIT_RATE_KBPS = 64
+
+#: Longest silence between sentences a request may ask for.
+MAX_SENTENCE_SILENCE_SECONDS = 10.0
+
+#: Budget of one answer, speech and silence together: it is held in memory, and the engine
+#: speaks one document at a time. Four hours is about 200,000 characters, more than the
+#: Toolbox's 300-second timeout allows on 4 cores.
+MAX_AUDIO_SECONDS = float(os.getenv("PIPER_MAX_AUDIO_SECONDS") or 4 * 3600)
+#: A WAV file cannot state a size of 4 GiB or more, whatever the configuration says.
+MAX_AUDIO_BYTES = min(int(os.getenv("PIPER_MAX_AUDIO_BYTES") or 256 * 1024**2), 2**32 - 1024)
+if not (MAX_AUDIO_SECONDS > 0 and MAX_AUDIO_BYTES > 0):
+    raise ValueError("PIPER_MAX_AUDIO_SECONDS and PIPER_MAX_AUDIO_BYTES must be positive")
 
 _loaded_voices: dict[str, Any] = {}
 _model_lock = threading.Lock()
 _inference_lock = threading.Lock()
+
+#: SHA-256 of the default voice's model and of its configuration, set once it has spoken;
+#: until then /health fails.
+_default_voice_digests: dict[str, str] = {}
+_default_voice_error = "the default voice was not loaded yet"
 
 # Mapping of known popular voices to their Hugging Face paths for on-demand downloading
 _KNOWN_VOICES: dict[str, str] = {
@@ -47,8 +69,8 @@ _KNOWN_VOICES: dict[str, str] = {
 
 
 def _download_model_if_missing(voice_name: str, onnx_path: Path, json_path: Path) -> None:
-    """Download known model files on demand if missing from MODELS_DIR."""
-    if onnx_path.is_file() and json_path.is_file():
+    """Download known model files on demand, when that is allowed, if they are missing."""
+    if not DOWNLOAD_VOICES or (onnx_path.is_file() and json_path.is_file()):
         return
 
     rel_path = _KNOWN_VOICES.get(voice_name)
@@ -117,20 +139,55 @@ def _get_voice(voice_name: str) -> Any:
             ) from exc
 
 
-def _encode_wav(chunks: Iterator[Any], sample_rate: int) -> bytes:
-    """Write the synthesized chunks as one PCM WAV file."""
+class AudioTooLongError(Exception):
+    """The audio of the request does not fit the budget of one answer."""
+
+
+def _within_budget(
+    sentences: Iterable[bytes], sample_rate: int, output_bytes_per_second: float
+) -> Iterator[bytes]:
+    """Pass the PCM on, and stop before the piece that would exceed the budget."""
+    limit = min(MAX_AUDIO_SECONDS, MAX_AUDIO_BYTES / output_bytes_per_second)
+    seconds = 0.0
+    for pcm in sentences:
+        seconds += len(pcm) / (2 * sample_rate)
+        if seconds > limit:
+            raise AudioTooLongError(
+                f"the audio would be longer than the {limit:.0f} seconds this service "
+                "accepts in this format; shorten the text or sentence_silence"
+            )
+        yield pcm
+
+
+def _spoken_pcm(
+    chunks: Iterable[Any], sample_rate: int, sentence_silence: float = 0.0
+) -> Iterator[bytes]:
+    """The 16-bit PCM of each sentence, with ``sentence_silence`` seconds between two.
+
+    ``PiperVoice.synthesize`` gives one chunk per sentence and adds no silence.
+    """
+    # Whole samples: half a 16-bit sample would turn the rest into noise.
+    silence = bytes(2 * int(sample_rate * sentence_silence))
+    for index, chunk in enumerate(chunks):
+        if index and silence:
+            yield silence
+        yield chunk.audio_int16_bytes
+
+
+def _encode_wav(sentences: Iterable[bytes], sample_rate: int) -> bytes:
+    """Write the PCM of the sentences as one WAV file."""
     wav_io = io.BytesIO()
     with wave.open(wav_io, "wb") as wav_file:
         wav_file.setframerate(sample_rate)
         wav_file.setsampwidth(2)
         wav_file.setnchannels(1)
-        for chunk in chunks:
-            wav_file.writeframes(chunk.audio_int16_bytes)
+        for pcm in sentences:
+            wav_file.writeframes(pcm)
     return wav_io.getvalue()
 
 
-def _encode_mp3(chunks: Iterator[Any], sample_rate: int) -> tuple[bytes, float]:
-    """Encode the synthesized chunks as one MP3 stream; returns it and its seconds.
+def _encode_mp3(sentences: Iterable[bytes], sample_rate: int) -> tuple[bytes, float]:
+    """Encode the PCM of the sentences as one MP3 stream; returns it and its seconds.
 
     Each sentence is encoded as it is spoken, so a long document never holds its
     PCM audio in memory, and a single encoder leaves no gap between sentences.
@@ -144,18 +201,56 @@ def _encode_mp3(chunks: Iterator[Any], sample_rate: int) -> tuple[bytes, float]:
     encoder.silence()
     encoded = bytearray()
     pcm_bytes = 0
-    for chunk in chunks:
-        pcm = chunk.audio_int16_bytes
+    for pcm in sentences:
         pcm_bytes += len(pcm)
         encoded += encoder.encode(pcm)
     encoded += encoder.flush()
     return bytes(encoded), pcm_bytes / (2 * sample_rate)
 
 
+def _sha256(path: Path) -> str:
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def _check_default_voice() -> None:
+    """Load the default voice and speak one word with it, the way a request does."""
+    global _default_voice_error
+    _default_voice_digests.clear()
+    try:
+        voice = _get_voice(DEFAULT_VOICE)
+        with _inference_lock:
+            sample_rate = voice.config.sample_rate
+            audio, seconds = _encode_mp3(
+                _spoken_pcm(voice.synthesize("Pronto."), sample_rate), sample_rate
+            )
+        if seconds <= 0:
+            raise RuntimeError("the default voice produced no audio")
+        # At a constant bit rate the size follows from the time; a frame starts with 11 set bits.
+        expected = seconds * MP3_BIT_RATE_KBPS * 1000 / 8
+        if len(audio) < expected or audio[0] != 0xFF or audio[1] & 0xE0 != 0xE0:
+            raise RuntimeError(
+                f"the encoder gave no valid MP3: {len(audio)} bytes for {seconds:.2f} s"
+            )
+        _default_voice_digests.update(
+            default_voice_sha256=_sha256(MODELS_DIR / f"{DEFAULT_VOICE}.onnx"),
+            default_voice_config_sha256=_sha256(MODELS_DIR / f"{DEFAULT_VOICE}.onnx.json"),
+        )
+    except HTTPException as exc:
+        _default_voice_error = str(exc.detail)
+    except Exception as exc:
+        _default_voice_error = f"{type(exc).__name__}: {exc}"
+    if not _default_voice_digests:
+        LOG.error("Default voice '%s' is not usable: %s", DEFAULT_VOICE, _default_voice_error)
+    else:
+        LOG.info("Default voice '%s' ready: %s", DEFAULT_VOICE, _default_voice_digests)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     LOG.info("Starting Piper TTS sidecar (models dir: %s)...", MODELS_DIR)
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    _check_default_voice()
     yield
     with _model_lock:
         _loaded_voices.clear()
@@ -166,6 +261,9 @@ app = FastAPI(title="piper-tts", lifespan=lifespan)
 
 @app.get("/health")
 def health():
+    """Healthy only after the default voice spoke in this process."""
+    if not _default_voice_digests:
+        raise HTTPException(status_code=503, detail=_default_voice_error)
     return {"status": "ok", "version": "1.2.0", "models_dir": str(MODELS_DIR)}
 
 
@@ -176,6 +274,7 @@ def version():
         "piper": PIPER_VERSION,
         "engine": "piper-onnx",
         "default_voice": DEFAULT_VOICE,
+        **_default_voice_digests,
     }
 
 
@@ -187,6 +286,7 @@ def synthesize(
     length_scale: Annotated[float | None, Form()] = None,
     noise_scale: Annotated[float | None, Form()] = None,
     noise_w: Annotated[float | None, Form()] = None,
+    sentence_silence: Annotated[float, Form(ge=0, le=MAX_SENTENCE_SILENCE_SECONDS)] = 0.0,
     format: Annotated[Literal["wav", "mp3"], Form()] = "wav",
 ):
     clean_text = text.strip()
@@ -215,16 +315,29 @@ def synthesize(
                 exc,
             )
 
-    headers = {"X-Piper-Version": PIPER_VERSION, "X-Piper-Engine": "piper-onnx"}
+    headers = {
+        "X-Piper-Version": PIPER_VERSION,
+        "X-Piper-Engine": "piper-onnx",
+        # The caller compares it with what it asked for, so it must not be rounded.
+        "X-Sentence-Silence-Seconds": str(sentence_silence),
+    }
     sample_rate = piper_voice.config.sample_rate
     try:
         with _inference_lock:
-            chunks = piper_voice.synthesize(clean_text, syn_config=syn_config)
+            sentences = _spoken_pcm(
+                piper_voice.synthesize(clean_text, syn_config=syn_config),
+                sample_rate,
+                sentence_silence,
+            )
+            output_rate = MP3_BIT_RATE_KBPS * 1000 / 8 if format == "mp3" else 2 * sample_rate
+            sentences = _within_budget(sentences, sample_rate, output_rate)
             if format == "mp3":
-                audio, seconds = _encode_mp3(chunks, sample_rate)
+                audio, seconds = _encode_mp3(sentences, sample_rate)
                 headers["X-Audio-Duration-Seconds"] = f"{seconds:.3f}"
             else:
-                audio = _encode_wav(chunks, sample_rate)
+                audio = _encode_wav(sentences, sample_rate)
+    except AudioTooLongError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except Exception as exc:
         LOG.exception("Synthesis error: %s", exc)
         raise HTTPException(status_code=500, detail=f"Synthesis failed: {exc}") from exc

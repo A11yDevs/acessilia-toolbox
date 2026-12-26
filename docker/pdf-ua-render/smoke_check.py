@@ -34,21 +34,39 @@ that LaTeX added to it. In the structure tree, read by Poppler, TEXT must be in 
 only Caption of its Table, which is the first child and comes before the header row.
 veraPDF does not report a caption tagged as a header cell.
 
+With ``--require-quotes`` (the default smoke), the raw text must have the smoke's line of
+quotes and dashes as received, not as TeX ligatures.
+
+With ``--code=JSON`` (the default smoke), each code block of that Pandoc AST must be on
+the page as written, read from the position of its words: every word, the indentation, the
+repeated spaces, a tab as four spaces and the blank lines. Only a line wider than the page
+may break, at a single space. Each block must fit on one page.
+
+With ``--line=TEXT`` (table-smoke.json), the raw text must have TEXT as a whole line, once:
+its title is also its first heading, and only the heading is printed.
+
 Usage: ``smoke_check.py PDF [--require-double-struck] [--require-lists] [--caption=TEXT ...]
-[EXPECTED_ALT ...]``.
+[--require-quotes] [--code=JSON] [--line=TEXT ...] [EXPECTED_ALT ...]``.
 """
 
+import html
+import json
 import re
 import subprocess
 import sys
 import zlib
 from contextlib import suppress
+from itertools import pairwise
 from pathlib import Path
 
 EXPECTED = "conjunto dos h reais com h maior ou igual a menos 2 e h diferente de 0"
 MATH_FONT = b"TeXGyreDejaVuMath"
 NOT_EQUAL, COMBINING_NOT = "\u2260", "\u0338"
 DOUBLE_STRUCK_R = "\u211d"
+#: The line of the default smoke that TeX ligatures would change.
+QUOTES = "reto \"a\" 'b' `c` <<d>> ,,e -- f; curvo \u201cg\u201d \u2018h\u2019 \u2013 i"
+#: What the template sets for a tab in code.
+TAB_SPACES = 4
 #: ListNumbering values of PDF 1.7 (ISO 32000-1, 14.8.5.5), the base of PDF/UA-1.
 #: Ordered, Unordered and Description exist only in PDF 2.0.
 PDF17_LIST_NUMBERING = frozenset(
@@ -241,14 +259,105 @@ def text_extraction_errors(text: str) -> list[str]:
     return errors
 
 
-def caption_errors(text: str, captions: list[str]) -> list[str]:
-    """Each caption that is not exactly one whole line of the raw text."""
+def line_errors(text: str, wanted: list[str]) -> list[str]:
+    """Each wanted text that is not exactly one whole line of the raw text."""
     lines = [line.strip() for line in text.splitlines()]
     return [
-        f"table caption is not exactly one line of its own: {c!r}"
-        for c in captions
-        if lines.count(c) != 1
+        f"not exactly one line of its own: {each!r}"
+        for each in wanted
+        if lines.count(each) != 1
     ]
+
+
+def page_words(path: Path) -> list[tuple[str, float, float, float]]:
+    """Each word of the PDF, with its left, right and top positions, row by row.
+
+    Poppler takes code with wide gaps for columns and orders it by column, so the order
+    comes from the positions."""
+    result = subprocess.run(
+        ["pdftotext", "-bbox", "-enc", "UTF-8", str(path), "-"],
+        check=True, capture_output=True, timeout=60,
+    )
+    words = []
+    for page in result.stdout.decode("utf-8").split("<page ")[1:]:
+        found = re.findall(
+            r'<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="[\d.]+">(.*?)</word>',
+            page,
+        )
+        words += sorted(
+            ((html.unescape(text), float(left), float(right), float(top))
+             for left, top, right, text in found),
+            key=lambda word: (word[3], word[1]),
+        )
+    return words
+
+
+def code_errors(words: list[tuple[str, float, float, float]], codes: list[str]) -> list[str]:
+    """Where the page does not show the code blocks, each after the one before it.
+
+    Columns count from the text's margin, so something in the document must start there."""
+    margin = min((left for _, left, _, _ in words), default=0.0)
+    errors = []
+    start = 0
+    for code in codes:
+        found, start = _code_block_errors(words, start, margin, code)
+        errors += found
+    return errors
+
+
+def _code_block_errors(
+    words: list[tuple[str, float, float, float]], after: int, margin: float, code: str
+) -> tuple[list[str], int]:
+    """The errors of the first block from word ``after`` on, and the word that follows it."""
+    lines = code.replace("\t", " " * TAB_SPACES).split("\n")
+    expected = [
+        (match.group(), number, match.start())
+        for number, line in enumerate(lines)
+        for match in re.finditer(r"\S+", line)
+    ]
+    texts = [text for text, _, _ in expected]
+    found = [word[0] for word in words]
+    start = next(
+        (at for at in range(after, len(found)) if found[at : at + len(texts)] == texts), None
+    )
+    if start is None:
+        return [f"code words missing, changed or cut: {code!r}"], after
+    block = words[start : start + len(texts)]
+    _, left, right, top = block[0]
+    width = (right - left) / len(texts[0])
+    tops = [word[3] for word in block]
+    leading = min((b - a for a, b in pairwise(tops) if b - a > 1), default=1.0)
+    errors = []
+    wraps = 0
+    # The columns that the current row is shifted by: zero until a line breaks.
+    shift = 0
+    row = 0
+    for index, ((text, number, column), (_, left, _, y)) in enumerate(
+        zip(expected, block, strict=True)
+    ):
+        at_column = round((left - margin) / width)
+        at_row = round((y - top) / leading)
+        if index and expected[index - 1][1] == number and at_row == row + 1:
+            before = expected[index - 1]
+            if column - before[2] - len(before[0]) != 1:
+                errors.append(f"code line {number + 1} breaks at repeated spaces: {text!r}")
+            wraps += 1
+            shift = column - at_column
+        elif not index or expected[index - 1][1] != number:
+            shift = 0
+        row = at_row
+        if at_row != number + wraps:
+            errors.append(f"code line {number + 1} is on row {at_row + 1}: {text!r}")
+        if at_column + shift != column:
+            errors.append(
+                f"code line {number + 1}: {text!r} at column {at_column + shift}, not {column}"
+            )
+    return errors, start + len(texts)
+
+
+def code_blocks(ast: str) -> list[str]:
+    """The text of each top-level code block of a Pandoc JSON AST."""
+    return [block["c"][1] for block in json.loads(ast)["blocks"] if block["t"] == "CodeBlock"]
 
 
 def structure_tables(outline: str) -> list[list[tuple[str, str, set[str]]]]:
@@ -303,19 +412,22 @@ def structure_outline(path: Path) -> str:
     return result.stdout.decode("utf-8", errors="replace")
 
 
-def raw_text_errors(path: Path, captions: list[str] | None = None) -> list[str]:
+def raw_text_errors(path: Path, wanted: list[str] | None = None) -> list[str]:
     """Fail closed if the raw extractor is absent, fails or emits invalid UTF-8."""
     result = subprocess.run(
         ["pdftotext", "-raw", "-enc", "UTF-8", str(path), "-"],
         check=True, capture_output=True, timeout=60,
     )
     text = result.stdout.decode("utf-8")
-    return text_extraction_errors(text) + caption_errors(text, captions or [])
+    return text_extraction_errors(text) + line_errors(text, wanted or [])
 
 
 REQUIRE_DOUBLE_STRUCK = "--require-double-struck"
 REQUIRE_LISTS = "--require-lists"
 CAPTION = "--caption="
+CODE = "--code="
+LINE = "--line="
+REQUIRE_QUOTES = "--require-quotes"
 
 
 if __name__ == "__main__":
@@ -323,10 +435,14 @@ if __name__ == "__main__":
     options = sys.argv[2:]
     require_double_struck = REQUIRE_DOUBLE_STRUCK in options
     require_lists = REQUIRE_LISTS in options
+    printed = [QUOTES] if REQUIRE_QUOTES in options else []
+    printed += [arg.removeprefix(LINE) for arg in options if arg.startswith(LINE)]
+    code_files = [arg.removeprefix(CODE) for arg in options if arg.startswith(CODE)]
     captions = [arg.removeprefix(CAPTION) for arg in options if arg.startswith(CAPTION)]
     expected_alts = [
         arg for arg in options
-        if arg not in (REQUIRE_DOUBLE_STRUCK, REQUIRE_LISTS) and not arg.startswith(CAPTION)
+        if arg not in (REQUIRE_DOUBLE_STRUCK, REQUIRE_LISTS, REQUIRE_QUOTES)
+        and not arg.startswith((CAPTION, CODE, LINE))
     ]
     texts = formula_alternate_texts(pdf)
     for expected in expected_alts or [EXPECTED]:
@@ -347,7 +463,12 @@ if __name__ == "__main__":
     errors = list_numbering_errors(
         list_numbering_values(pdf), require_lists=require_lists
     )
-    errors.extend(raw_text_errors(Path(sys.argv[1]), captions))
+    errors.extend(raw_text_errors(Path(sys.argv[1]), [*captions, *printed]))
+    for code_file in code_files:
+        blocks = code_blocks(Path(code_file).read_text(encoding="utf-8"))
+        if not blocks:
+            errors.append(f"no code block in {code_file}")
+        errors.extend(code_errors(page_words(Path(sys.argv[1])), blocks))
     if captions:
         errors.extend(caption_structure_errors(structure_outline(Path(sys.argv[1])), captions))
     if errors:

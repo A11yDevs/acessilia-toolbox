@@ -23,7 +23,11 @@ from acessilia_toolbox.core.errors import (
 )
 from acessilia_toolbox.core.normalization.extraction import ExtractionResult
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderHealth
-from acessilia_toolbox.providers.http_support import format_http_error
+from acessilia_toolbox.providers.http_support import (
+    format_http_error,
+    note_answer,
+    note_if_never_connected,
+)
 from acessilia_toolbox.providers.pure_chem import normalize_mhchem
 
 CONVERT_PATH = "/v1/convert/file"
@@ -74,10 +78,12 @@ class DoclingChemProvider:
                         "prompt": prompt,
                     },
                 )
+                note_answer(response)
                 response.raise_for_status()
                 body = response.json()
                 versions = self._server_versions(client)
         except httpx.TimeoutException as exc:
+            note_if_never_connected(exc)
             raise ProviderTimeoutError(
                 f"docling-serve timed out after "
                 f"{self.descriptor.timeout_seconds}s",
@@ -90,6 +96,7 @@ class DoclingChemProvider:
                 status_code=exc.response.status_code,
             ) from exc
         except httpx.HTTPError as exc:
+            note_if_never_connected(exc)
             raise ProviderUnavailableError(
                 f"docling-serve unreachable at {self.base_url}",
                 provider=self.descriptor.id,
