@@ -92,6 +92,9 @@ class Sidecar:
         return httpx.Response(200, content=MAGIC[kind] + ast)
 
 
+MARKERS = {f"[{end}{word}]" for word in ("imagem", "tabela", "fórmula") for end in ("", "/")}
+
+
 def refusal(detail: str, status: int = 422) -> httpx.Response:
     return httpx.Response(status, json={"detail": f"pandoc failed: {detail}"})
 
@@ -247,18 +250,34 @@ def test_the_renderer_receives_each_object_between_its_markers(
     value = request_for(
         output_format, formulas=2, recovery=RECOVER if refused else {"policy": "none"}
     )
+    value["document"]["sections"][0]["blocks"] += [
+        {"id": "i", "type": "image", "alt_text": "Gato"},
+        {"id": "t", "type": "table", "table_ast": {"body": [{"cells": [{"text": "chuva"}]}]}},
+    ]
+    plain = json.loads(json.dumps(value))
+    run(executor(store), plain)
+    unmarked = json.loads(sidecar.renders[-1])["blocks"]
     value["authorization"]["options"]["object_markers"] = {
         "image": "imagem", "table": "tabela", "math": "fórmula"
     }
 
     document = run(executor(store), value).document
 
-    words = [
-        block["c"][0]["c"]
-        for block in json.loads(sidecar.renders[0])["blocks"]
-        if block["t"] == "Para" and block["c"][0]["t"] == "Str"
+    # The file delivered, after the recovery: the same blocks, each one between its markers.
+    blocks = json.loads(sidecar.renders[-1])["blocks"]
+    markers = [
+        (place, block["c"][0]["c"])
+        for place, block in enumerate(blocks)
+        if block["t"] == "Para" and str(block["c"][0].get("c")) in MARKERS
     ]
-    assert [word for word in words if "fórmula" in word] == ["[fórmula]", "[/fórmula]"] * 2
+    assert [word for _, word in markers] == [
+        *["[fórmula]", "[/fórmula]"] * 2, "[imagem]", "[/imagem]", "[tabela]", "[/tabela]",
+    ]
+    for (start, _), (end, _) in zip(markers[::2], markers[1::2], strict=True):
+        assert end > start + 1
+    places = {place for place, _ in markers}
+    assert [block for place, block in enumerate(blocks) if place not in places] == unmarked
+    assert math_of(blocks) == math_of(unmarked)
     receipt = json.loads(store.get(document["receipt"]["artifact_id"]))
     steps = [step["algorithm"].split("@")[0].split(".")[-1] for step in receipt["transformations"]]
     assert steps == [
