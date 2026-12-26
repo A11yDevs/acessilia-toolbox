@@ -83,6 +83,9 @@ number and wants one must write it in the caption. In the structure tree the cap
 a `Caption` element of its table; it was tagged as a column header
 ([pdf-ua-export.md](pdf-ua-export.md#table-captions)).
 
+**Quotes in PDF/UA, versions 1 and 2.** Straight quotes, backticks and `<<` are printed as
+received. They became typographic characters, so code copied from the PDF did not run.
+
 ## Code listings read by Docling keep their lines
 
 `document.structure.extract` with Docling returned each code listing as one line. For a PDF
