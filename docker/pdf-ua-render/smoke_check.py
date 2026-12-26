@@ -28,7 +28,14 @@ The raw Poppler extraction must have no hyphenated word at a line end and no
 non-whitespace C0 control characters. Requires ``pdftotext``; extraction errors
 fail the build rather than skipping the guard.
 
-Usage: ``smoke_check.py PDF [--require-double-struck] [--require-lists] [EXPECTED_ALT ...]``.
+With ``--caption=TEXT``, once for each captioned table (table-smoke.json), the raw
+text must have TEXT as a whole line, once: the caption is printed, without a number
+that LaTeX added to it. In the structure tree, read by Poppler, TEXT must be in the
+only Caption of its Table, which is the first child and comes before the header row.
+veraPDF does not report a caption tagged as a header cell.
+
+Usage: ``smoke_check.py PDF [--require-double-struck] [--require-lists] [--caption=TEXT ...]
+[EXPECTED_ALT ...]``.
 """
 
 import re
@@ -234,17 +241,81 @@ def text_extraction_errors(text: str) -> list[str]:
     return errors
 
 
-def raw_text_errors(path: Path) -> list[str]:
+def caption_errors(text: str, captions: list[str]) -> list[str]:
+    """Each caption that is not exactly one whole line of the raw text."""
+    lines = [line.strip() for line in text.splitlines()]
+    return [
+        f"table caption is not exactly one line of its own: {c!r}"
+        for c in captions
+        if lines.count(c) != 1
+    ]
+
+
+def structure_tables(outline: str) -> list[list[tuple[str, str, set[str]]]]:
+    """The tables in ``pdfinfo -struct-text``: for each child, its type, its text and the
+    types of its own children. Poppler indents each element under its parent."""
+    tables: list[list[tuple[str, str, set[str]]]] = []
+    table: int | None = None
+    child = 0
+    for line in outline.splitlines():
+        depth = len(line) - len(line.lstrip())
+        text = line.strip()
+        element = re.match(r"([A-Z]\w*)\b", text)
+        if table is not None and element and depth <= table:
+            table = None
+        if table is None:
+            if element and element.group(1) == "Table":
+                table, child = depth, 0
+                tables.append([])
+        elif element:
+            child = child or depth
+            if depth == child:
+                tables[-1].append((element.group(1), "", set()))
+            elif depth == child + (child - table):
+                tables[-1][-1][2].add(element.group(1))
+        elif text.startswith('"') and tables[-1]:
+            kind, before, kinds = tables[-1][-1]
+            tables[-1][-1] = (kind, before + text[1:].removesuffix('"'), kinds)
+    return tables
+
+
+def caption_structure_errors(outline: str, captions: list[str]) -> list[str]:
+    """The captioned tables must be the expected ones, in order, each with one Caption that
+    is its first child, holds the caption's text and is followed by a row of header cells."""
+    tables = [t for t in structure_tables(outline) if any(kind == "Caption" for kind, *_ in t)]
+    found = [
+        " ".join(text.split()) for table in tables for kind, text, _ in table if kind == "Caption"
+    ]
+    if found != captions:
+        return [f"text of the Caption elements: {found}, not {captions}"]
+    return [
+        f"not a Caption followed by a header row: {caption!r}"
+        for caption, table in zip(captions, tables, strict=True)
+        if [kind for kind, *_ in table[:2]] != ["Caption", "TR"] or table[1][2] != {"TH"}
+    ]
+
+
+def structure_outline(path: Path) -> str:
+    """The structure tree with its text, as Poppler reads it."""
+    result = subprocess.run(
+        ["pdfinfo", "-struct-text", str(path)], check=True, capture_output=True, timeout=60
+    )
+    return result.stdout.decode("utf-8", errors="replace")
+
+
+def raw_text_errors(path: Path, captions: list[str] | None = None) -> list[str]:
     """Fail closed if the raw extractor is absent, fails or emits invalid UTF-8."""
     result = subprocess.run(
         ["pdftotext", "-raw", "-enc", "UTF-8", str(path), "-"],
         check=True, capture_output=True, timeout=60,
     )
-    return text_extraction_errors(result.stdout.decode("utf-8"))
+    text = result.stdout.decode("utf-8")
+    return text_extraction_errors(text) + caption_errors(text, captions or [])
 
 
 REQUIRE_DOUBLE_STRUCK = "--require-double-struck"
 REQUIRE_LISTS = "--require-lists"
+CAPTION = "--caption="
 
 
 if __name__ == "__main__":
@@ -252,7 +323,11 @@ if __name__ == "__main__":
     options = sys.argv[2:]
     require_double_struck = REQUIRE_DOUBLE_STRUCK in options
     require_lists = REQUIRE_LISTS in options
-    expected_alts = [arg for arg in options if arg not in (REQUIRE_DOUBLE_STRUCK, REQUIRE_LISTS)]
+    captions = [arg.removeprefix(CAPTION) for arg in options if arg.startswith(CAPTION)]
+    expected_alts = [
+        arg for arg in options
+        if arg not in (REQUIRE_DOUBLE_STRUCK, REQUIRE_LISTS) and not arg.startswith(CAPTION)
+    ]
     texts = formula_alternate_texts(pdf)
     for expected in expected_alts or [EXPECTED]:
         if expected not in texts:
@@ -272,7 +347,9 @@ if __name__ == "__main__":
     errors = list_numbering_errors(
         list_numbering_values(pdf), require_lists=require_lists
     )
-    errors.extend(raw_text_errors(Path(sys.argv[1])))
+    errors.extend(raw_text_errors(Path(sys.argv[1]), captions))
+    if captions:
+        errors.extend(caption_structure_errors(structure_outline(Path(sys.argv[1])), captions))
     if errors:
         sys.exit("\n".join(errors))
     print("smoke: formula alternate text present, math text layer has U+2260 and base letters")

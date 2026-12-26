@@ -212,6 +212,60 @@ $endif$
 \setlength{\extrarowheight}{2pt}
 \usepackage{caption}
 \captionsetup[table]{position=above}
+% longtable sets a caption as a row of the table, and latex-lab tags that row as
+% a header cell: a screen reader would take the caption for the first column's
+% header, and veraPDF does not report it. Here the caption is set between rows,
+% in a Caption element that is the first child of Table. The last argument is
+% the \tabularnewline that Pandoc writes after \caption: with no caption row,
+% it would leave an empty one.
+% latex-lab finds the rows of the repeated heads by their position among the
+% children of Table, so the caption leaves that list while it does.
+% No label is added: the caption's text already carries its own number, as
+% headings do below ("Table 1: Tabela 1 - Chuva" would be read otherwise).
+\makeatletter
+\ExplSyntaxOn
+\tl_new:N \g_accessilia_caption_tl
+\NewTaggingSocketPlug { tbl/longtable/finalize } { accessilia }
+  {
+    \tl_if_empty:NF \g_accessilia_caption_tl
+      { \seq_gpop_left:cN { g__tag_struct_kids_ \g__tbl_struct_table_tl _seq } \g_accessilia_caption_tl }
+    \AssignTaggingSocketPlug { tbl/longtable/finalize } { Table }
+    \UseTaggingSocket { tbl/longtable/finalize }
+    \tl_if_empty:NF \g_accessilia_caption_tl
+      { \seq_gput_left:cV { g__tag_struct_kids_ \g__tbl_struct_table_tl _seq } \g_accessilia_caption_tl }
+    \tl_gclear:N \g_accessilia_caption_tl
+  }
+\cs_generate_variant:Nn \seq_gput_left:Nn { cV }
+\AddToHook { env/longtable/begin }
+  { \AssignTaggingSocketPlug { tbl/longtable/finalize } { accessilia } }
+\AtBeginDocument
+  {
+    \long \def \LT@c@ption #1 [#2] #3 #4
+      {
+        \noalign
+          {
+            \tag_struct_begin:n { tag = Caption }
+            \tl_gset:Nn \g_accessilia_caption_tl { caption }
+            \vbox:n
+              {
+                \hsize \linewidth
+                \@parboxrestore
+                \raggedright
+                \AccessiliaFormulaCollect
+                \leavevmode
+                \tag_mc_begin:n { }
+                #3
+                \tag_mc_end:
+                \par
+              }
+            \tag_struct_end:
+            \nobreak
+            \vskip 4pt \relax
+          }
+      }
+  }
+\ExplSyntaxOff
+\makeatother
 
 % The article class numbers every \section, but the documents we rebuild carry
 % their own heading text, so an extra "1", "1.1" would be read before each

@@ -706,3 +706,68 @@ def test_raw_text_guard_does_not_skip_extraction_failures(monkeypatch, tmp_path,
     monkeypatch.setattr(checker.subprocess, "run", run)
     with pytest.raises(type(failure)):
         checker.raw_text_errors(tmp_path / "input.pdf")
+
+
+@pytest.mark.parametrize(
+    ("text", "accepted"),
+    [
+        ("antes\nTabela 1 - Limites\ndepois", True),
+        ("Tabela 1: Tabela 1 - Limites", False),
+        ("antes\ndepois", False),
+        ("Tabela 1 - Limites\nTabela 1 - Limites", False),
+    ],
+)
+def test_smoke_check_wants_the_caption_without_an_added_number(text: str, accepted: bool) -> None:
+    errors = _smoke_check().caption_errors(text, ["Tabela 1 - Limites"])
+    assert (errors == []) is accepted
+
+
+OUTLINE = """\
+Document
+  Table (block)
+    Caption
+      "Tabela 1 - "
+      Formula "n":
+         /Placement /Inline
+        "n"
+    TR
+      TH:
+         /Scope /Column
+        "Valor"
+    TR
+      TD
+        "10"
+  Table (block)
+    TR
+      TH
+        "Sem legenda"
+  Table (block)
+    Caption
+      "Tabela 2"
+    TR
+      TH
+        "Outro"
+"""
+CAPTIONS = ["Tabela 1 - n", "Tabela 2"]
+
+
+def test_smoke_check_reads_each_caption_in_the_caption_element_of_its_table() -> None:
+    assert _smoke_check().caption_structure_errors(OUTLINE, CAPTIONS) == []
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ('"Tabela 2"', '""'),
+        ('"Tabela 2"', '"Tabela 1"'),
+        ('    Caption\n      "Tabela 2"\n', ""),
+        ('    Caption\n      "Tabela 2"\n', '    TR\n      TH\n        "Tabela 2"\n'),
+        ('    Caption\n      "Tabela 2"\n', '    Caption\n      "Tabela 2"\n' * 2),
+        ('      TH\n        "Outro"', '      TD\n        "Outro"'),
+        ('      "Tabela 2"\n    TR\n', '      "Tabela 2"\n    TBody\n'),
+    ],
+    ids=["empty", "wrong-text", "missing", "header-cell", "twice", "no-header", "no-row"],
+)
+def test_smoke_check_refuses_a_caption_that_is_not_tied_to_its_table(old: str, new: str) -> None:
+    assert OUTLINE.count(old) == 1
+    assert _smoke_check().caption_structure_errors(OUTLINE.replace(old, new), CAPTIONS) != []

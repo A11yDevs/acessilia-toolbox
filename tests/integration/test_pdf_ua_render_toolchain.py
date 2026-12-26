@@ -68,11 +68,13 @@ def test_server_tags_every_formula_in_a_table(server: Any) -> None:
     checker = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(checker)
     # One Formula per formula: header cell, data cell, and the empty alt, which
-    # keeps latex-lab's default text instead of losing the element.
+    # keeps latex-lab's default text instead of losing the element. The last one is
+    # in a caption.
     alts = checker.formula_alternate_texts(response.content)
-    assert len(alts) == 3, alts
+    assert len(alts) == 4, alts
     assert alts[:2] == ["t igual a 2 mais h no cabeçalho", "x diferente de um na célula"]
     assert alts[2].startswith("LaTeX formula starts"), alts[2]
+    assert alts[3] == "n na legenda"
 
 
 def _render_layer(server: Any, inlines: list[dict[str, Any]]) -> tuple[Any, set[str]]:

@@ -104,6 +104,33 @@ to number its sections can opt in through the AST metadata, with
 {"meta": {"numbersections": {"t": "MetaBool", "c": true}}, …}
 ```
 
+### Table captions
+
+A table's caption is printed above it as written. The template adds no LaTeX label, because
+the text already carries the document's number: "Tabela 1 - Chuva" would otherwise read
+"Table 1: Tabela 1 - Chuva". Pandoc prints the caption's blocks, not its short form.
+
+**The renderer never numbers a table.** This holds for every caller, in versions 1 and 2: a
+caption without a number ("Limites") is printed without one, as in DOCX, TXT and HTML. A
+caller that wants a number writes it in the caption. Until 0.3.0, LaTeX added one.
+
+In the structure tree the caption is a `Caption` element, the first child of its `Table`,
+before the header row. LaTeX's longtable sets it as a row of the table, which is tagged as a
+column header; veraPDF accepts that file, so the image's smoke check reads the structure tree
+and looks for each caption's text in the `Caption` of its table.
+
+## LaTeX internals the template uses
+
+`pdf_ua.tex` depends on names that LaTeX does not document as an interface. Changing
+`TEXLIVE_YEAR` means checking them; the build's smoke check fails when one stops working.
+
+| Name | Package | Use |
+|---|---|---|
+| `\LT@c@ption` | longtable | Redefined: sets the caption between rows |
+| `tbl/longtable/finalize` socket | latex-lab | Runs with the caption out of the table's children |
+| `\g__tbl_struct_table_tl`, `g__tag_struct_kids_…_seq` | latex-lab, tagpdf | The children of the table's element |
+| `\MathCollectTrue`, `\l__math_content_template_tl` | latex-lab | A formula's element and alternate text |
+
 ## Response
 
 The PDF is never inlined. The executor stores it in the artifact store and the
@@ -148,6 +175,7 @@ docker build -f docker/pdf-ua-render.Dockerfile -t pdf-ua-render:latest .
 ```
 
 The build renders a smoke-test PDF, so a broken toolchain fails the build rather
-than the first request. Override `TEXLIVE_YEAR` or `PANDOC_VERSION` with
+than the first request. CI also validates the smoke-test PDFs against PDF/UA-1
+with veraPDF. Override `TEXLIVE_YEAR` or `PANDOC_VERSION` with
 `--build-arg` to upgrade deliberately. `PDF_UA_ENGINE` selects `lualatex`
 (default, the engine the LaTeX team recommends for tagging) or `xelatex`.
