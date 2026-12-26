@@ -589,6 +589,11 @@ class _CallNotes:
     lost: bool = False
     never_started: list[BaseException] = field(default_factory=list)
 
+    @property
+    def all_work_ended(self) -> bool:
+        """Whether every request got a final answer; a lost one outweighs the others."""
+        return self.answered and not self.lost
+
 
 #: The notes of the provider call running in this context.
 _CALL_NOTES: ContextVar[_CallNotes | None] = ContextVar("toolbox_call_notes", default=None)
@@ -662,7 +667,7 @@ def provider_call(
         if evidence is not None:
             if cause is not None and not notes.work_started:
                 evidence.never_started = True
-            elif in_process or (notes.answered and not notes.lost):
+            elif in_process or notes.all_work_ended:
                 evidence.ended = True
         raise
     finally:

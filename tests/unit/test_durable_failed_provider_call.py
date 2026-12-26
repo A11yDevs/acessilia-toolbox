@@ -9,6 +9,7 @@ Sockets are real: only the transport knows whether a connection existed.
 from __future__ import annotations
 
 import ast
+import re
 import socket
 import sys
 import threading
@@ -180,9 +181,16 @@ FAILED = httpx.Response(409, json={"status": "failed"})
     ([REFUSED], ProviderCallEvidence(never_started=True)),
     ([FAILED], ProviderCallEvidence(ended=True)),
     ([ACCEPTED, FAILED], ProviderCallEvidence(ended=True)),
+    ([httpx.Response(422)], ProviderCallEvidence(ended=True)),
+    ([httpx.Response(500)], ProviderCallEvidence()),
+    ([ACCEPTED, httpx.Response(500)], ProviderCallEvidence()),
+    ([ACCEPTED, httpx.Response(429)], ProviderCallEvidence()),
     ([ACCEPTED, REFUSED], ProviderCallEvidence()),
     ([ACCEPTED, httpx.ReadTimeout("poll")], ProviderCallEvidence()),
-], ids=["refused", "failed", "poll-failed", "poll-refused", "poll-timeout"])
+], ids=[
+    "refused", "failed", "poll-failed", "rejected", "server-error", "poll-server-error",
+    "poll-throttled", "poll-refused", "poll-timeout",
+])
 def test_mineru_may_work_after_it_accepted(monkeypatch, answers, expected):
     pending = list(answers)
 
@@ -237,7 +245,7 @@ def test_docling_without_content_has_ended(monkeypatch):
 @pytest.mark.parametrize(("status", "released"), [
     (400, True), (404, True), (409, True), (422, True), (500, True), (503, True),
     # A gateway may give up on a service that goes on, and 202 is a promise.
-    (202, False), (408, False), (502, False), (504, False),
+    (202, False), (408, False), (502, False), (504, False), (524, False),
 ])
 def test_an_error_answer_ends_the_work_unless_it_may_go_on(
     owner, monkeypatch, status, released
@@ -352,7 +360,43 @@ def test_every_sidecar_adapter_notes_a_refused_connection():
     assert [where for where, noted in handlers if not noted] == []
 
 
+OTHER_REQUESTS = re.compile(r"client\.(stream|request|send|put)\(|httpx\.post\(")
+
+
 def test_every_sidecar_adapter_notes_the_answer_it_gets():
     for path in sorted(PROVIDERS.glob("*.py")):
         source = path.read_text(encoding="utf-8-sig")
         assert source.count("client.post(") == source.count("  note_answer("), path.name
+        # Other ways to send work would escape the count above.
+        assert not OTHER_REQUESTS.search(source), path.name
+
+
+DETACHED_WORK = re.compile(
+    r"BackgroundTask|ThreadPoolExecutor\(|ProcessPoolExecutor\(|Thread\(|Popen\("
+    r"|to_thread|run_in_executor|create_task\("
+)
+
+
+def test_no_sidecar_works_after_it_answers():
+    servers = sorted((PROVIDERS.parents[2] / "docker").glob("*/server.py"))
+    assert len(servers) >= 7
+    found = [
+        (path.parent.name, match)
+        for path in servers
+        for match in DETACHED_WORK.findall(path.read_text(encoding="utf-8"))
+    ]
+    # The virtual display of Audiveris, started once with the server.
+    assert found == [("audiveris-serve", "Popen(")]
+
+
+def test_no_provider_of_this_process_leaves_work_behind():
+    found = [
+        (path.name, match)
+        for path in sorted(PROVIDERS.glob("*.py"))
+        for match in DETACHED_WORK.findall(path.read_text(encoding="utf-8-sig"))
+    ]
+    # edge-tts waits for its executor, and cancels its tasks inside ``asyncio.run``.
+    assert found == [
+        ("edge_tts_provider.py", "ThreadPoolExecutor("),
+        ("edge_tts_provider.py", "create_task("),
+    ]

@@ -41,14 +41,16 @@ def note_if_never_connected(failure: httpx.HTTPError) -> None:
 
 #: Answers that do not prove that the service stopped: accepted for later, timed out,
 #: or given by a gateway in front of a service that may still be working.
-UNPROVEN_STATUSES = frozenset({202, 408, 499, 502, 503, 504})
+#: The 52x are Cloudflare's, for an origin that failed or is taking too long.
+UNPROVEN_STATUSES = frozenset({202, 408, 499, 502, 503, 504, 520, 522, 524})
 
 
 def note_answer(response: httpx.Response, *, unavailable_is_final: bool = False) -> None:
     """Record what the answer to an execution request says about its work.
 
-    Our sidecars and the services behind them work while the request is open, so an
-    answer, an error included, ends the work. ``unavailable_is_final`` is for the
+    Only for a service that works while the request is open, so that an answer, an error
+    included, ends the work; the services are listed in
+    ``docs/durable-operations-store.md``. ``unavailable_is_final`` is for the
     sidecars of this repository: they answer 503 only before they start any work.
     """
     status = response.status_code
