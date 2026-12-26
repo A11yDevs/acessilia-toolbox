@@ -32,7 +32,7 @@ fusion anywhere, or retire any existing Core local computation.
 
 ## Ownership and execution boundary
 
-The composition calls the unchanged, hash-pinned Docstruct 0.6.7 fusion
+The composition calls the unchanged, hash-pinned Docstruct 0.6.8 fusion
 library locally (`docstruct.fusion.payload.fuse_extraction_payloads`,
 `docstruct.policy.FusionPolicy`), under accepted
 [ADR-0032](https://github.com/A11yDevs/acessilia/blob/f5ee6c730158d0244be738ac91a797dc280e01b1/docs/adr/0032-toolbox-runtime-library-placement.md).
@@ -115,7 +115,7 @@ The result is immutable JSON bytes:
     "request_fingerprint": "sha256:<request and execution versions>",
     "sources_digest": "sha256:<provider identities and content digests>",
     "candidate_digest": "sha256:<returned candidate>",
-    "versions": {"composition": "fusion-candidate/1.0.1", "docstruct": "0.6.7"}
+    "versions": {"composition": "fusion-candidate/1.0.1", "docstruct": "0.6.8"}
   },
   "mode": "dual",
   "sources": {
