@@ -83,6 +83,64 @@
       "title": "DeduplicateResult",
       "type": "object"
     },
+    "FormulaReadingResult": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "visual-context@1",
+          "title": "Contract",
+          "type": "string"
+        },
+        "operation": {
+          "const": "check_formula_reading",
+          "title": "Operation",
+          "type": "string"
+        },
+        "binding": {
+          "$ref": "#/$defs/Binding"
+        },
+        "latex": {
+          "maxLength": 100000,
+          "title": "Latex",
+          "type": "string"
+        },
+        "equation_number": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Equation Number"
+        },
+        "text_layer_agreement": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Text Layer Agreement"
+        }
+      },
+      "required": [
+        "contract",
+        "operation",
+        "binding",
+        "latex",
+        "equation_number",
+        "text_layer_agreement"
+      ],
+      "title": "FormulaReadingResult",
+      "type": "object"
+    },
     "Ownership": {
       "additionalProperties": false,
       "properties": {
@@ -256,6 +314,7 @@
   "discriminator": {
     "mapping": {
       "analyze_ownership": "#/$defs/OwnershipResult",
+      "check_formula_reading": "#/$defs/FormulaReadingResult",
       "deduplicate_description": "#/$defs/DeduplicateResult"
     },
     "propertyName": "operation"
@@ -266,6 +325,9 @@
     },
     {
       "$ref": "#/$defs/DeduplicateResult"
+    },
+    {
+      "$ref": "#/$defs/FormulaReadingResult"
     }
   ]
 }

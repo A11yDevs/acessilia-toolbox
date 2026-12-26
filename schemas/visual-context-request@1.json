@@ -91,6 +91,46 @@
       "title": "BoundingBox",
       "type": "object"
     },
+    "CheckFormulaReadingRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "visual-context@1",
+          "title": "Contract",
+          "type": "string"
+        },
+        "operation": {
+          "const": "check_formula_reading",
+          "title": "Operation",
+          "type": "string"
+        },
+        "latex": {
+          "maxLength": 100000,
+          "title": "Latex",
+          "type": "string"
+        },
+        "text_layer": {
+          "anyOf": [
+            {
+              "maxLength": 100000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Text Layer"
+        }
+      },
+      "required": [
+        "contract",
+        "operation",
+        "latex",
+        "text_layer"
+      ],
+      "title": "CheckFormulaReadingRequest",
+      "type": "object"
+    },
     "DeduplicateDescriptionRequest": {
       "additionalProperties": false,
       "properties": {
@@ -389,6 +429,7 @@
   "discriminator": {
     "mapping": {
       "analyze_ownership": "#/$defs/AnalyzeOwnershipRequest",
+      "check_formula_reading": "#/$defs/CheckFormulaReadingRequest",
       "deduplicate_description": "#/$defs/DeduplicateDescriptionRequest"
     },
     "propertyName": "operation"
@@ -399,6 +440,9 @@
     },
     {
       "$ref": "#/$defs/DeduplicateDescriptionRequest"
+    },
+    {
+      "$ref": "#/$defs/CheckFormulaReadingRequest"
     }
   ]
 }

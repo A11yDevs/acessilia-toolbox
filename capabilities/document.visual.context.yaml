@@ -3,7 +3,9 @@ version: 1
 description: >-
   Execute one deterministic visual-text operation, discriminated by the
   ``operation`` field: ``analyze_ownership`` (the semantic role of every
-  non-picture element and the text around and inside each picture) or
+  non-picture element and the text around and inside each picture),
+  ``check_formula_reading`` (a vision model's LaTeX without its equation number, and its
+  agreement with the text layer) or
   ``deduplicate_description`` (optional collapse of degenerate repetition,
   removal of sentences that only re-transcribe surrounding text, logo
   confirmation and the scene-text residue). The capability returns evidence

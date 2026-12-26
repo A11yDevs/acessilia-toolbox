@@ -107,6 +107,13 @@ as paragraphs ([canonical-prepare.md](canonical-prepare.md)).
 **Update the Core first**: it must already be running 0.3.85 or newer. An older one refuses
 the answers of this composition, and every job fails.
 
+## `document.visual.context@1`: `check_formula_reading`
+
+A new operation separates the equation number of a formula a vision model read and compares
+the reading with the text layer ([visual-context.md](visual-context.md#check_formula_reading)).
+The other operations do not change. **Update the Toolbox before the Core**: an older one
+refuses the operation.
+
 ## Object markers in the four exports
 
 `document.export.canonical@1`, `document.export.docx@2` and `document.export.pdf_ua@2`
