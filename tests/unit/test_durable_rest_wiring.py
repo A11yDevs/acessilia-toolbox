@@ -15,9 +15,11 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from dataclasses import replace
 
 import httpx
 import pytest
+from tests.fixtures.documents import FakeDocument, body_root, item, provenance
 from tests.fixtures.durable_rest import (
     ENDPOINT,
     HEADERS,
@@ -27,10 +29,12 @@ from tests.fixtures.durable_rest import (
     build_app,
 )
 from tests.fixtures.durable_rest import client as client
+from tests.fixtures.execution import StubProvider
 
 from acessilia_toolbox.api.durable_wiring import AUTHORITY_ID_EXPECTED_HEADER, AUTHORITY_ID_HEADER
 from acessilia_toolbox.core.artifact import ArtifactRef
-from acessilia_toolbox.core.errors import OperationNotFoundError
+from acessilia_toolbox.core.errors import OperationNotFoundError, ProviderUnavailableError
+from acessilia_toolbox.providers.storage import FilesystemArtifactStore
 
 
 def invoke(client, *, headers=None, content=PAYLOAD, fields=None):
@@ -62,6 +66,73 @@ def test_identical_retry_replays_without_reexecuting_the_provider(client) -> Non
     assert second.status_code == 200
     assert second.json() == first.json()
     assert len(client.app.state.test_calls) == 1
+
+
+def _answer_with(client, monkeypatch, artifacts, size: int) -> None:
+    """Keep the artifacts in ``artifacts`` and answer with a document over ``size`` bytes."""
+    executor = client.app.state.executor
+    monkeypatch.setattr(executor, "_store", artifacts)
+    execute = StubProvider.execute
+    items = [
+        body_root(),
+        item("title", "#/texts/0", text="é" * (size // 2), level=1, prov=[provenance()]),
+    ]
+
+    def large(self, *args, **kwargs):
+        return replace(execute(self, *args, **kwargs), document=FakeDocument(items))
+
+    monkeypatch.setattr(StubProvider, "execute", large)
+
+
+@pytest.mark.parametrize("size", [1_000, 70_000, 2_000_000])
+def test_a_large_synchronous_result_is_delivered_and_replayed(
+    client, monkeypatch, tmp_path, size
+) -> None:
+    """The store keeps up to 64 KiB inline; a larger result is kept by reference.
+
+    The final document of a five-page PDF is already about 130 KB.
+    """
+    _answer_with(client, monkeypatch, FilesystemArtifactStore(tmp_path / "artifacts"), size)
+    first = invoke(client)
+    assert first.status_code == 200, first.text
+    store = client.app.state.test_durable_store
+    identity = {"task_id": HEADERS["X-Acessilia-Task-Id"]}
+    result = store.get_result(HEADERS["X-Acessilia-Operation-Id"], **identity)
+    by_reference = size > store.config.max_inline_result_bytes
+    assert (result.result_inline is None) is by_reference
+    assert (result.result_artifact_id is not None) is by_reference
+    if by_reference:
+        assert store.is_artifact_protected(result.result_artifact_id)
+
+    again = invoke(client, headers={"X-Acessilia-Attempt-Id": "attempt-2"})
+    assert again.status_code == 200 and again.json() == first.json()
+    recovered = client.get(
+        f"/v1/operations/{HEADERS['X-Acessilia-Operation-Id']}/result", headers=HEADERS
+    )
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["document"] == first.json()["document"]
+    assert len(client.app.state.test_calls) == 1
+
+
+def test_a_large_result_that_cannot_be_kept_fails_and_frees_its_slot(
+    client, monkeypatch, tmp_path
+) -> None:
+    """A result nobody could recover is not reported as a success."""
+
+    class Unwritable(FilesystemArtifactStore):
+        def put(self, *args, **kwargs):
+            raise ProviderUnavailableError("artifact storage is unavailable")
+
+    _answer_with(client, monkeypatch, Unwritable(tmp_path / "artifacts"), 70_000)
+    response = invoke(client)
+    assert response.status_code >= 400, response.text
+    assert response.json()["details"]["terminal"] is True
+    store = client.app.state.test_durable_store
+    record = store.get_operation(
+        HEADERS["X-Acessilia-Operation-Id"], task_id=HEADERS["X-Acessilia-Task-Id"]
+    )
+    assert record.state == "failed"
+    assert record.physical_execution == "drained"
 
 
 def test_conflicting_retry_preserves_legacy_error_and_versions_durable_conflict(client) -> None:

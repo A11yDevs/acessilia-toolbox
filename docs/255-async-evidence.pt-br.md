@@ -50,7 +50,7 @@ O sucesso assíncrono retém o **mesmo envelope de execução** como artefato JS
 verifica identidade/leitura e artefatos de saída, depois confirma referência e
 proteções das saídas atomicamente com a decisão terminal. Não há fallback inline
 transitório. A entrada é limitada a 200 MiB; envelope retido e verificação agregada
-das saídas a 64 MiB; o inline síncrono permanece limitado a 64 KiB. Coletores
+das saídas a 64 MiB; o resultado síncrono fica inline até 64 KiB e, acima disso, por referência. Coletores
 devem consultar `protected_artifact_ids()` e preservar a posse da entrada durante
 verificação/admissão e da saída durante publicação/commit. Exclusão externa
 concorrente que ignore essa posse não é suportada. Verificação de referência não

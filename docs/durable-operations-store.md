@@ -393,7 +393,10 @@ ownership stops cooperative publication. Legacy identified sync conflicts stay
 `400 invalid_input`; the explicitly negotiated candidate profile returns `409 operation_conflict`.
 
 REST replay supports inline results and verified references to the unchanged execution
-envelope; the store's inline result cap remains 64 KiB. There is no independent
+envelope. The store keeps a synchronous result inline up to 64 KiB; a larger one is
+retained by reference, in the artifact store, as every asynchronous result is, up to
+64 MiB. If that envelope or one of its outputs cannot be stored and read back, the
+operation fails: a result nobody could recover is not a success. There is no independent
 preparation/joiner concurrency budget on this pilot path. Retention maintenance is explicit
 (`prune_retention`), not a new background service. Public async submission, provider
 qualification and consumer integration remain separate work. Post-window server-side
