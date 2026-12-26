@@ -107,7 +107,12 @@ the answers of this composition, and every job fails.
 The pinned `acessilia-docstruct` moves from 0.6.6 to 0.6.7. In the TXT of a Portuguese
 document, and in the MP3 made from it, the labels of a table are in Portuguese ("Linha 1:"),
 not in English ("Row 1:"). A caption that starts with its own label ("Tabela 1. ...") gets no
-other, in any language. HTML, DOCX and PDF/UA do not change. No contract, schema or
+other, in any language, unless nothing separates the label from the text ("Tabela:Chuva",
+A11yDevs/acessilia#1312). The content of HTML, DOCX and PDF/UA does not change.
+
+The audit changes in the four formats: a table with text under a column that has no header,
+after the first named one, now gets the warning that rows of different widths already had. It
+does not block the export. The receipt lists it under `warnings`. No contract, schema or
 composition revision changes.
 
 **Update the Core first**: it must already be running 0.3.86 or newer (A11yDevs/acessilia#1311).
