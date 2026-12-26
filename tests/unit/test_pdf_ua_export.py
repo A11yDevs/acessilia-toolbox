@@ -815,8 +815,10 @@ def test_smoke_check_reads_each_caption_in_the_caption_element_of_its_table() ->
         ('    Caption\n      "Tabela 2"\n', '    Caption\n      "Tabela 2"\n' * 2),
         ('      TH\n        "Outro"', '      TD\n        "Outro"'),
         ('      "Tabela 2"\n    TR\n', '      "Tabela 2"\n    TBody\n'),
+        ('        "Sem legenda"\n', '        "Sem legenda"\n    Caption\n      "Outra"\n'),
     ],
-    ids=["empty", "wrong-text", "missing", "header-cell", "twice", "no-header", "no-row"],
+    ids=["empty", "wrong-text", "missing", "header-cell", "twice", "no-header", "no-row",
+         "not-expected"],
 )
 def test_smoke_check_refuses_a_caption_that_is_not_tied_to_its_table(old: str, new: str) -> None:
     assert OUTLINE.count(old) == 1

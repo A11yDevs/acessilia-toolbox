@@ -204,6 +204,25 @@ def test_the_file_is_the_one_an_ast_caller_would_get(store, sidecar, output_form
     assert names[document["artifact"]["artifact_id"]] == f"apostila.{suffix}"
 
 
+@pytest.mark.parametrize("output_format", ["docx", "pdf_ua"])
+def test_a_table_caption_reaches_the_renderer_where_it_is_printed(store, sidecar, output_format):
+    """In the caption's blocks: Pandoc prints no short caption (A11yDevs/acessilia#1302)."""
+    value = request_for(output_format)
+    value["document"]["sections"][0]["blocks"].append(
+        {
+            "id": "rain",
+            "type": "table",
+            "table_ast": {"caption": "Tabela 1", "body": [{"cells": [{"text": "chuva"}]}]},
+        }
+    )
+
+    run(executor(store), value)
+
+    words = [{"t": "Str", "c": "Tabela"}, {"t": "Space"}, {"t": "Str", "c": "1"}]
+    tables = [b for b in json.loads(sidecar.renders[0])["blocks"] if b["t"] == "Table"]
+    assert tables[-1]["c"][1] == [None, [{"t": "Plain", "c": words}]]
+
+
 @pytest.mark.parametrize("output_format,refused", [("docx", None), ("pdf_ua", "x_{1}")])
 def test_published_schemas_describe_real_requests_and_results(
     store, sidecar, output_format, refused
@@ -446,6 +465,30 @@ def test_the_cache_answers_a_complete_recovery_and_separates_the_policies(store,
     assert len(sidecar.renders) == renders
     with pytest.raises(RenderRejectedError):
         run(runner, request_for(formulas=2))
+
+
+@pytest.mark.parametrize("output_format", ["docx", "pdf_ua"])
+def test_a_file_made_under_another_docstruct_is_not_reused(
+    store, sidecar, monkeypatch, output_format
+):
+    """Docstruct builds the AST, so a file of 0.6.5 has no captions to give under 0.6.6."""
+    runner = executor(store, cache=MemoryCache())
+    installed = pandoc_canonical.version
+    with monkeypatch.context() as old:
+        old.setattr(
+            pandoc_canonical,
+            "version",
+            lambda name: "0.6.5" if name == "acessilia-docstruct" else installed(name),
+        )
+        previous = run(runner, request_for(output_format))
+        assert run(runner, request_for(output_format)).provenance.cache_hit
+
+    current = run(runner, request_for(output_format))
+
+    assert previous.provenance.model_versions["docstruct"] == "0.6.5"
+    assert current.provenance.model_versions["docstruct"] == installed("acessilia-docstruct")
+    assert not current.provenance.cache_hit
+    assert run(runner, request_for(output_format)).provenance.cache_hit
 
 
 def test_a_repeated_operation_replays_a_time_limited_result(store, sidecar, monkeypatch):
