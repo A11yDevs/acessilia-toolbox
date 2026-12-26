@@ -17,6 +17,7 @@ import jsonschema
 import pytest
 from docstruct.export.pandoc_ast import build_pandoc_ast, degrade_math_to_text
 from fastapi.testclient import TestClient
+from tests.fixtures.doubtful_tables import DOUBTFUL_TABLES, width_warnings
 
 from acessilia_toolbox.api.app import create_app
 from acessilia_toolbox.api.mcp import ToolboxMCPServer
@@ -221,6 +222,21 @@ def test_a_table_caption_reaches_the_renderer_where_it_is_printed(store, sidecar
     words = [{"t": "Str", "c": "Tabela"}, {"t": "Space"}, {"t": "Str", "c": "1"}]
     tables = [b for b in json.loads(sidecar.renders[0])["blocks"] if b["t"] == "Table"]
     assert tables[-1]["c"][1] == [None, [{"t": "Plain", "c": words}]]
+
+
+@pytest.mark.parametrize("output_format", ["docx", "pdf_ua"])
+@pytest.mark.parametrize("block,place,words", DOUBTFUL_TABLES, ids=["inferred-header", "span"])
+def test_a_table_doubtful_under_its_header_is_rendered_and_named_in_the_receipt(
+    store, sidecar, output_format, block, place, words
+):
+    value = request_for(output_format)
+    value["document"]["sections"][0]["blocks"].append(block)
+
+    document = run(executor(store), value).document
+
+    assert [word for word in words if f'"{word}"'.encode() not in sidecar.renders[-1]] == []
+    receipt = json.loads(store.get(document["receipt"]["artifact_id"]))
+    assert (block["id"], *place) in width_warnings(receipt)
 
 
 @pytest.mark.parametrize("output_format,refused", [("docx", None), ("pdf_ua", "x_{1}")])

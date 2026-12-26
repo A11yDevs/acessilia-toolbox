@@ -14,8 +14,8 @@ contracts. The Core renders its TXT and HTML files through this capability since
 The accepted sources are Core
 [ADR-0026](https://github.com/A11yDevs/acessilia/blob/f5ee6c730158d0244be738ac91a797dc280e01b1/docs/adr/0026-strict-canonical-export-gate.md)
 and [ADR-0032](https://github.com/A11yDevs/acessilia/blob/f5ee6c730158d0244be738ac91a797dc280e01b1/docs/adr/0032-toolbox-runtime-library-placement.md).
-Docstruct remains independent and pinned to its 0.6.7 wheel and SHA-256
-`a29cc5ffee9ea93457c36506433298f8cec753c3f202420a46a919bc707cd0cc`.
+Docstruct remains independent and pinned to its 0.6.8 wheel and SHA-256
+`298e32b76d76e1b16f424d4d2660dbd21a3ac97308ed4681031fcabf2031b602`.
 The runtime imports neither Core nor SDK. No Docstruct algorithm is copied.
 
 ## Capability `document.export.canonical@1`
@@ -177,7 +177,7 @@ labels renders the same bytes as in 1.0.0.
 The [request schema](../schemas/canonical-export-request@1.json) and
 [receipt schema](../schemas/canonical-export-receipt@1.json) are JSON Schema
 2020-12. Their schema IDs carry `1.1.0`; breaking envelope changes require a new
-major contract. Version 1 currently supports only the installed Docstruct 0.6.7
+major contract. Version 1 currently supports only the installed Docstruct 0.6.8
 combination; an incompatible runtime fails explicitly. Provenance includes the
 Toolbox distribution version, composition revision, Docstruct version, schema
 identity/digest, normalization/audit algorithm revisions and validation engine.
@@ -225,7 +225,7 @@ The sanitizer's existing numeric-table normalization and metadata extensions sta
 accepted. Schema-version strings and extra canonical fields retain the schema's
 actual constraints. No canonical schema fork or additional normalization is added.
 
-**Known schema limit:** Docstruct 0.6.7 declares `block.children` as an array without
+**Known schema limit:** Docstruct 0.6.8 declares `block.children` as an array without
 an item schema. Its arbitrary child values therefore are not schema-invalid, even
 when they look like custom blocks. This increment preserves that ADR-0026 behavior
 and tests it explicitly. A stronger recursive block contract needs a Docstruct-owned
