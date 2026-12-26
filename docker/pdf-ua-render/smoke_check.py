@@ -289,8 +289,23 @@ def page_words(path: Path) -> list[tuple[str, float, float, float]]:
     return words
 
 
-def code_errors(words: list[tuple[str, float, float, float]], code: str) -> list[str]:
-    """Where the page does not show ``code``, whose first line must not be indented."""
+def code_errors(words: list[tuple[str, float, float, float]], codes: list[str]) -> list[str]:
+    """Where the page does not show the code blocks, each after the one before it.
+
+    Columns count from the text's margin, so something in the document must start there."""
+    margin = min((left for _, left, _, _ in words), default=0.0)
+    errors = []
+    start = 0
+    for code in codes:
+        found, start = _code_block_errors(words, start, margin, code)
+        errors += found
+    return errors
+
+
+def _code_block_errors(
+    words: list[tuple[str, float, float, float]], after: int, margin: float, code: str
+) -> tuple[list[str], int]:
+    """The errors of the first block from word ``after`` on, and the word that follows it."""
     lines = code.replace("\t", " " * TAB_SPACES).split("\n")
     expected = [
         (match.group(), number, match.start())
@@ -300,13 +315,13 @@ def code_errors(words: list[tuple[str, float, float, float]], code: str) -> list
     texts = [text for text, _, _ in expected]
     found = [word[0] for word in words]
     start = next(
-        (at for at in range(len(found)) if found[at : at + len(texts)] == texts), None
+        (at for at in range(after, len(found)) if found[at : at + len(texts)] == texts), None
     )
     if start is None:
-        return [f"code words missing, changed or cut: {code!r}"]
+        return [f"code words missing, changed or cut: {code!r}"], after
     block = words[start : start + len(texts)]
-    _, margin, right, top = block[0]
-    width = (right - margin) / len(texts[0])
+    _, left, right, top = block[0]
+    width = (right - left) / len(texts[0])
     tops = [word[3] for word in block]
     leading = min((b - a for a, b in pairwise(tops) if b - a > 1), default=1.0)
     errors = []
@@ -334,7 +349,7 @@ def code_errors(words: list[tuple[str, float, float, float]], code: str) -> list
             errors.append(
                 f"code line {number + 1}: {text!r} at column {at_column + shift}, not {column}"
             )
-    return errors
+    return errors, start + len(texts)
 
 
 def code_blocks(ast: str) -> list[str]:
@@ -448,9 +463,7 @@ if __name__ == "__main__":
         blocks = code_blocks(Path(code_file).read_text(encoding="utf-8"))
         if not blocks:
             errors.append(f"no code block in {code_file}")
-        words = page_words(Path(sys.argv[1]))
-        for code in blocks:
-            errors.extend(code_errors(words, code))
+        errors.extend(code_errors(page_words(Path(sys.argv[1])), blocks))
     if captions:
         errors.extend(caption_structure_errors(structure_outline(Path(sys.argv[1])), captions))
     if errors:

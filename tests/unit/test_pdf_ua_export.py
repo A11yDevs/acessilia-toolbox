@@ -766,7 +766,29 @@ def test_smoke_check_compares_code_with_the_page(
     rows: list[tuple[int, str]], error: str | None
 ) -> None:
     words = [*_page((0, "antes")), *_page(*((row + 1, line) for row, line in rows))]
-    errors = _smoke_check().code_errors(words, CODE)
+    errors = _smoke_check().code_errors(words, [CODE])
+    assert errors == [] if error is None else error in " ".join(errors)
+
+
+INDENTED = "    def m():\n        x"
+
+
+@pytest.mark.parametrize(
+    ("second", "error"),
+    [
+        ([(5, "    def m():"), (6, "        x")], None),
+        ([(5, "    def m():")], "missing"),
+        ([(5, "def m():"), (6, "    x")], "'def' at column 0"),
+    ],
+    ids=["as-written", "cut", "indentation-lost"],
+)
+def test_smoke_check_looks_for_each_of_two_equal_blocks(
+    second: list[tuple[int, str]], error: str | None
+) -> None:
+    """The first occurrence does not answer for the second, and the indentation of a
+    first line counts."""
+    words = _page((0, "antes"), (2, "    def m():"), (3, "        x"), *second)
+    errors = _smoke_check().code_errors(words, [INDENTED, INDENTED])
     assert errors == [] if error is None else error in " ".join(errors)
 
 

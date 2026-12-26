@@ -101,6 +101,7 @@
 % The text is printed as received: with the TeX ligatures, which fontspec turns on by
 % default, "a" became two closing quotes and code copied from the PDF did not run. So
 % Pandoc has to write with latex-smart: its latex writer puts `` and -- for “ and –.
+% A new text font needs the option too: \defaultfontfeatures does not undo that default.
 \setmainfont{DejaVu Sans}[Ligatures=TeXReset]
 \setsansfont{DejaVu Sans}[Ligatures=TeXReset]
 \setmonofont{DejaVu Sans Mono}[Ligatures=TeXReset]

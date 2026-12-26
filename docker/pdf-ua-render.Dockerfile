@@ -99,7 +99,7 @@ WORKDIR /app
 # PDF 1.7 ListNumbering values. Raw pdftotext must also have no split words
 # at line ends and no non-whitespace control characters, and the tables' captions
 # as written, without a number added by LaTeX, each in the Caption of its Table.
-# The default smoke has a code block, and the page must show it as written: every
+# The default smoke has code blocks, two of them equal, and the page must show each as written: every
 # word, indentation, repeated spaces, tabs, blank lines and a line wider than the page.
 # Quotes and dashes must be as received, in code and in prose.
 COPY --chown=appuser:appuser docker/pdf-ua-render/smoke.json \
