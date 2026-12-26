@@ -273,7 +273,7 @@ brasileiro como idiomas principais suportados.
   pt-BR completo. A04–A05 pertencem à ADR-0006 canônica do Core; este registro não
   autoriza implementação ou rollout.
 - **DN-04@1 — 2026-12-26:** o mantenedor ratificou explicitamente o adendo sobre o
-  transporte principal ([#TBNUM](https://github.com/A11yDevs/acessilia-toolbox/pull/TBNUM)),
+  transporte principal ([#389](https://github.com/A11yDevs/acessilia-toolbox/pull/389)),
   que formaliza a determinação DN-04 da issue 1068 do Core. A cláusula original
   "Interfaces principais" está preservada. Nenhuma interface, contrato ou código
   muda.

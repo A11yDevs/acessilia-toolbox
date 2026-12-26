@@ -276,6 +276,6 @@ and Brazilian Portuguese as the primary supported languages.
   A04–A05 belong to the canonical Core ADR-0006; no implementation or rollout is
   authorized by this record.
 - **DN-04@1 — 2026-12-26:** maintainer explicitly ratified the primary transport
-  addendum ([#TBNUM](https://github.com/A11yDevs/acessilia-toolbox/pull/TBNUM)),
+  addendum ([#389](https://github.com/A11yDevs/acessilia-toolbox/pull/389)),
   which formalizes determination DN-04 of Core #1068. The original "Primary
   interfaces" clause is preserved. No interface, contract or code changes.
