@@ -722,6 +722,56 @@ def test_smoke_check_wants_the_caption_without_an_added_number(text: str, accept
     assert (errors == []) is accepted
 
 
+CODE = "se a:\n    b  =  1\n\n\tcd ef gh\nfim"
+
+
+def _page(*rows: tuple[int, str]) -> list[tuple[str, float, float, float]]:
+    """Words of 10-point columns and rows, as page_words reads them."""
+    return [
+        (match.group(), 50.0 + 10 * match.start(), 50.0 + 10 * match.end(), 100.0 + 10 * row)
+        for row, line in rows
+        for match in re.finditer(r"\S+", line)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("rows", "error"),
+    [
+        ([(0, "se a:"), (1, "    b  =  1"), (3, "    cd ef gh"), (4, "fim")], None),
+        ([(0, "se a:"), (1, "    b  =  1"), (3, "    cd ef"), (4, "  gh"), (5, "fim")], None),
+        ([(0, "se a:"), (1, "    b  =  1"), (3, "    cd ef"), (4, "fim")], "missing"),
+        ([(0, "se a:"), (1, "b  =  1"), (3, "    cd ef gh"), (4, "fim")], "'b' at column 0"),
+        ([(0, "se a:"), (1, "    b = 1"), (3, "    cd ef gh"), (4, "fim")], "'=' at column 6"),
+        ([(0, "se a:"), (1, "    b  =  1"), (3, " cd ef gh"), (4, "fim")], "'cd' at column 1"),
+        ([(0, "se a:"), (1, "    b  =  1"), (2, "    cd ef gh"), (3, "fim")], "line 4 is on row 3"),
+        ([(0, "se a:"), (1, "    b"), (2, "  =  1"), (4, "    cd ef gh"), (5, "fim")], "repeated"),
+    ],
+    ids=["as-written", "broken-at-a-space", "cut", "indentation-lost", "spaces-collapsed",
+         "tab-as-one-space", "blank-line-lost", "broken-at-repeated-spaces"],
+)
+def test_smoke_check_compares_code_with_the_page(
+    rows: list[tuple[int, str]], error: str | None
+) -> None:
+    words = [*_page((0, "antes")), *_page(*((row + 1, line) for row, line in rows))]
+    errors = _smoke_check().code_errors(words, CODE)
+    assert errors == [] if error is None else error in " ".join(errors)
+
+
+def test_smoke_check_reads_words_row_by_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Poppler gives code with wide gaps column by column."""
+    module = _smoke_check()
+    word = '<word xMin="{}" yMin="{}" xMax="{}" yMax="9">{}</word>'
+    output = "<page width=\"1\">" + "".join(
+        word.format(*each)
+        for each in [(1, 1, 2, "a"), (1, 5, 2, "c"), (7, 1, 8, "&lt;b"), (7, 5, 8, "d")]
+    )
+    monkeypatch.setattr(
+        module.subprocess, "run",
+        lambda *_, **__: subprocess.CompletedProcess([], 0, output.encode(), b""),
+    )
+    assert [text for text, *_ in module.page_words(Path("x.pdf"))] == ["a", "<b", "c", "d"]
+
+
 OUTLINE = """\
 Document
   Table (block)

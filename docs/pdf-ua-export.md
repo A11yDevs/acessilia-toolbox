@@ -131,6 +131,13 @@ and looks for each caption's text in the `Caption` of its table.
 | `\g__tbl_struct_table_tl`, `g__tag_struct_kids_…_seq` | latex-lab, tagpdf | The children of the table's element |
 | `\MathCollectTrue`, `\l__math_content_template_tl` | latex-lab | A formula's element and alternate text |
 
+### Long code lines
+
+A code line wider than the page breaks at a space and continues on the next line, indented
+by 2 em; its own indentation, repeated spaces and blank lines stay. A tab is set as four
+spaces, whatever its column. LaTeX would let it run past the page
+edge, where it is cut. A single token wider than the page, a long URL for one, still is.
+
 ## Response
 
 The PDF is never inlined. The executor stores it in the artifact store and the
