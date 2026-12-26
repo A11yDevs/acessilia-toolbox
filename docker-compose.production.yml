@@ -21,6 +21,7 @@ services:
       PDF_UA_RENDER_URL: ${PDF_UA_RENDER_URL:-http://pdf-ua-render:5007}
       VERAPDF_VALIDATE_URL: ${VERAPDF_VALIDATE_URL:-http://verapdf-validate:5008}
       MATH_SPEECH_URL: ${MATH_SPEECH_URL:-http://math-speech:5009}
+      PIPER_TTS_URL: ${PIPER_TTS_URL:-http://piper-tts:5012}
       VLM_SERVE_URL: ${VLM_SERVE_URL:?set the authenticated gateway URL in .env}
       VLM_API_KEY: ${VLM_API_KEY:?set gateway key in VLM_API_KEY}
       VLM_MAX_CONCURRENCY: ${VLM_MAX_CONCURRENCY:-4}
@@ -226,6 +227,25 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
+    restart: unless-stopped
+    init: true
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+  piper-tts:
+    # No volume: the voice is in the image, so the approved digest covers it.
+    image: ${PRODUCTION_PIPER_TTS_IMAGE:?set an approved digest in .deploy.env}
+    container_name: piper-tts-production
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - curl -fsS http://localhost:5012/health || exit 1
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
     restart: unless-stopped
     init: true
     logging:
