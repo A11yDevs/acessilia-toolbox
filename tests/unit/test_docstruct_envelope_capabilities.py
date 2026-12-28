@@ -54,6 +54,7 @@ from acessilia_toolbox.providers import (
 )
 
 ALL_OPERATIONS = list(OPERATIONS)
+PROVIDER_VERSIONS = {VISUAL: "1.0.0", TABLES: "1.0.1"}
 BOTH = [VISUAL, TABLES]
 #: Properties that may be absent: the TableAst tree and the two normalize sources.
 OPTIONAL = {"header", "scope", "rowspan", "colspan", "metadata", "caption", "body", "footer"}
@@ -226,7 +227,7 @@ def test_binding_is_recomputable_from_the_request_as_sent(operation: str) -> Non
             if OPERATIONS[operation] == VISUAL
             else "table-normalize/1.0.0"
         ),
-        "provider": "1.0.0",
+        "provider": PROVIDER_VERSIONS[OPERATIONS[operation]],
         "docstruct": "0.6.8",
     }
     content = {k: v for k, v in body.items() if k not in ("contract", "operation")}
@@ -513,7 +514,7 @@ def test_cache_is_idempotent_and_invalidated_by_a_new_composition(
     first, repeated = execute(), execute()
     assert (first.provenance.cache_hit, repeated.provenance.cache_hit) == (False, True)
     assert repeated.document == first.document
-    assert first.provenance.provider_version == "1.0.0"
+    assert first.provenance.provider_version == PROVIDER_VERSIONS[capability]
     assert first.provenance.model_versions["docstruct"] == "0.6.8"
 
     provider_class = create_adapter(descriptor(capability)).__class__
@@ -541,7 +542,7 @@ def test_every_deployment_registers_both_providers(config: Path) -> None:
 
     for capability, provider in PROVIDERS.items():
         entry = registry.resolve(capability, provider)
-        assert (entry.version, entry.timeout_seconds) == ("1.0.0", 30)
+        assert (entry.version, entry.timeout_seconds) == (PROVIDER_VERSIONS[capability], 30)
         assert entry.media_types == ["application/json"]
 
 

@@ -7,7 +7,8 @@ import random
 from typing import Any
 
 import pytest
-from docstruct.tables.ast import effective_section_row_widths
+from docstruct.export.html import document_to_html
+from docstruct.tables.ast import effective_section_row_widths, linearize_table_for_text
 from docstruct.tables.text_rows import rows_from_visual_table_text
 from tests.fixtures.docstruct_envelope import (
     TABLES,
@@ -458,10 +459,96 @@ def test_all_header_rows_keep_the_last_one_in_the_body_and_empty_cells_stay_vali
     result = run(structured_request([[cell("", header=True)], [cell("", header=True)]]))
 
     assert result["table_ast"] == {
-        "header": [{"cells": [{"text": "", "header": True}]}],
-        "body": [{"cells": [{"text": "", "header": True}]}],
+        "header": [{"cells": [{"text": "", "header": True, "scope": "col"}]}],
+        "body": [{"cells": [{"text": ""}]}],
     }
     assert (result["valid"], result["error_reason"], result["row_count"]) == (True, None, 2)
+
+
+ISOTOPES = [
+    ["Isotopes", "Atomic Mass of the Isotope (u)", "Natural Abundance (%)"],
+    ["35Cl", "34.97", "75.76"],
+    ["37Cl", "36.97", "24.24"],
+]
+
+
+@pytest.mark.parametrize(
+    "scopes",
+    [("col", "row", "row"), ("col", "colgroup", "colgroup"), ("none", "none", "none")],
+    ids=["rows-as-row-headers", "rows-as-column-groups", "no-scope"],
+)
+def test_a_reading_with_only_headers_gets_its_data_back_in_the_exports(scopes):
+    """Slide 15 of 006: both readings of A11yDevs/acessilia#1330, up to TXT and HTML."""
+    result = run(
+        structured_request(
+            [
+                [cell(text, header=True, scope=scope) for text in row]
+                for row, scope in zip(ISOTOPES, scopes, strict=True)
+            ]
+        )
+    )
+
+    tree = result["table_ast"]
+    assert [len(tree["header"]), len(tree["body"])] == [1, 2]
+    assert tree["body"][0]["cells"] == [{"text": text} for text in ISOTOPES[1]]
+    block = {"id": "t", "type": "table", "text": "", "table_ast": tree}
+    lines = "\n".join(linearize_table_for_text(block))
+    first, second = (
+        "; ".join(f"{name}: {value}" for name, value in zip(ISOTOPES[0], row, strict=True))
+        for row in ISOTOPES[1:]
+    )
+    assert first in lines and second in lines
+    html = document_to_html(
+        {
+            "title": "T",
+            "language": "en",
+            "sections": [{"id": "s", "title": "S", "level": 1, "blocks": [block]}],
+        }
+    )
+    head, body = html.split("</thead>")
+    assert head.count('scope="col"') == 3 and "34.97" not in head
+    assert body.count("<td") == 6 and "<th" not in body
+
+
+@pytest.mark.parametrize(
+    ("rows", "headers"),
+    [
+        # A group over subheaders, a cell that goes down two rows, and a group over numbers.
+        ([[("A", 2, 1)], [("x", 1, 1), ("y", 1, 1)], [("1", 1, 1), ("2", 1, 1)]], 2),
+        ([[("A", 1, 2), ("B", 1, 1)], [("b", 1, 1)], [("1", 1, 1), ("2", 1, 1)]], 2),
+        ([[("A", 2, 1)], [("1.5", 1, 1), ("2", 1, 1)], [("3", 1, 1), ("4", 1, 1)]], 1),
+        ([[("A", 2, 1)], [("x", 1, 1), ("y", 1, 1)]], 1),
+    ],
+    ids=["subheaders", "rowspan", "group-over-numbers", "two-rows"],
+)
+def test_the_header_rows_of_a_reading_with_only_headers(rows, headers):
+    tree = run(
+        structured_request(
+            [
+                [cell(text, header=True, colspan=cols, rowspan=down) for text, cols, down in row]
+                for row in rows
+            ]
+        )
+    )["table_ast"]
+
+    assert len(tree["header"]) == headers
+    assert not any(c.get("header") for row in tree["body"] for c in row["cells"])
+
+
+def test_a_legitimate_reading_keeps_its_headers():
+    """Two header rows and a row header in the first column."""
+    rows = [
+        [cell("Group", header=True, scope="colgroup", colspan=3)],
+        [cell(text, header=True, scope="col") for text in ("Name", "2024", "2025")],
+        [cell("Total", header=True, scope="row"), cell("1"), cell("2")],
+    ]
+
+    tree = run(structured_request(rows))["table_ast"]
+
+    assert len(tree["header"]) == 2
+    assert tree["body"] == [
+        {"cells": [{"text": "Total", "header": True, "scope": "row"}, {"text": "1"}, {"text": "2"}]}
+    ]
 
 
 def test_a_received_ast_is_normalized():

@@ -15,6 +15,7 @@ from pydantic import BaseModel, TypeAdapter
 from acessilia_toolbox.operations.table_normalize import (
     COMPOSITION,
     CONTRACT_V2,
+    PROVIDER_VERSION,
     TableNormalizeRequestAdapter,
     TableNormalizeV2RequestAdapter,
     run_table_normalize,
@@ -26,6 +27,7 @@ CAPABILITY = "document.table.normalize"
 
 
 class DocstructTablesProvider(DocstructEnvelopeProvider):
+    implemented_version = PROVIDER_VERSION
     capability = CAPABILITY
     label = "table-normalize"
     composition = COMPOSITION

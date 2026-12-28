@@ -58,6 +58,7 @@ class ParsedEnvelope(NamedTuple):
 class DocstructEnvelopeProvider:
     """Base of the providers serving one strict-envelope docstruct capability."""
 
+    #: A provider whose results change alone names its own version here.
     implemented_version = PROVIDER_VERSION
     version_policy = "fixed"
 
@@ -207,7 +208,7 @@ class DocstructEnvelopeProvider:
 
     def reported_versions(self) -> dict[str, str]:
         return {
-            "provider": PROVIDER_VERSION,
+            "provider": self.implemented_version,
             "runtime": toolbox_version,
             "docstruct": docstruct_envelope.DOCSTRUCT_VERSION,
             "composition": self.composition,
@@ -220,7 +221,7 @@ class DocstructEnvelopeProvider:
         return ProviderHealth(
             provider=self.descriptor.id,
             healthy=self._pinned(),
-            version=PROVIDER_VERSION,
+            version=self.implemented_version,
             checked_at=datetime.now(UTC),
         )
 

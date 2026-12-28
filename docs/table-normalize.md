@@ -1,7 +1,7 @@
 # `document.table.normalize`
 
 Deterministic table evidence composed from docstruct, in process (provider
-`docstruct-tables` 1.0.0). It never replaces a table or decides a review
+`docstruct-tables` 1.0.1). It never replaces a table or decides a review
 (A11yDevs/acessilia#1135, phase 1).
 
 Two versions are published. `@1` is unchanged; `@2` adds the `assess_garble`
@@ -45,6 +45,13 @@ Exactly one source:
 - `structured_rows`: builds the AST with leading header rows, `notes` as
   full-width footer rows and `warnings` in metadata. Empty cells do not
   invalidate it. `row_count` counts input rows.
+  When **every** cell is marked as a header (`header` or a `scope`) and there are two
+  rows or more, the marks do not tell headers from data, and they are corrected
+  (A11yDevs/acessilia#1330). The first row heads the columns, with `scope`
+  `colgroup` for a cell with `colspan` and `col` for the others. So do the rows its
+  cells reach by `rowspan`, and the row under a `colspan` when none of its cells is a
+  number. Every other cell becomes data, the first column included, and at least one
+  row stays in the body. A reading with one data cell, or one row, is not changed.
 - `table_ast`: normalizes the received AST. `caption` must be `null` and
   `notes` and `warnings` empty. `row_count` counts rows of the result.
 
