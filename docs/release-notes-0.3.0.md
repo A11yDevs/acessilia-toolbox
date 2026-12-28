@@ -222,6 +222,15 @@ and Docling's own replacements aside). In every other case, a scanned page for o
 stays as Docling gave it. The recorded options gain `code_lines`, so earlier cached
 extractions are not reused.
 
+## Characters of a symbol font keep their meaning
+
+Many PDFs draw `⋅`, `×` or a bullet with the Symbol or Wingdings font and give the font's own
+code as text, such as `U+F0D7`. No screen reader says such a code, and a PDF/UA with one is
+refused by veraPDF (ISO 14289-1, 7.21.8). For a PDF, `document.structure.extract` with Docling
+now puts the Unicode character in its place, by the font that the PDF names. A code of any
+other font stays as it came. The recorded options gain `symbol_fonts`, so earlier cached
+extractions are not reused.
+
 ## Docstruct 0.6.5
 
 The pinned `acessilia-docstruct` moves from 0.6.4 to 0.6.5. A canonical document with a
