@@ -62,8 +62,9 @@ MAX_AST_BYTES = int(os.environ.get("PDF_UA_MAX_AST_BYTES", str(20 * 1024 * 1024)
 # Keep the tail of a LaTeX log: the first error is what callers need, and a
 # full log would bloat the error response.
 STDERR_TAIL_CHARS = 2000
-# Before every formula the template writes this marker to the LaTeX log; the
-# last one before a compile error names the formula the engine refused.
+# Before every formula the formula_alt.lua filter writes this marker to the
+# LaTeX log through \AccessiliaFormulaMarker, defined in pdf_ua.tex; the last
+# one before a compile error names the formula the engine refused.
 FORMULA_MARKER = "ACCESSILIA-FORMULA-"
 LATEX_OUTPUT_MARKER = "[makePDF] LaTeX output"
 RAW_TEX_FORMATS = {"latex", "tex", "context"}
@@ -240,7 +241,8 @@ def _failed_formula(stderr: str) -> int | None:
     """The 0-based formula whose marker last preceded the LaTeX error.
 
     With ``--verbose`` Pandoc prints the engine's console output, where the
-    template writes ``ACCESSILIA-FORMULA-<n>`` before each formula. Only the
+    formula filter writes ``ACCESSILIA-FORMULA-<n>`` before each formula
+    through ``\\AccessiliaFormulaMarker``, defined in the template. Only the
     last LaTeX output section is read, so the echoed TeX source cannot supply
     a marker of its own.
     """
@@ -253,7 +255,7 @@ def _failed_formula(stderr: str) -> int | None:
         if not text.startswith(FORMULA_MARKER):
             continue
         index = text[len(FORMULA_MARKER) :]
-        if index.isdigit():
+        if re.fullmatch(r"[0-9]{1,9}", index):
             found = int(index)
     return found
 

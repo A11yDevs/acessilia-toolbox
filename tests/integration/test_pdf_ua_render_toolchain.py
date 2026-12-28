@@ -202,6 +202,115 @@ def test_words_are_not_hyphenated_across_lines(server: Any, tmp_path) -> None:
     assert hyphenated == []
 
 
+def test_the_marker_pipeline_names_and_degrades_only_the_refused_formula(
+    server: Any, tmp_path: Path
+) -> None:
+    """RV-03: the real Lua filter, Pandoc verbose log and sidecar header agree."""
+    import httpx
+
+    from acessilia_toolbox.core.capability import CapabilityRegistry
+    from acessilia_toolbox.core.executor import CapabilityExecutor
+    from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
+    from acessilia_toolbox.operations import canonical_export as gate
+    from acessilia_toolbox.providers.pandoc_pdf_ua import PandocPdfUaProvider
+    from acessilia_toolbox.providers.storage import FilesystemArtifactStore
+
+    client = TestClient(server.app)
+    refused_latex = r"\accessiliaundefinedcommand{x}"
+    ast = {
+        "pandoc-api-version": [1, 23, 1],
+        "meta": {},
+        "blocks": [
+            {
+                "t": "Para",
+                "c": [
+                    _math("a + b"),
+                    {"t": "Str", "c": " e "},
+                    _math(refused_latex),
+                    {"t": "Str", "c": " e "},
+                    _math("c + d"),
+                ],
+            },
+        ],
+    }
+
+    response = client.post(
+        "/render",
+        files={"file": ("formulas.json", json.dumps(ast).encode(), "application/json")},
+    )
+
+    assert response.status_code == 422, response.text[:500]
+    assert response.headers["X-Pdf-Failed-Formula"] == "1"
+
+    class ToSidecar(httpx.BaseTransport):
+        def handle_request(self, request: httpx.Request) -> httpx.Response:
+            answer = client.request(
+                request.method,
+                request.url.path,
+                content=request.read(),
+                headers={
+                    "content-type": request.headers.get("content-type", "application/json")
+                },
+            )
+            return httpx.Response(
+                answer.status_code,
+                headers=answer.headers,
+                content=answer.content,
+                request=request,
+            )
+
+    descriptor = ProviderDescriptor.model_validate(
+        {
+            "id": "pandoc-pdf-ua",
+            "version": "1.0",
+            "transport": "http",
+            "endpoint": "http://pdf-ua-render",
+            "timeout_seconds": 180,
+            "capabilities": ["document.export.pdf_ua"],
+            "media_types": ["application/json"],
+        }
+    )
+    adapter = PandocPdfUaProvider(descriptor)
+    adapter._client = lambda timeout=None: httpx.Client(  # type: ignore[method-assign]
+        transport=ToSidecar(), base_url=adapter.base_url
+    )
+    root = Path(__file__).resolve().parents[2]
+    value = json.loads(
+        (
+            root / "tests" / "fixtures" / "canonical_export" / "v1" / "positive"
+            / "varied-request.json"
+        ).read_text()
+    )
+    value["contract"] = "canonical-export@2"
+    value["format"] = value["authorization"]["profile"] = "pdf_ua"
+    value["authorization"]["recovery"] = {"policy": "degrade_math", "max_attempts": 8}
+    value["document"]["sections"][0]["blocks"] = [
+        {"id": f"m{i}", "type": "math", "text": text}
+        for i, text in enumerate(["a + b", refused_latex, "c + d"])
+    ]
+    value["source"]["digest"] = gate.digest(value["document"])
+    executor = CapabilityExecutor(
+        CapabilityRegistry.from_directory(root / "capabilities"),
+        ProviderRegistry([adapter.descriptor]),
+        lambda _: adapter,
+        store=FilesystemArtifactStore(tmp_path / "store"),
+    )
+
+    result = executor.execute(
+        "document.export.pdf_ua",
+        gate.encode(value),
+        filename="formulas.json",
+        media_type="application/json",
+        capability_version=2,
+    )
+
+    recovery = result.document["recovery"]
+    assert recovery["degraded_formulas"] == [1]
+    assert recovery["attempts"] == 1
+    assert recovery["stopped_by"] == "complete"
+    assert recovery["rejection"] == "undefined_command"
+
+
 def test_build_smoke_checks_raw_text_and_list_numbering(server: Any, tmp_path: Path) -> None:
     """Run the same checker as the Docker build against the rendered smoke."""
     import subprocess

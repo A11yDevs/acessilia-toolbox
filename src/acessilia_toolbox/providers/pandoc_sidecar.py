@@ -10,6 +10,7 @@ it as an artifact and neither the cache nor the response carries the bytes.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from time import perf_counter
@@ -229,7 +230,7 @@ class PandocSidecarProvider:
 
 def _failed_formula(response: httpx.Response) -> int | None:
     value = response.headers.get("X-Pdf-Failed-Formula", "")
-    return int(value) if value.isdigit() else None
+    return int(value) if re.fullmatch(r"[0-9]{1,9}", value) else None
 
 
 def _detail(response: httpx.Response) -> str:

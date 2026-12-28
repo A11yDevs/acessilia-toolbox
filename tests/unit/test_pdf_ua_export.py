@@ -10,6 +10,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -27,7 +28,7 @@ from acessilia_toolbox.core.errors import (
 from acessilia_toolbox.core.executor import CapabilityExecutor
 from acessilia_toolbox.core.fingerprint import fingerprint_bytes
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
-from acessilia_toolbox.providers import create_adapter
+from acessilia_toolbox.providers import create_adapter, pandoc_sidecar
 from acessilia_toolbox.providers.pandoc_pdf_ua import PandocPdfUaProvider
 from acessilia_toolbox.providers.storage import FilesystemArtifactStore
 
@@ -424,6 +425,34 @@ def test_server_reports_no_failed_formula_when_no_marker_preceded_the_error(
     response = post_ast(client, AST_BYTES)
     assert response.status_code == 422
     assert "X-Pdf-Failed-Formula" not in response.headers
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("ACCESSILIA-FORMULA-12", 12),
+        ("ACCESSILIA-FORMULA-\u00b2", None),
+        ("ACCESSILIA-FORMULA-" + "9" * 4301, None),
+    ],
+    ids=["valid", "non-ascii-digit", "oversized"],
+)
+def test_server_ignores_malformed_formula_markers(
+    server: Any, line: str, expected: int | None
+) -> None:
+    stderr = f"[INFO] [makePDF] LaTeX output\n  {line}\n"
+    assert server._failed_formula(stderr) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("12", 12), ("\u00b2", None), ("9" * 4301, None)],
+    ids=["valid", "non-ascii-digit", "oversized"],
+)
+def test_the_provider_ignores_a_malformed_failed_formula_header(
+    value: str, expected: int | None
+) -> None:
+    response = SimpleNamespace(headers={"X-Pdf-Failed-Formula": value})
+    assert pandoc_sidecar._failed_formula(response) == expected  # type: ignore[arg-type]
 
 
 def test_server_confines_tex_writes_and_disables_shell_escape(server: Any, tmp_path: Path) -> None:

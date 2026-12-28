@@ -86,8 +86,9 @@ With it, the Toolbox searches for the formulas to show as text:
    first half tried. This is the search the Core ran until now, with the same order and
    attempts.
 
-The sidecar reads the formula from markers the template writes to the LaTeX log before
-each formula: the last marker before the error names it.
+The sidecar reads the formula from markers the Lua filter (`filters/formula_alt.lua`)
+writes to the LaTeX log before each formula through the command the template defines
+(`pdf_ua.tex`): the last marker before the error names it.
 
 The file delivered is always the last one the renderer accepted, and `degraded_formulas`
 describes that file. When a budget ends the search, some of those formulas may be valid.
@@ -107,11 +108,14 @@ file is delivered with `stopped_by: "time"` and is not cached, since another req
 do better; repeating the same operation id returns the recorded result. If there is no
 accepted file yet, the export fails with `provider_timeout`.
 
-The limit is a ceiling. The search by halves starts only with room for three renders,
-540 s, and the other 60 s are for the first render. On the deployed renderer, nine
-renders of a 5-page document with 16 formulas took 42 s: 2.7 to 3.7 s for each refused one
-and 7.3 s for each accepted one. With less than 540 s, a refused document would go straight
-to the version with every formula as text.
+The limit is a ceiling. The search by named formula needs room for two renders (360 s):
+it degrades the named formula and keeps the last render for the version with every
+formula as text; with room for one render only, it goes straight to every formula as
+text. The search by halves starts only with room for three renders (540 s), leaving
+60 s for the first render. On the deployed renderer, nine renders of a 5-page document
+with 16 formulas took 42 s: 2.7 to 3.7 s for each refused one and 7.3 s for each
+accepted one. With less than 360 s of room after the first render, a refused document
+goes straight to the version with every formula as text.
 
 **A client must wait longer than 600 s**, and so must any proxy on the way. The request
 holds one execution slot meanwhile. A cancel takes effect before the next render; the

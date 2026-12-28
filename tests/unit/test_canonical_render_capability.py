@@ -76,7 +76,7 @@ class Sidecar:
         self.refused = refused or set()
         self.renders: list[bytes] = []
         self.before: Callable[[int], httpx.Response | None] = lambda _: None
-        self.mark_formula = True
+        self.mark_formula = False
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/version":
@@ -374,6 +374,7 @@ def test_the_three_refused_formulas_are_the_only_ones_shown_as_text(store, sidec
     """Issue #359: 16 formulas, formulas 3, 9 and 14 refused, the maximum 8 attempts."""
     refused = {3, 9, 14}
     sidecar.refused = {f"x_{{{index}}}" for index in refused}
+    sidecar.mark_formula = True
     value = request_for(formulas=16, recovery=RECOVER)
 
     document = run(executor(store), value).document
@@ -392,10 +393,71 @@ def test_the_three_refused_formulas_are_the_only_ones_shown_as_text(store, sidec
     ]
 
 
+def test_the_named_search_budget_ends_with_every_formula_as_text(store, sidecar):
+    """RV-02: more refused formulas than renders under max_attempts."""
+    refused = {0, 1, 2, 3, 4}
+    sidecar.refused = {f"x_{{{index}}}" for index in refused}
+    sidecar.mark_formula = True
+    policy = {"policy": "degrade_math", "max_attempts": 4}
+
+    document = run(executor(store), request_for(formulas=8, recovery=policy)).document
+
+    recovery = document["recovery"]
+    assert recovery["attempts"] == 4
+    assert recovery["stopped_by"] == "attempts"
+    assert recovery["degraded_formulas"] == list(range(8))
+    source = json.loads(sidecar.renders[0])
+    artifact = store.get(document["artifact"]["artifact_id"])
+    shown = json.loads(artifact.removeprefix(MAGIC["pdf_ua"]))
+    assert shown == degrade_math_to_text(source, indices=set(recovery["degraded_formulas"]))
+
+
+def test_the_named_search_time_limit_stops_and_does_not_cache(store, sidecar, monkeypatch):
+    """RV-02: time exhaustion after a named refusal."""
+    refused = {0, 5}
+    sidecar.refused = {f"x_{{{index}}}" for index in refused}
+    sidecar.mark_formula = True
+    clock(monkeypatch, sidecar, 150.0)
+    cache = MemoryCache()
+
+    recovery = run(
+        executor(store, cache=cache), request_for(formulas=8, recovery=RECOVER)
+    ).document["recovery"]
+
+    assert len(sidecar.renders) == 3
+    assert recovery["attempts"] == 2
+    assert recovery["stopped_by"] == "time"
+    assert recovery["degraded_formulas"] == list(range(8))
+    assert cache.entries == {}
+
+
+def test_an_unnamed_refusal_after_a_named_one_degrades_every_formula(store, sidecar):
+    """RV-02: the sidecar names the first culprit and stops naming later refusals."""
+    sidecar.refused = {"x_{0}", "x_{5}"}
+    sidecar.mark_formula = True
+
+    def stop_naming_on_second(count: int) -> None:
+        if count == 2:
+            sidecar.mark_formula = False
+
+    sidecar.before = stop_naming_on_second
+    policy = {"policy": "degrade_math", "max_attempts": 2}
+
+    document = run(executor(store), request_for(formulas=8, recovery=policy)).document
+
+    recovery = document["recovery"]
+    assert recovery["attempts"] == 2
+    assert recovery["stopped_by"] == "attempts"
+    assert recovery["degraded_formulas"] == list(range(8))
+    source = json.loads(sidecar.renders[0])
+    artifact = store.get(document["artifact"]["artifact_id"])
+    shown = json.loads(artifact.removeprefix(MAGIC["pdf_ua"]))
+    assert shown == degrade_math_to_text(source, indices=set(recovery["degraded_formulas"]))
+
+
 @pytest.mark.parametrize("attempts", [1, 2, 3])
 def test_the_attempt_limit_still_delivers_an_accepted_file(store, sidecar, attempts):
     sidecar.refused = {"x_{3}"}
-    sidecar.mark_formula = False
     policy = {"policy": "degrade_math", "max_attempts": attempts}
 
     result = run(executor(store), request_for(formulas=8, recovery=policy))
@@ -469,7 +531,6 @@ def test_the_time_limit_delivers_the_best_file_and_does_not_cache_it(
     store, sidecar, monkeypatch
 ):
     sidecar.refused = {"x_{0}"}
-    sidecar.mark_formula = False
     clock(monkeypatch, sidecar, 150.0)
     cache = MemoryCache()
 
@@ -627,7 +688,6 @@ def test_only_the_renderer_files_that_shape_a_format_are_in_its_identity(
 def test_a_repeated_operation_replays_a_time_limited_result(store, sidecar, monkeypatch):
     monkeypatch.setattr("acessilia_toolbox.api.auth.TOOLBOX_API_KEY", "render-key")
     sidecar.refused = {"x_{0}"}
-    sidecar.mark_formula = False
     clock(monkeypatch, sidecar, 150.0)
     client = TestClient(
         create_app(CAPABILITIES, PROVIDERS, store=store),
