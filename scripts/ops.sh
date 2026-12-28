@@ -124,9 +124,10 @@ _tracked_branch() {
 }
 
 _pr_field() {
-  # $1 = head, $2 = base, $3 = jq expression over the most recent PR
+  # $1 = head, $2 = base, $3 = jq expression over the most recent PR that is open
+  # or merged (as in _pr_state, one closed without a merge does not count)
   gh pr list -R "$REPO" --head "$1" --base "$2" --state all \
-    --json number,state,mergeCommit --jq ".[0] | $3"
+    --json number,state,mergeCommit --jq "map(select(.state == \"MERGED\" or .state == \"OPEN\")) | .[0] | $3"
 }
 
 _remote_tag_commit() {
@@ -267,7 +268,7 @@ _bhs_finish() {
     echo "  develop: ${develop_state}"
 
     # A release that took no fix has nothing to carry over, so no sync PR exists.
-    if [[ "$develop_state" != @(MERGED|OPEN) ]] && git merge-base --is-ancestor "origin/${branch}" origin/develop; then
+    if [[ ! "$develop_state" =~ ^(MERGED|OPEN)$ ]] && git merge-base --is-ancestor "origin/${branch}" origin/develop; then
       echo "           (no sync PR needed: develop already contains ${branch})"
       develop_state=MERGED
     fi
@@ -520,10 +521,15 @@ _track() {
 }
 
 _services_up() {
-  local sidecars
+  # Asks of the sidecars what _check_sidecars does, or the wait would end on one
+  # that the check right after it reports.
+  local sidecars name state health
   curl -fsS --max-time 5 "$HEALTH_URL" >/dev/null 2>&1 || return 1
   sidecars="$(_sidecars)" || return 1
-  ! grep -q '|starting$' <<< "$sidecars"
+  while IFS='|' read -r name _ state health; do
+    [ -n "$name" ] || continue
+    [ "$state" = running ] && [ "$health" != starting ] && [ "$health" != unhealthy ] || return 1
+  done <<< "$sidecars"
 }
 
 # `compose up -d` returns before the services answer; a `check` right after it
