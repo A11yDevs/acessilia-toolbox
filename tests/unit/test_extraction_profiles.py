@@ -36,6 +36,7 @@ from acessilia_toolbox.providers.docling import (
     DoclingProvider,
 )
 from acessilia_toolbox.providers.docling_code_lines import CODE_LINES_VERSION
+from acessilia_toolbox.providers.docling_symbol_fonts import SYMBOL_FONTS_VERSION
 from acessilia_toolbox.providers.mineru import MineruProvider
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -59,6 +60,8 @@ ACCEPTED: dict[type, dict[str, tuple[Any, ...] | None]] = {
         **dict.fromkeys(_DOCLING_DISABLED_ENRICHMENTS, (False,)),
         # Reads the lines of a code listing in the PDF's own text; recognizes nothing.
         "code_lines": (CODE_LINES_VERSION,),
+        # Names the characters of a symbol font by the PDF's own fonts; recognizes nothing.
+        "symbol_fonts": (SYMBOL_FONTS_VERSION,),
     },
     MineruProvider: {
         "tier": ("basic",),  # the only one reviewed; it does recognize formulas
@@ -165,6 +168,7 @@ def test_every_option_docling_forwards_is_classified() -> None:
         *_FORWARDABLE_PARAMS,
         *_DOCLING_DISABLED_ENRICHMENTS,
         "code_lines",  # the adapter's own step, not forwarded
+        "symbol_fonts",  # idem
     }
 
 

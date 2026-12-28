@@ -26,6 +26,10 @@ from acessilia_toolbox.providers.docling_code_lines import (
     restore_code_lines,
 )
 from acessilia_toolbox.providers.docling_document import DoclingServeDocument
+from acessilia_toolbox.providers.docling_symbol_fonts import (
+    SYMBOL_FONTS_VERSION,
+    name_symbol_characters,
+)
 from acessilia_toolbox.providers.http_support import (
     format_http_error,
     note_answer,
@@ -61,6 +65,7 @@ class DoclingProvider:
         return {
             **_effective_options(self.descriptor, parameters),
             "code_lines": CODE_LINES_VERSION,
+            "symbol_fonts": SYMBOL_FONTS_VERSION,
         }
 
     def execute(
@@ -82,9 +87,12 @@ class DoclingProvider:
             document = self._convert(client, payload, filename, media_type, params)
             versions = self._server_versions(client)
 
-        cache_write_allowed = media_type != "application/pdf" or restore_code_lines(
-            document, payload
-        )
+        cache_write_allowed = True
+        if media_type == "application/pdf":
+            # Both always run: the first one failing does not stop the other.
+            cache_write_allowed = all(
+                [restore_code_lines(document, payload), name_symbol_characters(document, payload)]
+            )
 
         reported_version = _pick_version(versions, "")
         components = _components(versions)
