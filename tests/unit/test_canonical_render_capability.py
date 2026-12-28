@@ -77,6 +77,7 @@ class Sidecar:
         self.renders: list[bytes] = []
         self.before: Callable[[int], httpx.Response | None] = lambda _: None
         self.mark_formula = False
+        self.detail = f"! Undefined control sequence. {SECRET} \\chemfig{{SEGREDO}}"
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/version":
@@ -94,9 +95,7 @@ class Sidecar:
         ]
         if refused_positions:
             failed = refused_positions[0] if self.mark_formula else None
-            return refusal(
-                f"! Undefined control sequence. {SECRET} \\chemfig{{SEGREDO}}", failed=failed
-            )
+            return refusal(self.detail, failed=failed)
         kind = "docx" if request.url.path.endswith("docx") else "pdf_ua"
         return httpx.Response(200, content=MAGIC[kind] + ast)
 
@@ -429,6 +428,98 @@ def test_the_named_search_time_limit_stops_and_does_not_cache(store, sidecar, mo
     assert recovery["stopped_by"] == "time"
     assert recovery["degraded_formulas"] == list(range(8))
     assert cache.entries == {}
+
+
+def test_the_named_search_fallback_under_time_pressure_is_not_complete(
+    store, sidecar, monkeypatch
+):
+    """AR-02: the last allowed render goes to every formula as text and is not refined."""
+    sidecar.refused = {"x_{0}", "x_{1}"}
+    sidecar.mark_formula = True
+    cache = MemoryCache()
+    now = [0.0]
+
+    def step(count: int) -> None:
+        now[0] += {1: 130.0, 2: 120.0, 3: 10.0}.get(count, 0.0)
+
+    sidecar.before = step
+    monkeypatch.setattr(pandoc_canonical, "perf_counter", lambda: now[0])
+
+    document = run(
+        executor(store, cache=cache),
+        request_for(formulas=4, recovery=RECOVER),
+    ).document
+
+    recovery = document["recovery"]
+    assert len(sidecar.renders) == 3
+    assert recovery["attempts"] == 2
+    assert recovery["stopped_by"] == "time"
+    assert recovery["degraded_formulas"] == [0, 1, 2, 3]
+    assert cache.entries == {}
+
+
+def test_an_unnamed_refusal_after_a_named_one_settles_the_remaining_formulas(
+    store, sidecar
+):
+    """AR-02: a refusal of {0} proves formula 1 is refused; no redundant re-render."""
+    sidecar.refused = {"x_{0}", "x_{1}"}
+    sidecar.mark_formula = True
+
+    def stop_naming_on_second(count: int) -> None:
+        if count == 2:
+            sidecar.mark_formula = False
+            sidecar.detail = "! LaTeX Error"
+
+    sidecar.before = stop_naming_on_second
+
+    document = run(
+        executor(store),
+        request_for(formulas=2, recovery={"policy": "degrade_math", "max_attempts": 4}),
+    ).document
+
+    recovery = document["recovery"]
+    assert len(sidecar.renders) == 3
+    assert recovery["attempts"] == 2
+    assert recovery["stopped_by"] == "complete"
+    assert recovery["degraded_formulas"] == [0, 1]
+
+
+def test_a_single_refused_formula_fails_after_one_recovery_render(store, sidecar):
+    """AR-02: with every formula already degraded, the refusal propagates without a retry."""
+    sidecar.refused = {"x_{0}"}
+    sidecar.mark_formula = True
+
+    def keep_refusing(count: int) -> httpx.Response | None:
+        return refusal("! LaTeX Error") if count >= 2 else None
+
+    sidecar.before = keep_refusing
+
+    with pytest.raises(RenderRejectedError):
+        run(executor(store), request_for(formulas=1, recovery=RECOVER))
+    assert len(sidecar.renders) == 2
+
+
+def test_the_unnamed_refusal_fallback_needs_room_for_a_render(
+    store, sidecar, monkeypatch, tmp_path
+):
+    """AR-01: if the failed named render left no time for another, stop before rendering."""
+    sidecar.refused = {"x_{0}", "x_{1}"}
+    sidecar.mark_formula = True
+    now = [0.0]
+
+    def step(count: int) -> None:
+        now[0] += 130.0 if count == 1 else 300.0
+        if count == 2:
+            sidecar.mark_formula = False
+            sidecar.detail = "! LaTeX Error"
+
+    sidecar.before = step
+    monkeypatch.setattr(pandoc_canonical, "perf_counter", lambda: now[0])
+
+    with pytest.raises(ProviderTimeoutError):
+        run(executor(store), request_for(formulas=2, recovery=RECOVER))
+    assert len(sidecar.renders) == 2
+    assert stored_files(tmp_path) == []
 
 
 def test_an_unnamed_refusal_after_a_named_one_degrades_every_formula(store, sidecar):

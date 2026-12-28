@@ -59,10 +59,11 @@ class MathRecovery:
 
     def run(self) -> RecoveredPdf:
         if self._refused:
-            self._follow_culprits()
+            if self._follow_culprits():
+                self._refine()
         else:
             self._establish()
-        self._refine()
+            self._refine()
         assert self._accepted is not None
         content, degraded = self._accepted
         return RecoveredPdf(content, degraded, self._attempts, self._stop_reason())
@@ -94,30 +95,43 @@ class MathRecovery:
         self._accepted = (content, degraded)
         return True
 
-    def _follow_culprits(self) -> None:
-        """Degrade the formulas the renderer names, keeping room for an accepted file."""
+    def _follow_culprits(self) -> bool:
+        """Degrade the formulas the renderer names, keeping room for an accepted file.
+
+        Returns whether the remaining untested formulas may be refined: false when the
+        last allowed render went to the version with every formula as text before they
+        were proven to hold a refused formula.
+        """
         while self._accepted is None:
             if self._room() < 1:
                 raise ProviderTimeoutError("No time left to recover the PDF/UA.")
+            degraded = frozenset(self._refused)
+            if degraded == self._everything:
+                self._attempts += 1
+                self._accepted = (self._render(self._everything), self._everything)
+                return True
             if self._room() == 1:
                 self._accept_everything()
-                return
-            degraded = frozenset(self._refused)
+                # The remaining formulas are untested, so this is not complete.
+                self._pending.append(sorted(self._everything - self._refused))
+                return False
             if self._try(degraded):
-                return
+                return True
             culprit = self._failed_formula
             if culprit is not None and culprit not in degraded:
                 self._refused.add(culprit)
                 continue
+            if self._room() < 1:
+                raise ProviderTimeoutError("No time left to recover the PDF/UA.")
             self._accept_everything()
-            return
+            # ``degraded`` was refused, so the remaining formulas hold a culprit.
+            self._settle(sorted(self._everything - self._refused))
+            return True
+        return True
 
     def _accept_everything(self) -> None:
         self._attempts += 1
         self._accepted = (self._render(self._everything), self._everything)
-        remaining = sorted(self._everything - self._refused)
-        if remaining:
-            self._pending.append(remaining)
 
     def _settle(self, group: list[int]) -> None:
         """Record a group that is known to hold a refused formula."""
