@@ -1,5 +1,6 @@
 """scripts/staging-update.sh against stubbed curl and docker commands."""
 
+import fcntl
 import hashlib
 import json
 import os
@@ -22,7 +23,9 @@ case "$*" in
     else
       printf '{"services":{}}'
     fi ;;
-  compose*"ps -a --services"*) printf '%b' "${COMPOSE_SERVICES:-}" ;;
+  compose*"ps -a --services"*)
+    [ -z "${DOCKER_FAIL_PS:-}" ] || exit 1
+    printf '%b' "${COMPOSE_SERVICES:-}" ;;
   "ps -a -q "*"com.docker.compose.service="*)
     args="$*"
     svc="${args##*com.docker.compose.service=}"
@@ -304,3 +307,40 @@ def test_never_removes_a_sidecar_that_is_not_optional(tmp_path):
 
     assert "def456" not in docker_calls.replace("com.docker.compose.service=mineru-serve", "")
     assert "rm -f def456" not in docker_calls
+
+
+def _failed(staging_dir: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [str(staging_dir / "staging-update.sh")],
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_unanswered_container_listing_updates_nothing(tmp_path):
+    """Read as "no sidecars", it would leave them on the old commit for good."""
+    staging_dir, env = _staging(tmp_path, "", _CURL_OK)
+    env["DOCKER_FAIL_PS"] = "1"
+
+    result = _failed(staging_dir, env)
+
+    assert result.returncode == 1
+    assert "nothing was changed" in result.stderr
+    assert " pull " not in (staging_dir / "docker-args.txt").read_text()
+    assert not (staging_dir / "var" / "data" / ".last_sha").exists()
+
+
+def test_track_waits_for_a_running_update_and_the_timer_skips(tmp_path):
+    staging_dir, env = _staging(tmp_path, "", _CURL_OK)
+    with (staging_dir / "var" / "data" / ".update.lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        skipped = _failed(staging_dir, env)
+        waited = _failed(staging_dir, {**env, "UPDATE_LOCK_WAIT": "1"})
+
+    assert skipped.returncode == 0
+    assert "Skipping" in skipped.stdout
+    assert waited.returncode == 1
+    assert "still running after 1 s" in waited.stderr
+    assert not (staging_dir / "docker-args.txt").exists()
