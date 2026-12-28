@@ -75,14 +75,25 @@ Everything but the rendering is computed again before the result is returned.
 Without authorization, a formula that LaTeX refuses fails the export after one render.
 With it, the Toolbox searches for the formulas to show as text:
 
-1. It gets a first accepted file, trying half of the formulas as text, then the other
-   half, then all of them. If formulas without MathML are at most half of the document,
-   they are the first half tried.
-2. It restores formulas by halves, the largest unresolved group first.
+1. When the refusal names the formula the LaTeX log stopped at (a rejection of an
+   undefined command), it shows that formula as text and renders again. Each refused
+   render names one more refused formula, so the search takes one render per refused
+   formula, including the accepted one, when the budget leaves room for a fallback.
+2. When the refusal names no formula (other rejections, or a sidecar that does not report
+   it), it gets a first accepted file, trying half of the formulas as text, then the
+   other half, then all of them, and restores formulas by halves, the largest unresolved
+   group first. If formulas without MathML are at most half of the document, they are the
+   first half tried. This is the search the Core ran until now, with the same order and
+   attempts.
+
+The sidecar reads the formula from markers the template writes to the LaTeX log before
+each formula: the last marker before the error names it.
 
 The file delivered is always the last one the renderer accepted, and `degraded_formulas`
 describes that file. When a budget ends the search, some of those formulas may be valid.
-This is the search the Core ran until now, with the same order and attempts.
+In the search by named formula, the last render the budget allows shows every formula as
+text instead of risking a refused render, so a file is still delivered; `stopped_by` says
+which budget ended the search.
 
 Only a refusal of the content (`422` from the sidecar) starts or continues the search. An
 unreachable renderer, a timeout, a malformed or oversized AST, or raw TeX ends the export

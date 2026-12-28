@@ -384,6 +384,46 @@ def test_server_reports_pandoc_failures_as_unprocessable(
     response = post_ast(client, AST_BYTES)
     assert response.status_code == 422
     assert "Undefined control sequence" in response.json()["detail"]
+    assert "X-Pdf-Failed-Formula" not in response.headers
+
+
+def test_server_names_the_formula_the_latex_log_stopped_at(
+    server: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(server, "_missing_components", lambda: [])
+    stderr = (
+        "[INFO] [makePDF] Source:\n"
+        "  \\AccessiliaFormulaMarker{9}\n"
+        "[INFO] [makePDF] LaTeX output\n"
+        "  ACCESSILIA-FORMULA-0\n"
+        "  ACCESSILIA-FORMULA-1\n"
+        "  ! Undefined control sequence.\n"
+        "  l.4 ...\n"
+        "Error producing PDF.\n"
+    )
+
+    def failing_run(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.CompletedProcess(args, 43, b"", stderr.encode())
+
+    monkeypatch.setattr(server.subprocess, "run", failing_run)
+    response = post_ast(client, AST_BYTES)
+    assert response.status_code == 422
+    assert response.headers["X-Pdf-Failed-Formula"] == "1"
+
+
+def test_server_reports_no_failed_formula_when_no_marker_preceded_the_error(
+    server: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(server, "_missing_components", lambda: [])
+    stderr = "[INFO] [makePDF] LaTeX output\n  ! Package fontspec Error:\n"
+
+    def failing_run(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.CompletedProcess(args, 43, b"", stderr.encode())
+
+    monkeypatch.setattr(server.subprocess, "run", failing_run)
+    response = post_ast(client, AST_BYTES)
+    assert response.status_code == 422
+    assert "X-Pdf-Failed-Formula" not in response.headers
 
 
 def test_server_confines_tex_writes_and_disables_shell_escape(server: Any, tmp_path: Path) -> None:
@@ -453,6 +493,7 @@ def test_server_renders_through_the_formula_alt_filter(
 
     assert f"--lua-filter={server.FORMULA_ALT_FILTER_PATH}" in commands[0]
     assert f"--lua-filter={server.REPEATED_TITLE_FILTER_PATH}" in commands[0]
+    assert "--verbose" in commands[0]
 
 
 def test_toolchain_reports_the_digest_of_each_file_that_shapes_the_output(server: Any) -> None:
@@ -510,6 +551,17 @@ def test_template_guards_the_internal_math_collect_command() -> None:
     # The filter goes through the template's command, never the internal one.
     assert "\\\\AccessiliaFormulaCollect" in source
     assert "MathCollectTrue" not in source
+
+
+def test_formula_alt_filter_marks_each_formula_for_the_latex_log() -> None:
+    template = (SERVER_PATH.parent / "templates" / "pdf_ua.tex").read_text(encoding="utf-8")
+    assert (
+        "\\newcommand{\\AccessiliaFormulaMarker}[1]{\\typeout{ACCESSILIA-FORMULA-#1}}"
+        in template
+    )
+    source = (SERVER_PATH.parent / "filters" / "formula_alt.lua").read_text(encoding="utf-8")
+    assert "function Math(math)" in source
+    assert '\\\\AccessiliaFormulaMarker{' in source
 
 
 def test_template_sets_math_with_unicode_math_after_fontspec() -> None:

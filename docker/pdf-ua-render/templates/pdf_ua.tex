@@ -44,6 +44,11 @@
 \NewDocumentCommand \AccessiliaFormulaCollect { } { \MathCollectTrue }
 \ExplSyntaxOff
 
+% Written before every formula by filters/formula_alt.lua. The LaTeX log then
+% names the formula a compile error stopped at, so the recovery degrades that
+% one instead of searching the document by halves.
+\newcommand{\AccessiliaFormulaMarker}[1]{\typeout{ACCESSILIA-FORMULA-#1}}
+
 % unicode-math sets a math letter as its Mathematical Alphanumeric Symbol
 % (v is U+1D463 MATHEMATICAL ITALIC SMALL V), and the font's ToUnicode CMap
 % gives that plane-1 character to the text layer. A reader that ignores the

@@ -76,6 +76,7 @@ class Sidecar:
         self.refused = refused or set()
         self.renders: list[bytes] = []
         self.before: Callable[[int], httpx.Response | None] = lambda _: None
+        self.mark_formula = True
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/version":
@@ -86,8 +87,16 @@ class Sidecar:
         answer = self.before(len(self.renders))
         if answer is not None:
             return answer
-        if self.refused & set(math_of(json.loads(ast))):
-            return refusal(f"! Undefined control sequence. {SECRET} \\chemfig{{SEGREDO}}")
+        refused_positions = [
+            index
+            for index, formula in enumerate(math_of(json.loads(ast)))
+            if formula in self.refused
+        ]
+        if refused_positions:
+            failed = refused_positions[0] if self.mark_formula else None
+            return refusal(
+                f"! Undefined control sequence. {SECRET} \\chemfig{{SEGREDO}}", failed=failed
+            )
         kind = "docx" if request.url.path.endswith("docx") else "pdf_ua"
         return httpx.Response(200, content=MAGIC[kind] + ast)
 
@@ -95,8 +104,11 @@ class Sidecar:
 MARKERS = {f"[{end}{word}]" for word in ("imagem", "tabela", "fórmula") for end in ("", "/")}
 
 
-def refusal(detail: str, status: int = 422) -> httpx.Response:
-    return httpx.Response(status, json={"detail": f"pandoc failed: {detail}"})
+def refusal(detail: str, status: int = 422, failed: int | None = None) -> httpx.Response:
+    headers = {"X-Pdf-Failed-Formula": str(failed)} if failed is not None else None
+    return httpx.Response(
+        status, json={"detail": f"pandoc failed: {detail}"}, headers=headers
+    )
 
 
 def math_of(node: Any) -> list[str]:
@@ -358,9 +370,32 @@ def test_a_formula_without_mathml_is_tried_first(store, sidecar):
     assert (recovery["attempts"], recovery["degraded_formulas"]) == (1, [6])
 
 
+def test_the_three_refused_formulas_are_the_only_ones_shown_as_text(store, sidecar):
+    """Issue #359: 16 formulas, formulas 3, 9 and 14 refused, the maximum 8 attempts."""
+    refused = {3, 9, 14}
+    sidecar.refused = {f"x_{{{index}}}" for index in refused}
+    value = request_for(formulas=16, recovery=RECOVER)
+
+    document = run(executor(store), value).document
+
+    recovery = document["recovery"]
+    assert recovery["degraded_formulas"] == sorted(refused)
+    assert recovery["attempts"] == 3
+    assert recovery["stopped_by"] == "complete"
+    assert recovery["rejection"] == "undefined_command"
+    source = json.loads(sidecar.renders[0])
+    artifact = store.get(document["artifact"]["artifact_id"])
+    shown = json.loads(artifact.removeprefix(MAGIC["pdf_ua"]))
+    assert shown == degrade_math_to_text(source, indices=refused)
+    assert math_of(shown) == [
+        f"x_{{{index}}}" for index in range(16) if index not in refused
+    ]
+
+
 @pytest.mark.parametrize("attempts", [1, 2, 3])
 def test_the_attempt_limit_still_delivers_an_accepted_file(store, sidecar, attempts):
     sidecar.refused = {"x_{3}"}
+    sidecar.mark_formula = False
     policy = {"policy": "degrade_math", "max_attempts": attempts}
 
     result = run(executor(store), request_for(formulas=8, recovery=policy))
@@ -434,6 +469,7 @@ def test_the_time_limit_delivers_the_best_file_and_does_not_cache_it(
     store, sidecar, monkeypatch
 ):
     sidecar.refused = {"x_{0}"}
+    sidecar.mark_formula = False
     clock(monkeypatch, sidecar, 150.0)
     cache = MemoryCache()
 
@@ -591,6 +627,7 @@ def test_only_the_renderer_files_that_shape_a_format_are_in_its_identity(
 def test_a_repeated_operation_replays_a_time_limited_result(store, sidecar, monkeypatch):
     monkeypatch.setattr("acessilia_toolbox.api.auth.TOOLBOX_API_KEY", "render-key")
     sidecar.refused = {"x_{0}"}
+    sidecar.mark_formula = False
     clock(monkeypatch, sidecar, 150.0)
     client = TestClient(
         create_app(CAPABILITIES, PROVIDERS, store=store),

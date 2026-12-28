@@ -39,7 +39,7 @@ from typing import Annotated, Any
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 
-SERVER_VERSION = "1.2.0"
+SERVER_VERSION = "1.3.0"
 TEMPLATE_PATH = Path(
     os.environ.get("PDF_UA_TEMPLATE", Path(__file__).parent / "templates" / "pdf_ua.tex")
 )
@@ -62,6 +62,10 @@ MAX_AST_BYTES = int(os.environ.get("PDF_UA_MAX_AST_BYTES", str(20 * 1024 * 1024)
 # Keep the tail of a LaTeX log: the first error is what callers need, and a
 # full log would bloat the error response.
 STDERR_TAIL_CHARS = 2000
+# Before every formula the template writes this marker to the LaTeX log; the
+# last one before a compile error names the formula the engine refused.
+FORMULA_MARKER = "ACCESSILIA-FORMULA-"
+LATEX_OUTPUT_MARKER = "[makePDF] LaTeX output"
 RAW_TEX_FORMATS = {"latex", "tex", "context"}
 # The docx writer pastes raw OpenXML into the document unchecked and drops every
 # other raw format, so OpenXML is the only one worth rejecting.
@@ -232,6 +236,28 @@ def _check_lang(lang: str) -> None:
         raise HTTPException(status_code=400, detail=f"invalid language tag: {lang!r}")
 
 
+def _failed_formula(stderr: str) -> int | None:
+    """The 0-based formula whose marker last preceded the LaTeX error.
+
+    With ``--verbose`` Pandoc prints the engine's console output, where the
+    template writes ``ACCESSILIA-FORMULA-<n>`` before each formula. Only the
+    last LaTeX output section is read, so the echoed TeX source cannot supply
+    a marker of its own.
+    """
+    _, marker, output = stderr.rpartition(LATEX_OUTPUT_MARKER)
+    if not marker:
+        return None
+    found: int | None = None
+    for line in output.splitlines():
+        text = line.strip()
+        if not text.startswith(FORMULA_MARKER):
+            continue
+        index = text[len(FORMULA_MARKER) :]
+        if index.isdigit():
+            found = int(index)
+    return found
+
+
 def _sandboxed_env(workdir: Path) -> dict[str, str]:
     env = dict(os.environ)
     # Writes are confined to the working directory ("paranoid"). Reads are not:
@@ -263,6 +289,7 @@ def render(
             "--to",
             "latex-smart",
             "--standalone",
+            "--verbose",
             "--syntax-highlighting=none",
             f"--pdf-engine={ENGINE}",
             f"--template={TEMPLATE_PATH}",
@@ -290,8 +317,12 @@ def render(
         if result.returncode != 0 or not output.is_file():
             stderr = result.stderr.decode("utf-8", errors="replace").strip()
             LOG.warning("pandoc failed (%s): %s", result.returncode, stderr[-STDERR_TAIL_CHARS:])
+            failed = _failed_formula(stderr)
+            headers = {"X-Pdf-Failed-Formula": str(failed)} if failed is not None else None
             raise HTTPException(
-                status_code=422, detail=f"pandoc failed: {stderr[-STDERR_TAIL_CHARS:]}"
+                status_code=422,
+                detail=f"pandoc failed: {stderr[-STDERR_TAIL_CHARS:]}",
+                headers=headers,
             )
         pdf = output.read_bytes()
 
