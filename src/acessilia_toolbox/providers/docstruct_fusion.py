@@ -3,7 +3,7 @@
 ``docstruct-fusion`` serves both ``document.fusion.candidate@1`` and
 ``document.fusion.compare@1`` (A11yDevs/acessilia-toolbox#1130, C-05 of the
 accepted F2/F3 design for #804; OD-05 bumps the shared provider to
-``1.1.0``). Each composition keeps its own typed contract:
+``1.1.1``). Each composition keeps its own typed contract:
 
 - ``compose_fusion_candidate`` (``acessilia_toolbox.operations.fusion_candidate``,
   merged in A11yDevs/acessilia-toolbox#266; see ``docs/fusion-candidate-f1b.md``)

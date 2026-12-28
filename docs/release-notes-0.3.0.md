@@ -266,6 +266,18 @@ Cache and retained results are different. A cache entry written under 0.6.3 is n
 reused: the same request runs again under 0.6.4. A result already retained, by the
 Core or by the durable store, is returned as it was stored and still names 0.6.3.
 
+## `document.fusion.compare@1`: provider 1.1.1
+
+`rescue_omitted` no longer returns the same omitted text twice in one page. A donor
+is dropped when a donor already selected has the same text (case and spaces folded)
+and their boxes overlap by at least the pairing threshold (IoU 0.3), or are the same
+valid box when the page size is unknown. The same text in two regions, or without
+usable boxes, is still returned each time, so legitimate repetitions stay. The rule is
+in [Dual-source fusion comparison](fusion-compare.md#rescue_omitted-deduplication).
+
+The request and result schemas are unchanged. The provider `docstruct-fusion` goes from
+1.1.0 to 1.1.1, so results cached under 1.1.0 are computed again.
+
 ## `math.convert@2` and `math.verbalize@2`
 
 Both capabilities gain version 2 (`capabilities/math.convert.v2.yaml`,
