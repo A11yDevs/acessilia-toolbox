@@ -197,14 +197,27 @@ class CanonicalPandocProvider(PandocSidecarProvider):
     ) -> bytes:
         """Render, without repeating the renderer's message, which quotes the document."""
         try:
-            return self._render(client, ast, "document.ast.json", request.authorization.lang)
+            return self._render(
+                client,
+                ast,
+                "document.ast.json",
+                request.authorization.lang,
+                report_formula=True,
+            )
         except RenderRejectedError as exc:
             if _RAW_CONTENT not in exc.message:
+                rejection = _rejection(exc.message)
+                details: dict[str, Any] = {
+                    "reason": "renderer_refused_content",
+                    "rejection": rejection,
+                    "provider": self.descriptor.id,
+                }
+                failed = exc.details.get("formula")
+                if rejection == "undefined_command" and _is_index(failed):
+                    details["formula"] = failed
                 raise RenderRejectedError(
                     f"{self.LABEL} renderer refused the document's content",
-                    reason="renderer_refused_content",
-                    rejection=_rejection(exc.message),
-                    provider=self.descriptor.id,
+                    **details,
                 ) from None
         except ProviderTimeoutError:
             raise ProviderTimeoutError(
@@ -238,6 +251,10 @@ def _rejection(message: str) -> Rejection:
     if "undefined control sequence" in message.lower():
         return "undefined_command"
     return "render_failed"
+
+
+def _is_index(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def _composition_versions() -> dict[str, str]:

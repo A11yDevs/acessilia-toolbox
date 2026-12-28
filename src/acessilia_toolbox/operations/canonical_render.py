@@ -155,8 +155,9 @@ class RenderBackend:
     """The renderer of one request, bound to its language."""
 
     provider: str
-    #: Raises ``RenderRejectedError``, with a ``rejection`` detail, when it refuses the
-    #: content of the AST.
+    #: Raises ``RenderRejectedError``, with a ``rejection`` detail and, when the
+    #: renderer names it, a ``formula`` detail (its 0-based position among the AST's
+    #: formulas), when it refuses the content of the AST.
     render: Callable[[bytes], bytes]
     #: The versions that shaped the file, read after rendering.
     toolchain: Callable[[], dict[str, str]]
@@ -204,6 +205,17 @@ def _record_degradation(evidence: dict[str, Any], source: bytes, rendered: bytes
     )
 
 
+def _original_formula(
+    refusal: RenderRejectedError, degraded: frozenset[int], total: int
+) -> int | None:
+    """Map a formula position in the rendered AST to its index in the document."""
+    position = refusal.details.get("formula")
+    if not isinstance(position, int) or isinstance(position, bool) or position < 0:
+        return None
+    active = [index for index in range(total) if index not in degraded]
+    return active[position] if position < len(active) else None
+
+
 def _render(
     request: RenderRequest, ast: dict[str, Any], backend: RenderBackend
 ) -> tuple[bytes, RecoveryReport]:
@@ -222,26 +234,42 @@ def _render(
             rejection=why,
         )
 
-    def send(wire: bytes) -> bytes:
+    def send(wire: bytes, degraded: frozenset[int]) -> bytes:
         if len(wire) > MAX_AST_BYTES:
             raise PayloadTooLargeError(f"the Pandoc AST exceeds {MAX_AST_BYTES} bytes")
         # Last, since building a large AST takes time: a render cannot be interrupted.
         backend.check_cancelled()
-        return backend.render(wire)
+        try:
+            return backend.render(wire)
+        except RenderRejectedError as refusal:
+            failed = _original_formula(refusal, degraded, total)
+            if failed is None:
+                refusal.details.pop("formula", None)
+            else:
+                refusal.details["formula"] = failed
+            raise
 
+    failed: object = None
     try:
-        return send(source), report(0, frozenset(), "complete", None)
+        return send(source, frozenset()), report(0, frozenset(), "complete", None)
     except RenderRejectedError as refusal:
         if total == 0 or not isinstance(recovery, DegradeMath):
             raise
         rejection = refusal.details["rejection"]
+        failed = refusal.details.get("formula")
 
+    initial_refused = (
+        frozenset({failed})
+        if isinstance(failed, int) and not isinstance(failed, bool)
+        else frozenset()
+    )
     recovered = MathRecovery(
-        lambda degraded: send(_degraded(ast, degraded)),
+        lambda degraded: send(_degraded(ast, degraded), degraded),
         total=total,
         suspects=unconverted_math_indices(ast, target_format=request.format),
         max_attempts=recovery.max_attempts,
         renders_left_in_time=backend.renders_left_in_time,
+        initial_refused=initial_refused,
     ).run()
     return recovered.content, report(
         recovered.attempts, recovered.degraded, recovered.stopped_by, rejection

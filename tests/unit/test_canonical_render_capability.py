@@ -76,6 +76,8 @@ class Sidecar:
         self.refused = refused or set()
         self.renders: list[bytes] = []
         self.before: Callable[[int], httpx.Response | None] = lambda _: None
+        self.mark_formula = False
+        self.detail = f"! Undefined control sequence. {SECRET} \\chemfig{{SEGREDO}}"
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/version":
@@ -86,8 +88,14 @@ class Sidecar:
         answer = self.before(len(self.renders))
         if answer is not None:
             return answer
-        if self.refused & set(math_of(json.loads(ast))):
-            return refusal(f"! Undefined control sequence. {SECRET} \\chemfig{{SEGREDO}}")
+        refused_positions = [
+            index
+            for index, formula in enumerate(math_of(json.loads(ast)))
+            if formula in self.refused
+        ]
+        if refused_positions:
+            failed = refused_positions[0] if self.mark_formula else None
+            return refusal(self.detail, failed=failed)
         kind = "docx" if request.url.path.endswith("docx") else "pdf_ua"
         return httpx.Response(200, content=MAGIC[kind] + ast)
 
@@ -95,8 +103,11 @@ class Sidecar:
 MARKERS = {f"[{end}{word}]" for word in ("imagem", "tabela", "fórmula") for end in ("", "/")}
 
 
-def refusal(detail: str, status: int = 422) -> httpx.Response:
-    return httpx.Response(status, json={"detail": f"pandoc failed: {detail}"})
+def refusal(detail: str, status: int = 422, failed: int | None = None) -> httpx.Response:
+    headers = {"X-Pdf-Failed-Formula": str(failed)} if failed is not None else None
+    return httpx.Response(
+        status, json={"detail": f"pandoc failed: {detail}"}, headers=headers
+    )
 
 
 def math_of(node: Any) -> list[str]:
@@ -356,6 +367,183 @@ def test_a_formula_without_mathml_is_tried_first(store, sidecar):
     recovery = run(executor(store), value).document["recovery"]
 
     assert (recovery["attempts"], recovery["degraded_formulas"]) == (1, [6])
+
+
+def test_the_three_refused_formulas_are_the_only_ones_shown_as_text(store, sidecar):
+    """Issue #359: 16 formulas, formulas 3, 9 and 14 refused, the maximum 8 attempts."""
+    refused = {3, 9, 14}
+    sidecar.refused = {f"x_{{{index}}}" for index in refused}
+    sidecar.mark_formula = True
+    value = request_for(formulas=16, recovery=RECOVER)
+
+    document = run(executor(store), value).document
+
+    recovery = document["recovery"]
+    assert recovery["degraded_formulas"] == sorted(refused)
+    assert recovery["attempts"] == 3
+    assert recovery["stopped_by"] == "complete"
+    assert recovery["rejection"] == "undefined_command"
+    source = json.loads(sidecar.renders[0])
+    artifact = store.get(document["artifact"]["artifact_id"])
+    shown = json.loads(artifact.removeprefix(MAGIC["pdf_ua"]))
+    assert shown == degrade_math_to_text(source, indices=refused)
+    assert math_of(shown) == [
+        f"x_{{{index}}}" for index in range(16) if index not in refused
+    ]
+
+
+def test_the_named_search_budget_ends_with_every_formula_as_text(store, sidecar):
+    """RV-02: more refused formulas than renders under max_attempts."""
+    refused = {0, 1, 2, 3, 4}
+    sidecar.refused = {f"x_{{{index}}}" for index in refused}
+    sidecar.mark_formula = True
+    policy = {"policy": "degrade_math", "max_attempts": 4}
+
+    document = run(executor(store), request_for(formulas=8, recovery=policy)).document
+
+    recovery = document["recovery"]
+    assert recovery["attempts"] == 4
+    assert recovery["stopped_by"] == "attempts"
+    assert recovery["degraded_formulas"] == list(range(8))
+    source = json.loads(sidecar.renders[0])
+    artifact = store.get(document["artifact"]["artifact_id"])
+    shown = json.loads(artifact.removeprefix(MAGIC["pdf_ua"]))
+    assert shown == degrade_math_to_text(source, indices=set(recovery["degraded_formulas"]))
+
+
+def test_the_named_search_time_limit_stops_and_does_not_cache(store, sidecar, monkeypatch):
+    """RV-02: time exhaustion after a named refusal."""
+    refused = {0, 5}
+    sidecar.refused = {f"x_{{{index}}}" for index in refused}
+    sidecar.mark_formula = True
+    clock(monkeypatch, sidecar, 150.0)
+    cache = MemoryCache()
+
+    recovery = run(
+        executor(store, cache=cache), request_for(formulas=8, recovery=RECOVER)
+    ).document["recovery"]
+
+    assert len(sidecar.renders) == 3
+    assert recovery["attempts"] == 2
+    assert recovery["stopped_by"] == "time"
+    assert recovery["degraded_formulas"] == list(range(8))
+    assert cache.entries == {}
+
+
+def test_the_named_search_fallback_under_time_pressure_is_not_complete(
+    store, sidecar, monkeypatch
+):
+    """AR-02: the last allowed render goes to every formula as text and is not refined."""
+    sidecar.refused = {"x_{0}", "x_{1}"}
+    sidecar.mark_formula = True
+    cache = MemoryCache()
+    now = [0.0]
+
+    def step(count: int) -> None:
+        now[0] += {1: 130.0, 2: 120.0, 3: 10.0}.get(count, 0.0)
+
+    sidecar.before = step
+    monkeypatch.setattr(pandoc_canonical, "perf_counter", lambda: now[0])
+
+    document = run(
+        executor(store, cache=cache),
+        request_for(formulas=4, recovery=RECOVER),
+    ).document
+
+    recovery = document["recovery"]
+    assert len(sidecar.renders) == 3
+    assert recovery["attempts"] == 2
+    assert recovery["stopped_by"] == "time"
+    assert recovery["degraded_formulas"] == [0, 1, 2, 3]
+    assert cache.entries == {}
+
+
+def test_an_unnamed_refusal_after_a_named_one_settles_the_remaining_formulas(
+    store, sidecar
+):
+    """AR-02: a refusal of {0} proves formula 1 is refused; no redundant re-render."""
+    sidecar.refused = {"x_{0}", "x_{1}"}
+    sidecar.mark_formula = True
+
+    def stop_naming_on_second(count: int) -> None:
+        if count == 2:
+            sidecar.mark_formula = False
+            sidecar.detail = "! LaTeX Error"
+
+    sidecar.before = stop_naming_on_second
+
+    document = run(
+        executor(store),
+        request_for(formulas=2, recovery={"policy": "degrade_math", "max_attempts": 4}),
+    ).document
+
+    recovery = document["recovery"]
+    assert len(sidecar.renders) == 3
+    assert recovery["attempts"] == 2
+    assert recovery["stopped_by"] == "complete"
+    assert recovery["degraded_formulas"] == [0, 1]
+
+
+def test_a_single_refused_formula_fails_after_one_recovery_render(store, sidecar):
+    """AR-02: with every formula already degraded, the refusal propagates without a retry."""
+    sidecar.refused = {"x_{0}"}
+    sidecar.mark_formula = True
+
+    def keep_refusing(count: int) -> httpx.Response | None:
+        return refusal("! LaTeX Error") if count >= 2 else None
+
+    sidecar.before = keep_refusing
+
+    with pytest.raises(RenderRejectedError):
+        run(executor(store), request_for(formulas=1, recovery=RECOVER))
+    assert len(sidecar.renders) == 2
+
+
+def test_the_unnamed_refusal_fallback_needs_room_for_a_render(
+    store, sidecar, monkeypatch, tmp_path
+):
+    """AR-01: if the failed named render left no time for another, stop before rendering."""
+    sidecar.refused = {"x_{0}", "x_{1}"}
+    sidecar.mark_formula = True
+    now = [0.0]
+
+    def step(count: int) -> None:
+        now[0] += 130.0 if count == 1 else 300.0
+        if count == 2:
+            sidecar.mark_formula = False
+            sidecar.detail = "! LaTeX Error"
+
+    sidecar.before = step
+    monkeypatch.setattr(pandoc_canonical, "perf_counter", lambda: now[0])
+
+    with pytest.raises(ProviderTimeoutError):
+        run(executor(store), request_for(formulas=2, recovery=RECOVER))
+    assert len(sidecar.renders) == 2
+    assert stored_files(tmp_path) == []
+
+
+def test_an_unnamed_refusal_after_a_named_one_degrades_every_formula(store, sidecar):
+    """RV-02: the sidecar names the first culprit and stops naming later refusals."""
+    sidecar.refused = {"x_{0}", "x_{5}"}
+    sidecar.mark_formula = True
+
+    def stop_naming_on_second(count: int) -> None:
+        if count == 2:
+            sidecar.mark_formula = False
+
+    sidecar.before = stop_naming_on_second
+    policy = {"policy": "degrade_math", "max_attempts": 2}
+
+    document = run(executor(store), request_for(formulas=8, recovery=policy)).document
+
+    recovery = document["recovery"]
+    assert recovery["attempts"] == 2
+    assert recovery["stopped_by"] == "attempts"
+    assert recovery["degraded_formulas"] == list(range(8))
+    source = json.loads(sidecar.renders[0])
+    artifact = store.get(document["artifact"]["artifact_id"])
+    shown = json.loads(artifact.removeprefix(MAGIC["pdf_ua"]))
+    assert shown == degrade_math_to_text(source, indices=set(recovery["degraded_formulas"]))
 
 
 @pytest.mark.parametrize("attempts", [1, 2, 3])

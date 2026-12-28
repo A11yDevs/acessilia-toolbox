@@ -10,6 +10,7 @@ it as an artifact and neither the cache nor the response carries the bytes.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from time import perf_counter
@@ -107,7 +108,13 @@ class PandocSidecarProvider:
         )
 
     def _render(
-        self, client: httpx.Client, payload: bytes | BinaryIO, filename: str, lang: str
+        self,
+        client: httpx.Client,
+        payload: bytes | BinaryIO,
+        filename: str,
+        lang: str,
+        *,
+        report_formula: bool = False,
     ) -> bytes:
         label = self.LABEL
         try:
@@ -134,9 +141,14 @@ class PandocSidecarProvider:
             # The sidecar rejected the document itself: a caller error, not an outage.
             # Only 422 says that it understood the document and refused its content.
             rejection = RenderRejectedError if response.status_code == 422 else InvalidInputError
+            details: dict[str, Any] = {"provider": self.descriptor.id}
+            if report_formula and response.status_code == 422:
+                failed = _failed_formula(response)
+                if failed is not None:
+                    details["formula"] = failed
             raise rejection(
                 f"{label} renderer rejected the AST: {_detail(response)}",
-                provider=self.descriptor.id,
+                **details,
             )
         if response.status_code == 504:
             raise ProviderTimeoutError(
@@ -214,6 +226,11 @@ class PandocSidecarProvider:
                 detail=f"{type(exc).__name__}: {exc}",
                 checked_at=checked_at,
             )
+
+
+def _failed_formula(response: httpx.Response) -> int | None:
+    value = response.headers.get("X-Pdf-Failed-Formula", "")
+    return int(value) if re.fullmatch(r"[0-9]{1,9}", value) else None
 
 
 def _detail(response: httpx.Response) -> str:
