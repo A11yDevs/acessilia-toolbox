@@ -8,7 +8,8 @@ with the caller:
   whether the element text parses to a table.
 - ``backfill_from_text``: the table the element text parses to, if any.
 - ``normalize_structured``: a canonical table AST from structured cell rows, or
-  a received AST normalized, with the optional linearizability check.
+  a received AST normalized, with the optional linearizability check. Rows with
+  every cell marked as a header keep only the leading ones as headers.
 - ``compare_reread``: the metrics of a candidate rereading of a misread table.
 
 A table is limited to 1,000 summed column spans per row and 100,000 logical
@@ -68,6 +69,8 @@ from acessilia_toolbox.operations.docstruct_envelope import (
 )
 
 COMPOSITION = "table-normalize/1.0.0"
+#: 1.0.1: a reading marked as header in every cell gets data cells (A11yDevs/acessilia#1330).
+PROVIDER_VERSION = "1.0.1"
 CONTRACT: Literal["table-normalize@1"] = "table-normalize@1"
 CONTRACT_V2: Literal["table-normalize@2"] = "table-normalize@2"
 
@@ -553,6 +556,70 @@ def _is_linearizable(ast: Mapping[str, Any]) -> bool:
     return True
 
 
+def _is_numeric(text: str) -> bool:
+    """A value such as ``34.97``, ``-3`` or ``75 %``: digits and no letter."""
+    return any(char.isdigit() for char in text) and not any(char.isalpha() for char in text)
+
+
+def _header_row_count(rows: Sequence[StructuredRow]) -> int:
+    """How many leading rows head the columns of a table marked as header throughout.
+
+    The first row, the rows its cells reach by ``rowspan``, and the row under a
+    ``colspan`` when it has no number, as subheaders do. One row is always left
+    for the body.
+    """
+    count = 1
+    index = 0
+    while index < count:
+        cells = rows[index].cells
+        count = max(count, index + max(cell.rowspan for cell in cells))
+        below = index + 1
+        if (
+            below == count
+            and below < len(rows)
+            and any(cell.colspan > 1 for cell in cells)
+            and not any(_is_numeric(cell.text) for cell in rows[below].cells)
+        ):
+            count += 1
+        if count >= len(rows):
+            return len(rows) - 1
+        index += 1
+    return count
+
+
+def _rows_with_data(rows: Sequence[StructuredRow]) -> list[tuple[StructuredCell, ...]]:
+    """The cells of a reading, corrected when every one is marked as a header.
+
+    Such a reading says nothing about which cells are data, and a screen reader
+    would announce values as the headers of other values
+    (A11yDevs/acessilia#1330). The leading rows of :func:`_header_row_count` head
+    their columns and every other cell is data. A reading with one data cell,
+    or with a single row, is taken as it came.
+    """
+    received = [row.cells for row in rows]
+    if len(rows) < 2 or any(
+        not cell.header and cell.scope == "none" for cells in received for cell in cells
+    ):
+        return received
+    headers = _header_row_count(rows)
+    return [
+        tuple(
+            cell.model_copy(
+                update={
+                    "header": index < headers,
+                    "scope": (
+                        "none"
+                        if index >= headers
+                        else "colgroup" if cell.colspan > 1 else "col"
+                    ),
+                }
+            )
+            for cell in cells
+        )
+        for index, cells in enumerate(received)
+    ]
+
+
 def _normalize_structured(
     request: NormalizeStructuredRequest,
     raw: Mapping[str, Any],
@@ -565,7 +632,7 @@ def _normalize_structured(
     ast: dict[str, Any]
     if request.structured_rows is not None:
         ast = table_ast_from_structured_rows(
-            [row.cells for row in request.structured_rows],
+            _rows_with_data(request.structured_rows),
             caption=request.caption,
             notes=request.notes,
             warnings=request.warnings,
@@ -663,7 +730,7 @@ def run_table_normalize(
     request: _Request, raw: Mapping[str, Any], check_deadline: Callable[[], None]
 ) -> _Result:
     """Execute one validated table operation; ``raw`` is the request as received."""
-    binding = Binding.model_validate(binding_values(raw, COMPOSITION))
+    binding = Binding.model_validate(binding_values(raw, COMPOSITION, provider=PROVIDER_VERSION))
     if isinstance(request, AssessGarbleRequest):
         return _assess_garble(request, raw, binding, check_deadline)
     if isinstance(request, BackfillFromTextRequest):
@@ -803,7 +870,7 @@ def run_table_normalize_v2(
     serves both versions, and the request itself (including its ``contract``)
     is what separates their cache identities.
     """
-    binding = Binding.model_validate(binding_values(raw, COMPOSITION))
+    binding = Binding.model_validate(binding_values(raw, COMPOSITION, provider=PROVIDER_VERSION))
     if isinstance(request, AssessGarbleRequestV2):
         return _assess_garble_v2(request, raw, binding, check_deadline)
     if isinstance(request, BackfillFromTextRequestV2):
@@ -823,6 +890,7 @@ __all__ = [
     "MAX_GRID_CELLS",
     "MAX_ROW_COLSPAN",
     "MAX_TABLES",
+    "PROVIDER_VERSION",
     "AssessGarbleRequest",
     "AssessGarbleRequestV2",
     "AssessGarbleResult",

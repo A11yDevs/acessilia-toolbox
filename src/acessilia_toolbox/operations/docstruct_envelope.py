@@ -171,11 +171,13 @@ def digest(value: Any) -> str:
     return fingerprint_bytes(canonical_json(value).encode("utf-8"))
 
 
-def binding_values(raw: Mapping[str, Any], composition: str) -> dict[str, Any]:
+def binding_values(
+    raw: Mapping[str, Any], composition: str, *, provider: str = PROVIDER_VERSION
+) -> dict[str, Any]:
     """The binding of one request: content digest, request fingerprint and versions."""
     versions = {
         "composition": composition,
-        "provider": PROVIDER_VERSION,
+        "provider": provider,
         "docstruct": DOCSTRUCT_VERSION,
     }
     content = {key: item for key, item in raw.items() if key not in ("contract", "operation")}

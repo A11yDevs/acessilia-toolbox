@@ -96,6 +96,15 @@ number and wants one must write it in the caption. In the structure tree the cap
 a `Caption` element of its table; it was tagged as a column header
 ([pdf-ua-export.md](pdf-ua-export.md#table-captions)).
 
+## `document.table.normalize`: provider 1.0.1
+
+`normalize_structured` corrects a model reading that marks every cell of a table as a
+header, so values are no longer announced as headers of other values. The leading rows
+stay as column headers and the other cells become data; the rule is in
+[document.table.normalize](table-normalize.md#normalize_structured). It applies to both
+contract versions. Other readings, the schemas and the other operations are unchanged. The
+provider `docstruct-tables` goes from 1.0.0 to 1.0.1, so cached results are computed again.
+
 ## `document.canonical.prepare@1`: composition 1.1.0
 
 A caption that the extraction ties to one table of the same page goes into
