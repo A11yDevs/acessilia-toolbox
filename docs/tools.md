@@ -72,6 +72,11 @@ its lines, indentation and blank lines when both texts have the same characters.
 recognizes nothing: a scanned page keeps Docling's text. The option `code_lines` records
 the step; it is not sent to `docling-serve`.
 
+In the same way, the adapter names the characters that a PDF draws with the Symbol or
+Wingdings font and gives as private use codes: `U+F0D7` in Symbol becomes `⋅`. A code of any
+other font, or one without a Unicode equivalent, stays as it came. The option `symbol_fonts`
+records the step.
+
 `docling-layout` and `docling-ocr` also send `pipeline: standard` and turn off the
 enrichments they do not use (`do_formula_enrichment`, `do_code_enrichment`,
 `do_picture_classification`, `do_picture_description` and `do_chart_extraction` as
