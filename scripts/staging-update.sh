@@ -70,7 +70,14 @@ mkdir -p "$CACHE_DIR"
 # The MinerU image alone can take minutes to pull, so an overlap is plausible.
 if command -v flock >/dev/null 2>&1; then
   exec 9>"$CACHE_DIR/.update.lock"
-  if ! flock -n 9; then
+  # UPDATE_LOCK_WAIT (seconds, set by `ops.sh track`) waits for a running update;
+  # the timer skips, because its next run is minutes away.
+  if [ "${UPDATE_LOCK_WAIT:-0}" -gt 0 ]; then
+    if ! flock -w "$UPDATE_LOCK_WAIT" 9; then
+      echo "[staging-update] ❌ Another update is still running after ${UPDATE_LOCK_WAIT} s; this one did not run." >&2
+      exit 1
+    fi
+  elif ! flock -n 9; then
     echo "[staging-update] ⏭️  Another update is already running. Skipping."
     exit 0
   fi
@@ -98,10 +105,9 @@ _write_status() {
 # container) from a CI-published image. A sidecar whose *_IMAGE points at a
 # local build, or that was never started, is left alone.
 _managed_sidecars() {
-  local existing svc image
-  existing=$(docker compose -f "$COMPOSE_FILE" ps -a --services 2>/dev/null || true)
+  local svc image
   for svc in "${SIDECAR_SERVICES[@]}"; do
-    grep -qx "$svc" <<<"$existing" || continue
+    grep -qx "$svc" <<<"$EXISTING_SERVICES" || continue
     image=$(jq -r --arg s "$svc" '.services[$s].image // empty' <<<"$COMPOSE_CONFIG")
     [[ "$image" == "$CI_IMAGE_PREFIX"* ]] || continue
     echo "$svc $image"
@@ -221,6 +227,12 @@ IMAGE_TAG="ghcr.io/a11ydevs/acessilia-toolbox:${TRACK_TAG}"
 export TRACK_TAG
 
 COMPOSE_CONFIG=$(docker compose -f "$COMPOSE_FILE" config --format json)
+# An unanswered listing is not "no sidecars": it would update the toolbox alone and
+# record the commit as deployed, leaving the sidecars on the old one.
+EXISTING_SERVICES=$(docker compose -f "$COMPOSE_FILE" ps -a --services) || {
+  echo "[staging-update] ❌ Docker did not list the containers of this deployment; nothing was changed." >&2
+  exit 1
+}
 SIDECARS=()
 SIDECAR_IMAGES=()
 while read -r svc image; do

@@ -170,7 +170,7 @@ The Toolbox and [Acessilia](https://github.com/A11yDevs/acessilia) run BHS toget
    ./scripts/ops.sh bhs start 0.2.0
    ```
 
-   The script forks `release/0.2.0` from `origin/develop`, commits the version bump (`pyproject.toml` and `uv.lock`) on it and pushes it, in a temporary worktree, so your checkout is left untouched. It refuses a version whose branch or `v` tag already exists.
+   The script forks `release/0.2.0` from `origin/develop`, commits the version bump (`pyproject.toml` and `uv.lock`) on it and pushes it, in a temporary worktree, so your checkout is left untouched. It refuses a version whose branch or `v` tag already exists, and warns when the CI of `develop` has not passed.
 
 2. **During BHS**:
    - PRs `fix/*` (or `hotfix/*`) that fix bugs found in staging go to `release/0.2.0` (instead of `develop`). The `release-scope` CI job rejects PRs from any other branch.
@@ -184,7 +184,7 @@ The Toolbox and [Acessilia](https://github.com/A11yDevs/acessilia) run BHS toget
    ./scripts/ops.sh track release/0.2.0
    ```
 
-   It checks out and pulls `release/0.2.0`, sets `TRACK_BRANCH` (and `TRACK_TAG`) in `.env` and updates, so staging runs the `release-0.2.0` images. Run `./scripts/ops.sh bhs status` from your machine to see the release's workflows, image and PRs.
+   It checks out and pulls `release/0.2.0`, sets `TRACK_BRANCH` (and `TRACK_TAG`) in `.env`, updates and waits until the services answer, so staging runs the `release-0.2.0` images. Run `./scripts/ops.sh bhs status` from your machine to see the release's workflows, image and PRs.
 
 4. **BHS closing** — when the release is stable (close the Toolbox before Acessilia, whose CI on `main` checks the Toolbox's `main` contract):
 
@@ -202,7 +202,9 @@ The Toolbox and [Acessilia](https://github.com/A11yDevs/acessilia) run BHS toget
    release fixes before the sync PR, or rerun `bhs finish` and review/merge its
    updated sync PR. Cleanup refuses to tag or delete branches until the current
    release head is contained in `develop`, `main`, and the recorded main merge;
-   merely having two previously merged PRs is insufficient.
+   merely having two previously merged PRs is insufficient. It also refuses a
+   `v0.2.0` tag that points anywhere but that merge. A release that took no fix
+   has nothing to carry over: `bhs finish` then opens only the PR to `main`.
 
    Before cleanup, on the staging server, `./scripts/ops.sh track develop` goes
    back to tracking `develop` (only once the sync PR is merged: `track` refuses

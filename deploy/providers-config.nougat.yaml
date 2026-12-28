@@ -244,7 +244,7 @@ providers:
   media_types:
   - application/json
 - id: docstruct-fusion
-  version: 1.1.0
+  version: 1.1.1
   transport: in_process
   timeout_seconds: 60
   capabilities:
