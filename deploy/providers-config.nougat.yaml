@@ -161,6 +161,26 @@ providers:
       repeat_penalty: 1.05
     table_max_tokens: 3072
     table_hint_chars: 3000
+- id: openrouter-qwen3-vl-8b
+  enabled: ${TOOLBOX_OPENROUTER_VLM_ENABLED:-false}
+  version: qwen/qwen3-vl-8b-instruct
+  transport: http
+  endpoint: https://openrouter.ai/api
+  health_path: /v1/key
+  timeout_seconds: 300
+  capabilities:
+  - document.adjudicate.region
+  media_types:
+  - image/png
+  - image/jpeg
+  config:
+    model: qwen/qwen3-vl-8b-instruct
+    api_key: ${TOOLBOX_OPENROUTER_API_KEY:-}
+    max_concurrency: 2
+    slot_wait_seconds: 120
+    request_body:
+      provider:
+        data_collection: deny
 - id: docling-ocr
   version: 1.37.0
   transport: http

@@ -21,7 +21,8 @@ job.
 
 Server-specific settings stay in the provider's ``config``: ``model`` (the id
 the server serves), ``api_key``, ``max_concurrency`` (the server's parallel
-slots), token and character limits, and ``page_sampling`` for sampling keys a
+slots), ``request_body`` (keys set in every request, such as OpenRouter's
+``provider`` routing), token and character limits, and ``page_sampling`` for sampling keys a
 given server understands (``repeat_penalty`` for llama-server,
 ``repetition_penalty`` for vLLM).
 """
@@ -77,6 +78,9 @@ DEFAULTS: dict[str, Any] = {
     # How long a request waits for a slot (gateway chat and synchronous
     # capability calls); None means timeout_seconds, 0 means no wait.
     "slot_wait_seconds": None,
+    # Keys set in the body of every request, over the caller's: what the
+    # deployment requires of the server (OpenRouter's ``provider`` routing).
+    "request_body": {},
 }
 
 # vlm_page_ocr.py, prompt v1. Prompt v2 ("do not transcribe text inside
@@ -218,6 +222,11 @@ class OpenAiCompatibleVlmProvider:
             )
         self.slot_wait_seconds = _slot_wait_seconds(descriptor, self.config["slot_wait_seconds"])
         self._slots = _semaphore(descriptor.id, int(self.config["max_concurrency"]))
+
+    @property
+    def required_body(self) -> dict[str, Any]:
+        """The keys the deployment sets in every request, over the caller's."""
+        return dict(self.config["request_body"])
 
     @property
     def slots(self) -> threading.BoundedSemaphore:
@@ -497,6 +506,7 @@ class OpenAiCompatibleVlmProvider:
         if logprobs:
             body["logprobs"] = True
             body["top_logprobs"] = logprobs
+        body.update(self.required_body)
 
         provider = self.descriptor.id
         self._acquire_slot()

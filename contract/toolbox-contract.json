@@ -446,6 +446,7 @@
       "id": "document.adjudicate.region",
       "version": 1,
       "providers": [
+        "openrouter-qwen3-vl-8b",
         "qwen3-vl-8b"
       ],
       "input": {
@@ -1792,6 +1793,12 @@
       "id": "nougat",
       "capabilities": [
         "document.structure.extract"
+      ]
+    },
+    {
+      "id": "openrouter-qwen3-vl-8b",
+      "capabilities": [
+        "document.adjudicate.region"
       ]
     },
     {
