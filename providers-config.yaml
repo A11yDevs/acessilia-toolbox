@@ -210,6 +210,35 @@ providers:
       table_max_tokens: 3072
       table_hint_chars: 3000
 
+  # The same model hosted by OpenRouter, for a deployment that cannot wait for
+  # the CPU server. It sends the images and texts of the document to a third
+  # party, so it is off unless the deployment sets
+  # TOOLBOX_OPENROUTER_VLM_ENABLED=true. The core names it in its VLM provider
+  # setting; nothing falls back to it, or from it to qwen3-vl-8b.
+  - id: openrouter-qwen3-vl-8b
+    enabled: ${TOOLBOX_OPENROUTER_VLM_ENABLED:-false}
+    version: "qwen/qwen3-vl-8b-instruct"
+    transport: http
+    endpoint: https://openrouter.ai/api
+    # OpenRouter has no /health; this route answers 200 only to a valid key.
+    health_path: /v1/key
+    timeout_seconds: 300
+    capabilities:
+      - document.adjudicate.region
+    media_types:
+      - image/png
+      - image/jpeg
+    config:
+      model: qwen/qwen3-vl-8b-instruct
+      api_key: ${TOOLBOX_OPENROUTER_API_KEY:-}
+      max_concurrency: 2
+      slot_wait_seconds: 120
+      # Set in every request, over what the caller sent: only hosts that do not
+      # keep the data for training may answer.
+      request_body:
+        provider:
+          data_collection: deny
+
   - id: docling-ocr
     version: "1.37.0"
     transport: http

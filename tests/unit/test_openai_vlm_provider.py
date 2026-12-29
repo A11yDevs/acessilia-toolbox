@@ -31,6 +31,7 @@ from acessilia_toolbox.core.executor import CapabilityExecutor
 from acessilia_toolbox.core.provider import ProviderDescriptor, ProviderRegistry
 from acessilia_toolbox.providers import create_adapter, openai_vlm
 from acessilia_toolbox.providers.openai_vlm import (
+    CHAT_PATH,
     JUDGE_PROMPTS,
     PAGE_PROMPT,
     REGION_PROMPT,
@@ -467,6 +468,60 @@ def test_shipped_configuration_builds_the_adapter(monkeypatch) -> None:
     assert adapter.base_url == "http://vlm:8080"
     # The key is configuration, so it is masked wherever providers are listed.
     assert registry.get("qwen3-vl-8b").public_payload()["config"]["api_key"] == "***"
+
+
+DENY = {"data_collection": "deny"}
+
+
+@pytest.mark.parametrize(("value", "served"), [(None, False), ("false", False), ("true", True)])
+@pytest.mark.parametrize("path", ["providers-config.yaml", "deploy/providers-config.default.yaml"])
+def test_the_hosted_model_is_served_only_when_the_deployment_turns_it_on(
+    monkeypatch, path: str, value: str | None, served: bool
+) -> None:
+    """It sends the images of the document to OpenRouter."""
+    monkeypatch.delenv("TOOLBOX_OPENROUTER_VLM_ENABLED", raising=False)
+    if value is not None:
+        monkeypatch.setenv("TOOLBOX_OPENROUTER_VLM_ENABLED", value)
+    registry = ProviderRegistry.from_file(PROJECT_ROOT / path)
+
+    assert ("openrouter-qwen3-vl-8b" in registry) is served
+    assert "qwen3-vl-8b" in registry
+
+
+def test_the_hosted_model_refuses_hosts_that_train_on_the_data(monkeypatch) -> None:
+    monkeypatch.setenv("TOOLBOX_OPENROUTER_VLM_ENABLED", "true")
+    monkeypatch.setenv("TOOLBOX_OPENROUTER_API_KEY", "secret-key")
+    hosted = ProviderRegistry.from_file(PROJECT_ROOT / "providers-config.yaml").get(
+        "openrouter-qwen3-vl-8b"
+    )
+    adapter = create_adapter(hosted)
+
+    assert isinstance(adapter, OpenAiCompatibleVlmProvider)
+    assert adapter.required_body == {"provider": DENY}
+    assert adapter._headers() == {"Authorization": "Bearer secret-key"}
+    with adapter._client() as client:
+        assert str(client.build_request("POST", CHAT_PATH).url) == (
+            "https://openrouter.ai/api/v1/chat/completions"
+        )
+        assert str(client.build_request("GET", hosted.health_path).url) == (
+            "https://openrouter.ai/api/v1/key"
+        )
+    assert hosted.public_payload()["config"]["api_key"] == "***"
+
+
+def test_the_required_body_goes_in_every_capability_request() -> None:
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(body_of(request))
+        return chat_response("text")
+
+    provider_with(handler, request_body={"provider": DENY}).execute(
+        "document.adjudicate.region", PNG, filename="r.png", media_type="image/png",
+        parameters={"candidates": ["text"]},
+    )
+
+    assert seen[0]["provider"] == DENY
 
 
 # -- drift from the experiments ----------------------------------------------

@@ -241,6 +241,7 @@ async def _relay(request: Request, registry: ProviderRegistry) -> Response:
             provider=body["model"],
         )
     body["model"] = adapter.config["model"]
+    body.update(adapter.required_body)
     stream = body.get("stream") is True
     if "stream" in body:
         # The server would stream a truthy non-boolean that the relay buffers.

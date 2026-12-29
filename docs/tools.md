@@ -387,6 +387,7 @@ Provider `config` keys:
 | `table_max_tokens`, `table_hint_chars` | 6000, 6000 | Output limit of each table generation and per-hint cut |
 | `table_max_samples` | 8 | Largest `samples` a request may ask for |
 | `slot_wait_seconds` | `timeout_seconds` | How long a [VLM gateway](api.md#vlm-chat-gateway) chat or synchronous capability call waits for a slot before a timeout |
+| `request_body` | `{}` | Keys set in the body of every request, gateway chats included, over what the caller sent |
 
 `table.recognize` exists to test the table specialist, which the Dr.DocBench
 experiments rejected (TEDS 69.13 to 64.75 with Qwen3-VL-32B) without isolating
@@ -491,6 +492,27 @@ the gateway, which serves the same chat API under `/v1/vlm`:
 The provider's health check reaches `GET /v1/vlm/health` on the gateway.
 `deploy/vlm-gateway/` has the compose file, the configuration, both systemd
 units and the switch-over steps.
+
+### Hosted model (OpenRouter)
+
+`openrouter-qwen3-vl-8b` serves the same model from OpenRouter, for a deployment
+that cannot wait for the CPU server. **It sends the images and texts of the
+document to a third party**, so it is off by default: without
+`TOOLBOX_OPENROUTER_VLM_ENABLED=true` it is absent from `/v1/providers` and a chat
+that names it fails with `provider_not_found`.
+
+- Set `TOOLBOX_OPENROUTER_API_KEY` too. The key stays in the Toolbox. The health
+  check calls OpenRouter's `GET /v1/key`, which answers only to a valid key.
+- Every request carries `provider.data_collection: deny`, whatever the caller
+  sent: OpenRouter then uses only hosts that do not keep the data for training.
+  With no such host available, the request fails.
+- It is a provider of its own, so the core chooses it by name
+  (`STAGING_TOOLBOX_VLM_PROVIDER` on staging) and its caches do not mix the two.
+  Nothing falls back to it, or from it to `qwen3-vl-8b`: a refusal, such as a
+  rate limit (429), reaches the caller as OpenRouter sent it.
+- The page judge and the page transcription stay on `qwen3-vl-8b`. This provider
+  declares only `document.adjudicate.region`, and with it on that capability has
+  two providers, so a request must name one.
 
 ## Chemistry
 
