@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 import httpx
@@ -94,6 +95,38 @@ def test_gateway_mode_relays_a_chat(monkeypatch) -> None:
 
     assert asyncio.run(chat()).status_code == 200
     assert str(seen[0].url) == "http://127.0.0.1:8080/v1/chat/completions"
+
+
+def test_a_chat_cannot_change_what_the_deployment_requires(monkeypatch) -> None:
+    seen: list[dict[str, object]] = []
+
+    def client(self: OpenAiCompatibleVlmProvider) -> httpx.AsyncClient:
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(json.loads(request.content))
+            return httpx.Response(200, json={"choices": []})
+
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url=self.base_url)
+
+    monkeypatch.setattr(OpenAiCompatibleVlmProvider, "async_client", client)
+    deny = {"provider": {"data_collection": "deny"}}
+    app = create_gateway_app(ProviderRegistry([_vlm("qwen3-vl-8b", model="m", request_body=deny)]))
+
+    async def chat() -> httpx.Response:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://gateway"
+        ) as http:
+            return await http.post(
+                "/v1/vlm/chat/completions",
+                json={
+                    "model": "qwen3-vl-8b",
+                    "messages": [],
+                    "provider": {"data_collection": "allow"},
+                },
+                headers={"Authorization": f"Bearer {KEY}"},
+            )
+
+    assert asyncio.run(chat()).status_code == 200
+    assert seen == [{"model": "m", "messages": [], **deny}]
 
 
 def test_gateway_mode_refuses_to_start_without_a_key(monkeypatch) -> None:

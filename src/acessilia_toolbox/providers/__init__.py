@@ -112,6 +112,7 @@ ADAPTERS: dict[str, Callable[[ProviderDescriptor], ProviderAdapter]] = {
     "mineru-layout": MineruLayoutProvider,
     "mineru-ocr": MineruOcrProvider,
     "nougat": NougatProvider,
+    "openrouter-qwen3-vl-8b": OpenAiCompatibleVlmProvider,
     "pandoc-docx": PandocDocxProvider,
     "pandoc-pdf-ua": PandocPdfUaProvider,
     "piper-tts": PiperTtsProvider,
