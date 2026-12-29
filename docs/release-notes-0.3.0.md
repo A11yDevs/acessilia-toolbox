@@ -54,6 +54,14 @@ versions.
 
 See [audio-synthesize.md](audio-synthesize.md).
 
+## The vision model hosted by OpenRouter
+
+New provider `openrouter-qwen3-vl-8b`, off by default because it sends the images and
+texts of the document to a third party. A deployment turns it on with
+`TOOLBOX_OPENROUTER_VLM_ENABLED=true` and `TOOLBOX_OPENROUTER_API_KEY`. Every request
+refuses hosts that keep the data for training. See
+[tools.md](tools.md#hosted-model-openrouter).
+
 ## `document.export.canonical@1`
 
 New capability, provider `docstruct-export` 1.0.0: validates a canonical document
