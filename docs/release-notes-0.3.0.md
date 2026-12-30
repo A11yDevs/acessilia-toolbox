@@ -239,6 +239,14 @@ now puts the Unicode character in its place, by the font that the PDF names. A c
 other font stays as it came. The recorded options gain `symbol_fonts`, so earlier cached
 extractions are not reused.
 
+## A long code token is no longer cut in PDF/UA
+
+A code token wider than the page, such as a long URL or a hash, ran past the edge and lost its
+end with no notice (#370). It now goes on in the next row. A small corner drawn at the break,
+outside the text, shows that the token goes on, and screen readers get it whole through
+`/ActualText`. The digest of the template changes, so earlier cached PDF/UA files are not
+reused.
+
 ## Docstruct 0.6.5
 
 The pinned `acessilia-docstruct` moves from 0.6.4 to 0.6.5. A canonical document with a

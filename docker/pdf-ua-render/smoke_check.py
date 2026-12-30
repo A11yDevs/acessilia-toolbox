@@ -40,7 +40,8 @@ quotes and dashes as received, not as TeX ligatures.
 With ``--code=JSON`` (the default smoke), each code block of that Pandoc AST must be on
 the page as written, read from the position of its words: every word, the indentation, the
 repeated spaces, a tab as four spaces and the blank lines. Only a line wider than the page
-may break, at a single space. Each block must fit on one page.
+may break, at a single space or, for a token wider than the page, inside the token, whose
+whole text must then be an /ActualText. Each block must fit on one page.
 
 With ``--line=TEXT`` (table-smoke.json), the raw text must have TEXT as a whole line, once:
 its title is also its first heading, and only the heading is printed.
@@ -55,6 +56,7 @@ import re
 import subprocess
 import sys
 import zlib
+from collections.abc import Collection
 from contextlib import suppress
 from itertools import pairwise
 from pathlib import Path
@@ -118,10 +120,10 @@ def _literal(pdf: bytes, start: int) -> bytes:
     return bytes(out)
 
 
-def alternate_texts(pdf: bytes) -> list[str]:
-    """Every /Alt of the file, written as a hex or as a literal string."""
+def alternate_texts(pdf: bytes, key: bytes = b"Alt") -> list[str]:
+    """Every /Alt of the file, or another text key, written as a hex or as a literal string."""
     texts = []
-    for match in re.finditer(rb"/Alt\s*(?:<([0-9A-Fa-f\s]*)>|\()", pdf):
+    for match in re.finditer(rb"/" + key + rb"\s*(?:<([0-9A-Fa-f\s]*)>|\()", pdf):
         if match.group(1) is not None:
             digits = re.sub(rb"\s", b"", match.group(1)).decode()
             # An odd number of digits ends with an implicit 0 (PDF 7.3.4.3).
@@ -131,18 +133,30 @@ def alternate_texts(pdf: bytes) -> list[str]:
     return texts
 
 
-def formula_alternate_texts(pdf: bytes) -> list[str]:
-    """The /Alt of each Formula structure element, "" for one without /Alt.
+def _element_texts(pdf: bytes, element: bytes, key: bytes) -> list[str]:
+    """The text key of each structure element of a type, "" for one without it.
 
-    tagpdf's ``uncompress`` writes each StructElem as a plain object; an /Alt
-    on any other element (a figure, a span) does not count.
+    tagpdf's ``uncompress`` writes each StructElem as a plain object; the key
+    on any other element (a figure, a paragraph) does not count.
     """
     texts = []
     for obj in re.finditer(rb"\d+\s+\d+\s+obj(.*?)endobj", pdf, re.S):
         body = obj.group(1)
-        if re.search(rb"/Type\s*/StructElem\b", body) and re.search(rb"/S\s*/Formula\b", body):
-            texts.extend(alternate_texts(body) or [""])
+        if re.search(rb"/Type\s*/StructElem\b", body) and re.search(
+            rb"/S\s*/" + element + rb"\b", body
+        ):
+            texts.extend(alternate_texts(body, key) or [""])
     return texts
+
+
+def formula_alternate_texts(pdf: bytes) -> list[str]:
+    """The /Alt of each Formula structure element, "" for one without /Alt."""
+    return _element_texts(pdf, b"Formula", b"Alt")
+
+
+def span_actual_texts(pdf: bytes) -> list[str]:
+    """The /ActualText of each Span structure element, "" for one without it."""
+    return _element_texts(pdf, b"Span", b"ActualText")
 
 
 def _hex_text(digits: bytes) -> str | None:
@@ -292,54 +306,92 @@ def page_words(path: Path) -> list[tuple[str, float, float, float]]:
     return words
 
 
-def code_errors(words: list[tuple[str, float, float, float]], codes: list[str]) -> list[str]:
+def _token_pieces(
+    words: list[str], tokens: list[tuple[str, int, int]]
+) -> list[tuple[str, int, int, str]] | None:
+    """The tokens as the page has them from its first word on, or None for other words.
+
+    A token in more than one word gives one piece for each. Each piece has its text, its
+    line, its column and, after the first of a token, the whole token."""
+    pieces: list[tuple[str, int, int, str]] = []
+    at = 0
+    for token, line, column in tokens:
+        read = ""
+        while read != token:
+            if at == len(words) or not words[at] or not token.startswith(read + words[at]):
+                return None
+            pieces.append((words[at], line, column + len(read), token if read else ""))
+            read += words[at]
+            at += 1
+    return pieces
+
+
+def code_errors(
+    words: list[tuple[str, float, float, float]],
+    codes: list[str],
+    whole_tokens: Collection[str] = (),
+) -> list[str]:
     """Where the page does not show the code blocks, each after the one before it.
 
+    ``whole_tokens`` are the /ActualText values of the file's Spans: a token that breaks
+    must be there.
     Columns count from the text's margin, so something in the document must start there."""
     margin = min((left for _, left, _, _ in words), default=0.0)
     errors = []
     start = 0
     for code in codes:
-        found, start = _code_block_errors(words, start, margin, code)
+        found, start = _code_block_errors(words, start, margin, code, whole_tokens)
         errors += found
     return errors
 
 
 def _code_block_errors(
-    words: list[tuple[str, float, float, float]], after: int, margin: float, code: str
+    words: list[tuple[str, float, float, float]],
+    after: int,
+    margin: float,
+    code: str,
+    whole_tokens: Collection[str],
 ) -> tuple[list[str], int]:
     """The errors of the first block from word ``after`` on, and the word that follows it."""
     lines = code.replace("\t", " " * TAB_SPACES).split("\n")
-    expected = [
+    tokens = [
         (match.group(), number, match.start())
         for number, line in enumerate(lines)
         for match in re.finditer(r"\S+", line)
     ]
-    texts = [text for text, _, _ in expected]
     found = [word[0] for word in words]
-    start = next(
-        (at for at in range(after, len(found)) if found[at : at + len(texts)] == texts), None
+    start, expected = next(
+        (
+            (at, pieces)
+            for at in range(after, len(found))
+            if (pieces := _token_pieces(found[at:], tokens)) is not None
+        ),
+        (after, None),
     )
-    if start is None:
+    if expected is None:
         return [f"code words missing, changed or cut: {code!r}"], after
-    block = words[start : start + len(texts)]
-    _, left, right, top = block[0]
-    width = (right - left) / len(texts[0])
+    block = words[start : start + len(expected)]
+    text, left, right, top = block[0]
+    width = (right - left) / len(text)
     tops = [word[3] for word in block]
     leading = min((b - a for a, b in pairwise(tops) if b - a > 1), default=1.0)
-    errors = []
+    errors = [
+        f"code token breaks without its whole text in /ActualText: {token!r}"
+        for token in dict.fromkeys(token for *_, token in expected if token)
+        if token not in whole_tokens
+    ]
     wraps = 0
     # The columns that the current row is shifted by: zero until a line breaks.
     shift = 0
     row = 0
-    for index, ((text, number, column), (_, left, _, y)) in enumerate(
+    for index, ((text, number, column, broken), (_, left, _, y)) in enumerate(
         zip(expected, block, strict=True)
     ):
         at_column = round((left - margin) / width)
         at_row = round((y - top) / leading)
         if index and expected[index - 1][1] == number and at_row == row + 1:
             before = expected[index - 1]
-            if column - before[2] - len(before[0]) != 1:
+            if not broken and column - before[2] - len(before[0]) != 1:
                 errors.append(f"code line {number + 1} breaks at repeated spaces: {text!r}")
             wraps += 1
             shift = column - at_column
@@ -352,7 +404,7 @@ def _code_block_errors(
             errors.append(
                 f"code line {number + 1}: {text!r} at column {at_column + shift}, not {column}"
             )
-    return errors, start + len(texts)
+    return errors, start + len(expected)
 
 
 def code_blocks(ast: str) -> list[str]:
@@ -468,7 +520,9 @@ if __name__ == "__main__":
         blocks = code_blocks(Path(code_file).read_text(encoding="utf-8"))
         if not blocks:
             errors.append(f"no code block in {code_file}")
-        errors.extend(code_errors(page_words(Path(sys.argv[1])), blocks))
+        errors.extend(
+            code_errors(page_words(Path(sys.argv[1])), blocks, span_actual_texts(pdf))
+        )
     if captions:
         errors.extend(caption_structure_errors(structure_outline(Path(sys.argv[1])), captions))
     if errors:
