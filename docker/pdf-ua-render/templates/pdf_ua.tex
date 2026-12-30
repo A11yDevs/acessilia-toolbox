@@ -196,7 +196,7 @@
 % LaTeX never breaks a line of verbatim, so code wider than the page ran past its
 % edge and was cut, in print and in the text layer. Here a code line breaks at a
 % space and continues indented; the spaces that start a line or repeat never break,
-% so its own indentation stays. A longer token without spaces still overflows.
+% so its own indentation stays.
 % A tab is four spaces: LaTeX sets it as one, which flattened tab-indented code.
 \makeatletter
 \let\AccessiliaVerbatimFont\verbatim@font
@@ -205,6 +205,8 @@
   \rightskip\z@\@plus 1fil\relax
   \advance\leftskip 2em\relax
   \parindent-2em\relax
+  \doublehyphendemerits\z@
+  \finalhyphendemerits\z@
   \let\@xobeysp\AccessiliaCodeSpace
   \let\@xobeytab\AccessiliaCodeTab}
 \def\AccessiliaCodeSpace{%
@@ -213,6 +215,108 @@
   \ }
 \def\AccessiliaCodeTab{%
   \AccessiliaCodeSpace\AccessiliaCodeSpace\AccessiliaCodeSpace\AccessiliaCodeSpace}
+
+% A token that does not fit on a row, such as a long URL, breaks between any two
+% characters. No character marks the break: a corner drawn with two rules, outside the
+% structure, shows that the token goes on, and a Span with the whole token as its
+% /ActualText gives it to a screen reader in one piece.
+% \@xverbatim takes the whole code as its argument, with every character already a
+% single token: other, letter, or active (spaces, tabs, line ends and the \@noligs).
+\ExplSyntaxOn
+\tl_new:N \l_accessilia_token_tl
+\int_new:N \l_accessilia_indent_int
+\int_new:N \l_accessilia_length_int
+\bool_new:N \l_accessilia_line_start_bool
+\box_new:N \l_accessilia_token_box
+\box_new:N \l_accessilia_mark_box
+\dim_new:N \l_accessilia_row_dim
+\cs_new_protected:Npn \accessilia_token_flush:
+  {
+    \tl_build_end:N \l_accessilia_token_tl
+    \tl_if_empty:NF \l_accessilia_token_tl
+      {
+        \accessilia_token_if_long:TF
+          { \accessilia_token_long: }
+          { \l_accessilia_token_tl }
+        \bool_set_false:N \l_accessilia_line_start_bool
+      }
+    \tl_build_begin:N \l_accessilia_token_tl
+  }
+% Only a token that may be too wide is measured, which takes time; over 500 characters
+% it is long without a measure, which could pass TeX's largest dimension.
+\prg_new_protected_conditional:Npnn \accessilia_token_if_long: { TF }
+  {
+    \dim_set:Nn \l_accessilia_row_dim
+      {
+        \linewidth - \bool_if:NTF \l_accessilia_line_start_bool
+          { \l_accessilia_indent_int \fontcharwd \font `0 } { 2em }
+      }
+    \int_set:Nn \l_accessilia_length_int { \tl_count:N \l_accessilia_token_tl }
+    \int_compare:nNnTF \l_accessilia_length_int > { 500 }
+      { \prg_return_true: }
+      {
+        \dim_compare:nNnTF
+          { \l_accessilia_length_int \fontcharwd \font `0 } > { \l_accessilia_row_dim / 2 }
+          {
+            \hbox_set:Nn \l_accessilia_token_box
+              { \tag_stop:n { accessilia } \l_accessilia_token_tl \tag_start:n { accessilia } }
+            \dim_compare:nNnTF { \box_wd:N \l_accessilia_token_box } > \l_accessilia_row_dim
+              { \prg_return_true: } { \prg_return_false: }
+          }
+          { \prg_return_false: }
+      }
+  }
+\cs_generate_variant:Nn \tl_map_inline:nn { e }
+\cs_new_protected:Npn \accessilia_token_long:
+  {
+    \leavevmode
+    \tag_mc_end_push:
+    \hbox_set:Nn \l_accessilia_mark_box
+      {
+        \tag_mc_begin:n { artifact }
+        \kern 1pt
+        \vrule height~0.9ex~depth~0pt~width~0.4pt
+        \vrule height~0.4pt~depth~0pt~width~0.35em
+        \tag_mc_end:
+      }
+    \exp_args:Ne \tag_struct_begin:n
+      { tag = Span, actualtext = { \tl_to_str:N \l_accessilia_token_tl } }
+    \tag_mc_begin:n { tag = Span }
+    \tl_head:N \l_accessilia_token_tl
+    \tl_map_inline:en { \tl_tail:N \l_accessilia_token_tl }
+      { \tex_discretionary:D penalty~5~ { \box_use:N \l_accessilia_mark_box } { } { } ##1 }
+    \tag_mc_end:
+    \tag_struct_end:
+    \tag_mc_begin_pop:n { }
+  }
+\cs_new_protected:Npn \accessilia_code:n #1
+  {
+    \tl_build_begin:N \l_accessilia_token_tl
+    \int_zero:N \l_accessilia_indent_int
+    \bool_set_true:N \l_accessilia_line_start_bool
+    \tl_map_inline:nn {#1}
+      {
+        \int_case:nnF { `##1 }
+          {
+            { 13 }
+              {
+                \accessilia_token_flush: ##1
+                \int_zero:N \l_accessilia_indent_int
+                \bool_set_true:N \l_accessilia_line_start_bool
+              }
+            { 32 } { \accessilia_token_flush: ##1 \int_incr:N \l_accessilia_indent_int }
+            { 9 } { \accessilia_token_flush: ##1 \int_add:Nn \l_accessilia_indent_int { 4 } }
+          }
+          { \tl_build_put_right:Nn \l_accessilia_token_tl {##1} }
+      }
+    \accessilia_token_flush:
+    \tl_build_end:N \l_accessilia_token_tl
+  }
+\ExplSyntaxOff
+\begingroup
+\catcode`\|=0 \catcode`\[=1 \catcode`\]=2 \catcode`\{=12 \catcode`\}=12 \catcode`\\=12
+|gdef|@xverbatim#1\end{verbatim}[|csname accessilia_code:n|endcsname[#1]|end[verbatim]]
+|endgroup
 \makeatother
 
 \usepackage{hyperref}
