@@ -152,6 +152,7 @@ and looks for each caption's text in the `Caption` of its table.
 
 | Name | Package | Use |
 |---|---|---|
+| `\@xverbatim` | LaTeX | Redefined: finds the code tokens that do not fit on a row |
 | `\LT@c@ption` | longtable | Redefined: sets the caption between rows |
 | `tbl/longtable/finalize` socket | latex-lab | Runs with the caption out of the table's children |
 | `\g__tbl_struct_table_tl`, `g__tag_struct_kids_…_seq` | latex-lab, tagpdf | The children of the table's element |
