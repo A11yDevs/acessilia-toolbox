@@ -133,18 +133,30 @@ def alternate_texts(pdf: bytes, key: bytes = b"Alt") -> list[str]:
     return texts
 
 
-def formula_alternate_texts(pdf: bytes) -> list[str]:
-    """The /Alt of each Formula structure element, "" for one without /Alt.
+def _element_texts(pdf: bytes, element: bytes, key: bytes) -> list[str]:
+    """The text key of each structure element of a type, "" for one without it.
 
-    tagpdf's ``uncompress`` writes each StructElem as a plain object; an /Alt
-    on any other element (a figure, a span) does not count.
+    tagpdf's ``uncompress`` writes each StructElem as a plain object; the key
+    on any other element (a figure, a paragraph) does not count.
     """
     texts = []
     for obj in re.finditer(rb"\d+\s+\d+\s+obj(.*?)endobj", pdf, re.S):
         body = obj.group(1)
-        if re.search(rb"/Type\s*/StructElem\b", body) and re.search(rb"/S\s*/Formula\b", body):
-            texts.extend(alternate_texts(body) or [""])
+        if re.search(rb"/Type\s*/StructElem\b", body) and re.search(
+            rb"/S\s*/" + element + rb"\b", body
+        ):
+            texts.extend(alternate_texts(body, key) or [""])
     return texts
+
+
+def formula_alternate_texts(pdf: bytes) -> list[str]:
+    """The /Alt of each Formula structure element, "" for one without /Alt."""
+    return _element_texts(pdf, b"Formula", b"Alt")
+
+
+def span_actual_texts(pdf: bytes) -> list[str]:
+    """The /ActualText of each Span structure element, "" for one without it."""
+    return _element_texts(pdf, b"Span", b"ActualText")
 
 
 def _hex_text(digits: bytes) -> str | None:
@@ -321,7 +333,8 @@ def code_errors(
 ) -> list[str]:
     """Where the page does not show the code blocks, each after the one before it.
 
-    ``whole_tokens`` are the file's /ActualText values: a token that breaks must be there.
+    ``whole_tokens`` are the /ActualText values of the file's Spans: a token that breaks
+    must be there.
     Columns count from the text's margin, so something in the document must start there."""
     margin = min((left for _, left, _, _ in words), default=0.0)
     errors = []
@@ -508,7 +521,7 @@ if __name__ == "__main__":
         if not blocks:
             errors.append(f"no code block in {code_file}")
         errors.extend(
-            code_errors(page_words(Path(sys.argv[1])), blocks, alternate_texts(pdf, b"ActualText"))
+            code_errors(page_words(Path(sys.argv[1])), blocks, span_actual_texts(pdf))
         )
     if captions:
         errors.extend(caption_structure_errors(structure_outline(Path(sys.argv[1])), captions))

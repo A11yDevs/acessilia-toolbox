@@ -834,10 +834,13 @@ def test_smoke_check_accepts_a_broken_token_with_its_whole_text(
 
 
 def test_smoke_check_reads_the_whole_text_of_a_token() -> None:
-    pdf = b"/ActualText <FEFF00610062>\n/Alt <FEFF0063>"
-    module = _smoke_check()
-    assert module.alternate_texts(pdf, b"ActualText") == ["ab"]
-    assert module.alternate_texts(pdf) == ["c"]
+    """Only on a Span: anywhere else it would not name the token."""
+    pdf = (
+        b"1 0 obj << /Type /StructElem /S /Span /ActualText <FEFF00610062> >> endobj\n"
+        b"2 0 obj << /Type /StructElem /S /Span >> endobj\n"
+        b"3 0 obj << /Type /StructElem /S /P /ActualText <FEFF0063> >> endobj"
+    )
+    assert _smoke_check().span_actual_texts(pdf) == ["ab", ""]
 
 
 def test_smoke_check_reads_words_row_by_row(monkeypatch: pytest.MonkeyPatch) -> None:

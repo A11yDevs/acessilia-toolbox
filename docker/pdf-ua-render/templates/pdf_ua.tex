@@ -243,13 +243,14 @@
     \tl_build_begin:N \l_accessilia_token_tl
   }
 % Only a token that may be too wide is measured, which takes time; over 500 characters
-% it is long without a measure, which could pass TeX's largest dimension.
+% it is long without a measure, which could pass TeX's largest dimension. The indentation
+% stops counting at 500 for the same reason.
 \prg_new_protected_conditional:Npnn \accessilia_token_if_long: { TF }
   {
     \dim_set:Nn \l_accessilia_row_dim
       {
         \linewidth - \bool_if:NTF \l_accessilia_line_start_bool
-          { \l_accessilia_indent_int \fontcharwd \font `0 } { 2em }
+          { \int_min:nn { \l_accessilia_indent_int } { 500 } \fontcharwd \font `0 } { 2em }
       }
     \int_set:Nn \l_accessilia_length_int { \tl_count:N \l_accessilia_token_tl }
     \int_compare:nNnTF \l_accessilia_length_int > { 500 }
