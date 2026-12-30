@@ -894,6 +894,36 @@ def test_smoke_check_looks_for_each_of_two_equal_blocks(
     assert errors == [] if error is None else error in " ".join(errors)
 
 
+@pytest.mark.parametrize(
+    ("rows", "whole_tokens", "error"),
+    [
+        ([(1, "  ab http:"), (2, "  //x y")], ["http://x"], None),
+        ([(1, "  ab ht"), (2, "  tp:/"), (3, "  /x y")], ["http://x"], None),
+        ([(1, "  ab http:"), (2, "  //x y")], [], "without its whole text"),
+        ([(1, "  ab http:-"), (2, "  //x y")], ["http://x"], "missing"),
+        ([(1, "  ab http:"), (2, "  y")], ["http://x"], "missing"),
+    ],
+    ids=["one-break", "two-breaks", "no-actual-text", "mark-in-the-text", "cut"],
+)
+def test_smoke_check_accepts_a_broken_token_with_its_whole_text(
+    rows: list[tuple[int, str]], whole_tokens: list[str], error: str | None
+) -> None:
+    """#370: a token wider than the page, such as a URL, goes on in the next row."""
+    words = [*_page((0, "x"), *rows), *_page((9, "fim"))]
+    errors = _smoke_check().code_errors(words, ["  ab http://x y"], whole_tokens)
+    assert errors == [] if error is None else error in " ".join(errors)
+
+
+def test_smoke_check_reads_the_whole_text_of_a_token() -> None:
+    """Only on a Span: anywhere else it would not name the token."""
+    pdf = (
+        b"1 0 obj << /Type /StructElem /S /Span /ActualText <FEFF00610062> >> endobj\n"
+        b"2 0 obj << /Type /StructElem /S /Span >> endobj\n"
+        b"3 0 obj << /Type /StructElem /S /P /ActualText <FEFF0063> >> endobj"
+    )
+    assert _smoke_check().span_actual_texts(pdf) == ["ab", ""]
+
+
 def test_smoke_check_reads_words_row_by_row(monkeypatch: pytest.MonkeyPatch) -> None:
     """Poppler gives code with wide gaps column by column."""
     module = _smoke_check()

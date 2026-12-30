@@ -152,6 +152,7 @@ and looks for each caption's text in the `Caption` of its table.
 
 | Name | Package | Use |
 |---|---|---|
+| `\@xverbatim` | LaTeX | Redefined: finds the code tokens that do not fit on a row |
 | `\LT@c@ption` | longtable | Redefined: sets the caption between rows |
 | `tbl/longtable/finalize` socket | latex-lab | Runs with the caption out of the table's children |
 | `\g__tbl_struct_table_tl`, `g__tag_struct_kids_…_seq` | latex-lab, tagpdf | The children of the table's element |
@@ -162,7 +163,14 @@ and looks for each caption's text in the `Caption` of its table.
 A code line wider than the page breaks at a space and continues on the next line, indented
 by 2 em; its own indentation, repeated spaces and blank lines stay. A tab is set as four
 spaces, whatever its column. LaTeX would let it run past the page
-edge, where it is cut. A single token wider than the page, a long URL for one, still is.
+edge, where it is cut.
+
+A token that does not fit on a row, a long URL for one, breaks between any two characters. No
+character is added: a small corner drawn at the end of the row shows that the token goes on,
+and it is an artifact, outside the structure. The token is a `Span` with its whole text as
+`/ActualText`, for screen readers. A viewer that ignores `/ActualText` still puts a line end
+in the token when it is copied. Inline code in prose is not covered: a long token there
+passes the margin, as any long word does.
 
 ## Response
 

@@ -100,7 +100,8 @@ WORKDIR /app
 # at line ends and no non-whitespace control characters, and the tables' captions
 # as written, without a number added by LaTeX, each in the Caption of its Table.
 # The default smoke has code blocks, two of them equal, and the page must show each as written: every
-# word, indentation, repeated spaces, tabs, blank lines and a line wider than the page.
+# word, indentation, repeated spaces, tabs, blank lines, a line wider than the page and tokens
+# that do not fit on a row, each with its whole text in an /ActualText.
 # Quotes and dashes must be as received, in code and in prose.
 # The table smoke's title is also its first heading, and the PDF prints it once.
 # title_check.py covers when a title is printed, in DOCX and PDF, and that the DOCX
