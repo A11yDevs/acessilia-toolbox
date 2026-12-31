@@ -243,6 +243,9 @@ def _render(
             and all(type(index) is int and 0 <= index < total for index in indices)
             else frozenset()
         )
+        diagnosis_complete = refusal.details.get("refused_math_indices_complete")
+        if type(diagnosis_complete) is not bool:
+            diagnosis_complete = None
 
     recovered = MathRecovery(
         lambda degraded: send(_degraded(ast, degraded)),
@@ -251,6 +254,7 @@ def _render(
         max_attempts=recovery.max_attempts,
         renders_left_in_time=backend.renders_left_in_time,
         diagnosed=diagnosed,
+        diagnosis_complete=diagnosis_complete,
     ).run()
     return recovered.content, report(
         recovered.attempts, recovered.degraded, recovered.stopped_by, rejection

@@ -75,16 +75,19 @@ Everything but the rendering is computed again before the result is returned.
 Without authorization, a formula that LaTeX refuses fails the export after one render.
 With it, the Toolbox searches for the formulas to show as text.
 
-1. When at least two recovery renders are authorized, the first request can ask the
-   PDF/UA sidecar for the indices of formulas with undefined commands. The sidecar
+1. When at least two recovery renders are authorized and the document has at least two
+   formulas, the first request can ask the PDF/UA sidecar for the indices of formulas
+   with undefined commands. The sidecar
    makes one bounded draft compilation only after a refusal and only when time is
    available outside the reserved render slots. It omits the indices if the result is
-   ambiguous, the document has more than 512 formulas, or the draft times out.
-2. With indices, the Toolbox first tries its usual group together with the diagnosed
-   formulas. If that group is refused, it tries the opposite half with the diagnosed
-   formulas, avoiding a repeated probe. Once it has an accepted file, it tries leaving
-   only the diagnosed formulas as text. If that fails, it keeps the accepted file and
-   uses any remaining attempts to restore formulas.
+   ambiguous, the document has more than 512 formulas, or the draft times out. It marks
+   them incomplete when a diagnosed formula contains a recognized TeX definition or
+   assignment, because degrading it can change how another formula renders.
+2. A complete diagnosis tries only the diagnosed formulas as text. If that render is
+   refused, the Toolbox falls back to its bounded recovery search. An incomplete
+   diagnosis first tries the usual group together with the diagnosed formulas and then
+   refines any remaining candidates. A sidecar that omits the completeness field keeps
+   the previous confirmation attempt for compatibility.
 3. Without indices, it tries half of the formulas as text, then the other half, then
    all of them. If formulas without MathML are at most half of the document, they are
    the first group tried. It restores formulas by halves, the largest unresolved group first.

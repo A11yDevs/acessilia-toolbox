@@ -34,6 +34,7 @@ import secrets
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Iterator
 from functools import lru_cache
 from pathlib import Path
 from time import monotonic
@@ -69,6 +70,12 @@ MAX_MATH_DIAGNOSTIC_SECONDS = 30.0
 DIAGNOSTIC_TIME_MARGIN_SECONDS = 2.0
 MAX_DIAGNOSTIC_FORMULAS = 512
 MAX_DIAGNOSTIC_LOG_BYTES = 16 * 1024 * 1024
+MATH_DEFINITION = re.compile(
+    r"\\(?:newcommand|renewcommand|providecommand|DeclareRobustCommand|"
+    r"newenvironment|renewenvironment|global|globaldefs|def|gdef|edef|xdef|let|"
+    r"futurelet|chardef|mathchardef|countdef|dimendef|skipdef|muskipdef|toksdef)\b|"
+    r"\\DeclareMathOperator\*?(?![A-Za-z])"
+)
 RAW_TEX_FORMATS = {"latex", "tex", "context"}
 # The docx writer pastes raw OpenXML into the document unchecked and drops every
 # other raw format, so OpenXML is the only one worth rejecting.
@@ -298,6 +305,30 @@ def _marked_math(ast: dict[str, Any], nonce: str) -> tuple[dict[str, Any], int]:
     return {**ast, "blocks": walk(ast["blocks"])}, count
 
 
+def _math_texts(node: Any) -> Iterator[str]:
+    """Yield formula source in the same order as Pandoc's Math nodes."""
+    if isinstance(node, list):
+        for item in node:
+            yield from _math_texts(item)
+    if isinstance(node, dict):
+        if node.get("t") == "Math":
+            content = node.get("c")
+            if isinstance(content, list) and len(content) == 2 and isinstance(content[1], str):
+                yield content[1]
+            return
+        if "c" in node:
+            yield from _math_texts(node["c"])
+
+
+def _has_math_definitions(ast: dict[str, Any], indices: list[int]) -> bool:
+    """Check diagnosed formulas for common TeX definitions that can affect peers."""
+    diagnosed = set(indices)
+    return any(
+        index in diagnosed and MATH_DEFINITION.search(source) is not None
+        for index, source in enumerate(_math_texts(ast["blocks"]))
+    )
+
+
 def _refused_math(log: str, nonce: str, count: int) -> list[int]:
     """Accept only complete marker pairs and undefined commands inside a formula."""
     marker = re.compile(rf"ACESSILIA-MATH-{re.escape(nonce)}-([SE])-(\d+)")
@@ -335,7 +366,9 @@ def _diagnose_math(ast: dict[str, Any], lang: str, workdir: Path, deadline: floa
     nonce = secrets.token_hex(6)
     try:
         marked, count = _marked_math(ast, nonce)
-        if not count:
+        # With one formula the diagnosis can only return no suspect or that
+        # sole formula, which the recovery path handles directly.
+        if count < 2:
             return []
         tex = workdir / "math-diagnostics.tex"
         env = _sandboxed_env(workdir)
@@ -403,7 +436,10 @@ def _diagnostic_deadline(
     if (slots := min(time_slots, recovery_attempts)) < 2:
         return None
     slack = remaining - slots * render_timeout - DIAGNOSTIC_TIME_MARGIN_SECONDS
-    limit = min(deadline, now + slack)
+    # The sidecar response must also fit inside the caller's timeout for this
+    # render request. The initial compile already consumed part of that window.
+    request_deadline = started + render_timeout - DIAGNOSTIC_TIME_MARGIN_SECONDS
+    limit = min(deadline, now + slack, request_deadline)
     return limit if limit > now else None
 
 
@@ -417,7 +453,7 @@ def render(
     recovery_attempts: Annotated[int | None, Form(ge=2, le=8)] = None,
 ) -> Response:
     content = file.file.read()
-    _parse_ast(content)
+    ast = _parse_ast(content)
     _check_lang(lang)
     missing = _missing_components()
     if missing:
@@ -456,13 +492,14 @@ def render(
                     render_timeout_seconds,
                     recovery_attempts,
                 )) is not None
-                and (indices := _diagnose_math(_parse_ast(content), lang, workdir, limit))
+                and (indices := _diagnose_math(ast, lang, workdir, limit))
             ):
                 return JSONResponse(
                     status_code=422,
                     content={
                         "detail": f"pandoc failed: {stderr[-STDERR_TAIL_CHARS:]}",
                         "refused_math_indices": indices,
+                        "refused_math_indices_complete": not _has_math_definitions(ast, indices),
                         "rejection": "undefined_command",
                     },
                 )

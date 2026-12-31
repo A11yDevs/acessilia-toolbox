@@ -105,6 +105,25 @@ def test_diagnostic_compilation_is_draft_only_and_bounded(
     assert all(call[1]["env"]["shell_escape"] == "f" for call in calls)
 
 
+def test_one_formula_skips_the_diagnostic_compilation(
+    server: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        server.subprocess,
+        "run",
+        lambda *args, **kwargs: pytest.fail("one formula cannot benefit from diagnosis"),
+    )
+    single_formula = {
+        "pandoc-api-version": [1, 23, 1],
+        "meta": {},
+        "blocks": [{"t": "Para", "c": [math("x")]}],
+    }
+
+    assert server._diagnose_math(
+        single_formula, "pt-BR", tmp_path, server.monotonic() + 30
+    ) == []
+
+
 def test_diagnostics_are_optional_and_timeout_keeps_original_error(
     server: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -148,7 +167,64 @@ def test_render_returns_indices_only_when_requested_and_available(
     assert response.status_code == 422
     body = json.loads(response.body)
     assert body["refused_math_indices"] == [0, 2]
+    assert body["refused_math_indices_complete"] is True
     assert body["rejection"] == "undefined_command"
+
+
+def test_macro_definitions_make_the_diagnostic_incomplete(
+    server: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    macro_ast = {
+        "pandoc-api-version": [1, 23, 1],
+        "meta": {},
+        "blocks": [{
+            "t": "Para",
+            "c": [math("x"), math(r'\global\mathchardef\local="0131 \bad')],
+        }],
+    }
+    monkeypatch.setattr(server, "_missing_components", lambda: [])
+    monkeypatch.setattr(
+        server.subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(
+            args, 1, b"", b"! Undefined control sequence."
+        ),
+    )
+    monkeypatch.setattr(server, "_diagnose_math", lambda *args: [1])
+    upload = SimpleNamespace(file=io.BytesIO(json.dumps(macro_ast).encode()))
+
+    response = server.render(upload, "pt-BR", True, 600, 180, 2)
+
+    body = json.loads(response.body)
+    assert body["refused_math_indices"] == [1]
+    assert body["refused_math_indices_complete"] is False
+
+
+def test_unrelated_formula_definition_does_not_make_diagnosis_incomplete(
+    server: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    macro_ast = {
+        "pandoc-api-version": [1, 23, 1],
+        "meta": {},
+        "blocks": [{
+            "t": "Para",
+            "c": [math(r'\global\mathchardef\local="0131'), math(r"\bad")],
+        }],
+    }
+    monkeypatch.setattr(server, "_missing_components", lambda: [])
+    monkeypatch.setattr(
+        server.subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(
+            args, 1, b"", b"! Undefined control sequence."
+        ),
+    )
+    monkeypatch.setattr(server, "_diagnose_math", lambda *args: [1])
+    upload = SimpleNamespace(file=io.BytesIO(json.dumps(macro_ast).encode()))
+
+    response = server.render(upload, "pt-BR", True, 600, 180, 2)
+
+    assert json.loads(response.body)["refused_math_indices_complete"] is True
 
 
 def test_diagnostics_spend_only_time_outside_recovery_slots(
@@ -169,7 +245,7 @@ def test_diagnostics_spend_only_time_outside_recovery_slots(
     # At 59 seconds elapsed, two authorized 180-second renders still fit in
     # the 541 seconds left, even though a third time slot does not.
     monkeypatch.setattr(server, "monotonic", lambda: 159.0)
-    assert server._diagnostic_deadline(100, 500, 600, 180, 2) == 338
+    assert server._diagnostic_deadline(100, 500, 600, 180, 2) == 278
     assert server._diagnostic_deadline(100, 500, 600, 180, 3) is None
     for seconds, timeout, attempts in (
         (None, 180, 2),
@@ -181,6 +257,17 @@ def test_diagnostics_spend_only_time_outside_recovery_slots(
         (570, 180, 1),
     ):
         assert server._diagnostic_deadline(100, 200, seconds, timeout, attempts) is None
+
+
+def test_diagnostic_deadline_respects_the_current_http_request_timeout(
+    server: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(server, "monotonic", lambda: 9.0)
+
+    # The original render used 9 of the caller's 10 seconds; diagnosis gets no
+    # time beyond the 2-second response margin.
+    assert server._diagnostic_deadline(0, 150, 600, 10, 2) is None
+    assert server._diagnostic_deadline(0, 150, 600, 20, 2) == 18
 
 
 def test_missing_budget_never_starts_a_draft(server: Any, monkeypatch: pytest.MonkeyPatch) -> None:

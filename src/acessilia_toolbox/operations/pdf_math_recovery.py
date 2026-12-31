@@ -42,12 +42,14 @@ class MathRecovery:
         max_attempts: int,
         renders_left_in_time: Callable[[], int],
         diagnosed: frozenset[int] = frozenset(),
+        diagnosis_complete: bool | None = None,
     ) -> None:
         self._render = render
         self._total = total
         self._everything = frozenset(range(total))
         self._suspects = suspects
         self._diagnosed = diagnosed if diagnosed <= self._everything else frozenset()
+        self._diagnosis_complete = diagnosis_complete
         self._max_attempts = max_attempts
         self._renders_left_in_time = renders_left_in_time
         self._attempts = 0
@@ -60,18 +62,42 @@ class MathRecovery:
         # Start with the usual first group plus the diagnosed formulas. If
         # the diagnosis missed a refusal, this keeps the accepted file from
         # the first probe available while trying the narrower result.
+        if self._diagnosis_complete and self._diagnosed and self._room() >= 1:
+            if self._diagnosed == self._everything:
+                self._attempts += 1
+                content = self._render(self._everything)
+                self._accepted = (content, self._everything)
+                return RecoveredPdf(content, self._everything, self._attempts, "complete")
+            if self._try(self._diagnosed):
+                assert self._accepted is not None
+                content, degraded = self._accepted
+                return RecoveredPdf(content, degraded, self._attempts, "complete")
+            # A complete diagnostic normally identifies every refusal. If the
+            # real render disagrees, spend the remaining budget on safe recovery.
+            self._diagnosed = frozenset()
+
         if self._diagnosed and self._diagnosed < self._everything and self._room() >= 2:
             left, right = self._halves()
             group = frozenset(right) | self._diagnosed
             if self._try(group):
-                if group == self._diagnosed or (
-                    self._room() >= 1 and self._try(self._diagnosed)
+                if group == self._diagnosed:
+                    assert self._accepted is not None
+                    content, degraded = self._accepted
+                    return RecoveredPdf(content, degraded, self._attempts, "complete")
+                if (
+                    self._diagnosis_complete is None
+                    and self._room() >= 1
+                    and self._try(self._diagnosed)
                 ):
                     assert self._accepted is not None
                     content, degraded = self._accepted
                     return RecoveredPdf(content, degraded, self._attempts, "complete")
                 self._refused.update(self._diagnosed)
-                self._pending.append(sorted(group - self._diagnosed))
+                extras = sorted(group - self._diagnosed)
+                if self._diagnosis_complete is False:
+                    self._pending.extend([[index] for index in extras])
+                else:
+                    self._pending.append(extras)
                 self._refine()
                 assert self._accepted is not None
                 content, degraded = self._accepted
@@ -195,6 +221,8 @@ class MathRecovery:
             if len(group) == 1:
                 others = frozenset(self._refused.union(*self._pending))
                 if not self._try(others):
+                    # The accepted file differed only by restoring this formula.
+                    # Keep it as text after any renderer rejection.
                     self._refused.add(group[0])
                 continue
             middle = len(group) // 2

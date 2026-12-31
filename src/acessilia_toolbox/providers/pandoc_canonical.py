@@ -253,6 +253,9 @@ class CanonicalPandocProvider(PandocSidecarProvider):
                     and (indices := exc.details.get("refused_math_indices"))
                 ):
                     diagnostics["refused_math_indices"] = indices
+                    diagnostics["refused_math_indices_complete"] = exc.details.get(
+                        "refused_math_indices_complete"
+                    )
                 raise RenderRejectedError(
                     f"{self.LABEL} renderer refused the document's content",
                     reason="renderer_refused_content",

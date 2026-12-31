@@ -161,6 +161,7 @@ class PandocSidecarProvider:
                 and (indices := _refused_math_indices(response))
             ):
                 details["refused_math_indices"] = indices
+                details["refused_math_indices_complete"] = _refused_math_indices_complete(response)
                 details["rejection"] = "undefined_command"
             raise rejection(
                 f"{label} renderer rejected the AST: {_detail(response)}",
@@ -266,3 +267,15 @@ def _refused_math_indices(response: httpx.Response) -> tuple[int, ...]:
     if not isinstance(indices, list) or not all(type(i) is int and i >= 0 for i in indices):
         return ()
     return tuple(sorted(set(indices)))
+
+
+def _refused_math_indices_complete(response: httpx.Response) -> bool | None:
+    """Whether the sidecar parsed all formula markers in its draft compile."""
+    try:
+        data = response.json()
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or data.get("rejection") != "undefined_command":
+        return None
+    complete = data.get("refused_math_indices_complete")
+    return complete if type(complete) is bool else None
