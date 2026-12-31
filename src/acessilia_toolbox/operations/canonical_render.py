@@ -49,7 +49,7 @@ from acessilia_toolbox.operations.pdf_math_recovery import MathRecovery, StopRea
 from acessilia_toolbox.operations.text_batch import OperationalDTO
 
 CONTRACT = "canonical-export@2"
-REVISION = "canonical-export/2.0.0"
+REVISION = "canonical-export/2.0.1"
 #: Neither format shows a picture, only its description, so a caller sends the document
 #: without them. The limit keeps the memory of concurrent requests small.
 MAX_BYTES = 16 * 1024 * 1024
@@ -118,7 +118,7 @@ class RecoveryReport(OperationalDTO):
     attempts: int = Field(ge=0, le=MAX_RECOVERY_ATTEMPTS)
     total_formulas: int = Field(ge=0)
     degraded_formulas: tuple[Annotated[int, Field(ge=0)], ...]
-    #: ``complete``: every formula left as text was refused on its own, or none was.
+    #: ``complete``: refusals were identified by diagnosis or isolated by the search.
     #: Otherwise the budget that ended the search, and some of them may be valid.
     stopped_by: StopReason
     rejection: Rejection | None
@@ -235,6 +235,14 @@ def _render(
         if total == 0 or not isinstance(recovery, DegradeMath):
             raise
         rejection = refusal.details["rejection"]
+        indices = refusal.details.get("refused_math_indices", ())
+        diagnosed = (
+            frozenset(indices)
+            if rejection == "undefined_command"
+            and isinstance(indices, (tuple, list))
+            and all(type(index) is int and 0 <= index < total for index in indices)
+            else frozenset()
+        )
 
     recovered = MathRecovery(
         lambda degraded: send(_degraded(ast, degraded)),
@@ -242,6 +250,7 @@ def _render(
         suspects=unconverted_math_indices(ast, target_format=request.format),
         max_attempts=recovery.max_attempts,
         renders_left_in_time=backend.renders_left_in_time,
+        diagnosed=diagnosed,
     ).run()
     return recovered.content, report(
         recovered.attempts, recovered.degraded, recovered.stopped_by, rejection

@@ -10,6 +10,7 @@ import httpx
 import jsonschema
 import pytest
 from docstruct.tables.ast import rows_from_table_ast
+from docstruct.text.math_spans import inline_math_sources
 
 from acessilia_toolbox.core.errors import (
     ProviderExecutionError,
@@ -19,6 +20,7 @@ from acessilia_toolbox.core.errors import (
 from acessilia_toolbox.core.provider import ProviderDescriptor
 from acessilia_toolbox.providers import create_adapter
 from acessilia_toolbox.providers.mineru import MineruProvider
+from acessilia_toolbox.providers.mineru_document import INLINE_MATH_NORMALIZATION_VERSION
 
 # middle_json shape produced by the MinerU pipeline backend.
 MIDDLE_JSON = {
@@ -128,15 +130,18 @@ def descriptor(**overrides: object) -> ProviderDescriptor:
 
 def provider_with(handler, provider_id: str = "mineru") -> MineruProvider:
     factory = MineruProvider
+    capability_id = "document.structure.extract"
     if provider_id == "mineru-layout":
         from acessilia_toolbox.providers.mineru_layout import MineruLayoutProvider
 
         factory = MineruLayoutProvider
+        capability_id = "document.layout.analyze"
     elif provider_id == "mineru-ocr":
         from acessilia_toolbox.providers.mineru_ocr import MineruOcrProvider
 
         factory = MineruOcrProvider
-    adapter = factory(descriptor(id=provider_id))
+        capability_id = "document.ocr"
+    adapter = factory(descriptor(id=provider_id, capabilities=[capability_id]))
     transport = httpx.MockTransport(handler)
     adapter._client = lambda timeout=None: httpx.Client(  # type: ignore[method-assign]
         transport=transport, base_url=adapter.base_url
@@ -152,7 +157,7 @@ def parse_handler(request: httpx.Request) -> httpx.Response:
 
 def extract(adapter: MineruProvider, **params: object):
     return adapter.execute(
-        "document.structure.extract",
+        adapter.descriptor.capabilities[0],
         b"%PDF-test",
         filename="sample.pdf",
         media_type="application/pdf",
@@ -169,10 +174,13 @@ def _facade():
     return MineruDocument(MIDDLE_JSON)
 
 
-def _v4_facade(payload=None):
+def _v4_facade(payload=None, *, include_inline_math: bool = False):
     from acessilia_toolbox.providers.mineru_document import MineruDocument
 
-    return MineruDocument(MIDDLE_JSON_V4 if payload is None else payload)
+    return MineruDocument(
+        MIDDLE_JSON_V4 if payload is None else payload,
+        include_inline_math=include_inline_math,
+    )
 
 
 def _walk_blocks(blocks):
@@ -277,11 +285,240 @@ def test_v4_partial_page_selection_keeps_source_page_numbers_and_sizes() -> None
 
 
 def test_v4_inline_spans_preserve_equation_code_and_hyperlink_text() -> None:
-    document = _v4_facade()
-    paragraph = next(
-        item for item in document.texts if item.text.startswith("Use ")
+    document = _v4_facade(include_inline_math=True)
+    paragraph = next(item for item in document.texts if item.text.startswith("Use "))
+    assert paragraph.text == r"Use \(x^2\) and print(x) linked text"
+    assert inline_math_sources(paragraph.text) == ["x^2"]
+
+
+def test_v4_inline_math_handles_adjacent_and_consecutive_equations() -> None:
+    payload = copy.deepcopy(MIDDLE_JSON_V4)
+    payload["pages"][0]["blocks"][2]["content"] = [
+        {"type": "text", "content": "variável"},
+        {"type": "equation_inline", "content": "x"},
+        {"type": "equation_inline", "content": "y"},
+        {"type": "text", "content": " final"},
+    ]
+
+    document = _v4_facade(payload, include_inline_math=True)
+    paragraph = next(item for item in document.texts if item.text.startswith("variável"))
+
+    assert paragraph.text == r"variável\(x\)\(y\) final"
+    assert inline_math_sources(paragraph.text) == ["x", "y"]
+
+
+def test_v4_inline_math_uses_dollars_when_formula_contains_a_closing_delimiter() -> None:
+    payload = copy.deepcopy(MIDDLE_JSON_V4)
+    payload["pages"][0]["blocks"][2]["content"] = [
+        {"type": "text", "content": "Condição "},
+        {"type": "equation_inline", "content": r"\text{para \(x>0\)}"},
+        {"type": "text", "content": " no modelo"},
+    ]
+
+    document = _v4_facade(payload, include_inline_math=True)
+    paragraph = next(item for item in document.texts if item.text.startswith("Condição "))
+
+    assert paragraph.text == r"Condição $\text{para \(x>0\)}$ no modelo"
+    assert inline_math_sources(paragraph.text) == [r"\text{para \(x>0\)}"]
+
+
+def test_v4_inline_math_preserves_safe_formula_when_another_cannot_be_delimited() -> None:
+    payload = copy.deepcopy(MIDDLE_JSON_V4)
+    payload["pages"][0]["blocks"][2]["content"] = [
+        {"type": "text", "content": "A "},
+        {"type": "equation_inline", "content": "y"},
+        {"type": "text", "content": r" veja o código \( e calcule "},
+        {"type": "equation_inline", "content": "x"},
+        {"type": "text", "content": "5"},
+    ]
+
+    document = _v4_facade(payload, include_inline_math=True)
+    paragraph = next(item for item in document.texts if item.text.startswith("A "))
+
+    assert paragraph.text == r"A \(y\) veja o código \( e calcule x5"
+    assert inline_math_sources(paragraph.text) == ["y"]
+
+
+def test_v4_inline_math_keeps_a_separable_formula_after_conflicting_boundaries() -> None:
+    payload = copy.deepcopy(MIDDLE_JSON_V4)
+    payload["pages"][0]["blocks"][2]["content"] = [
+        {"type": "text", "content": r"Literal \( and "},
+        {"type": "equation_inline", "content": "x"},
+        {"type": "text", "content": "5, "},
+        {"type": "equation_inline", "content": "y"},
+        {"type": "text", "content": "6 then "},
+        {"type": "equation_inline", "content": "z"},
+        {"type": "text", "content": "."},
+    ]
+
+    document = _v4_facade(payload, include_inline_math=True)
+    paragraph = next(item for item in document.texts if item.text.startswith("Literal "))
+
+    assert paragraph.text == r"Literal \( and x5, y6 then $z$."
+    assert inline_math_sources(paragraph.text) == ["z"]
+
+
+def test_v4_inline_math_uses_formula_whitespace_when_checking_dollar_boundaries() -> None:
+    payload = copy.deepcopy(MIDDLE_JSON_V4)
+    payload["pages"][0]["blocks"][2]["content"] = [
+        {"type": "text", "content": r"Literal \( conflicts; value"},
+        {"type": "equation_inline", "content": " z "},
+        {"type": "text", "content": "."},
+    ]
+
+    document = _v4_facade(payload, include_inline_math=True)
+    paragraph = next(item for item in document.texts if item.text.startswith("Literal "))
+
+    assert paragraph.text == r"Literal \( conflicts; value $z$ ."
+    assert inline_math_sources(paragraph.text) == ["z"]
+
+
+def test_v4_inline_math_keeps_an_escaped_dollar_in_the_candidate_formula() -> None:
+    payload = copy.deepcopy(MIDDLE_JSON_V4)
+    payload["pages"][0]["blocks"][2]["content"] = [
+        {"type": "text", "content": r"Literal \( conflicts; "},
+        {"type": "equation_inline", "content": r"\$"},
+        {"type": "text", "content": " and "},
+        {"type": "equation_inline", "content": "z"},
+    ]
+
+    document = _v4_facade(payload, include_inline_math=True)
+    paragraph = next(item for item in document.texts if item.text.startswith("Literal "))
+
+    assert paragraph.text == r"Literal \( conflicts; $\$$ and $z$"
+    assert inline_math_sources(paragraph.text) == [r"\$", "z"]
+
+
+def test_v4_inline_math_long_conflict_paragraph_uses_a_bounded_number_of_candidates() -> None:
+    payload = copy.deepcopy(MIDDLE_JSON_V4)
+    payload["pages"][0]["blocks"][2]["content"] = [
+        {"type": "text", "content": r"Nota sobre a sequência \( antes de fórmulas: "},
+        *[
+            part
+            for index in range(256)
+            for part in (
+                {"type": "equation_inline", "content": f"x_{{{index}}}"},
+                {"type": "text", "content": " + "},
+            )
+        ],
+    ]
+
+    document = _v4_facade(payload, include_inline_math=True)
+    paragraph = next(item for item in document.texts if item.text.startswith("Nota sobre"))
+
+    assert inline_math_sources(paragraph.text) == [f"x_{{{index}}}" for index in range(256)]
+
+
+def test_v4_inline_math_keeps_existing_plain_math_before_equation() -> None:
+    payload = copy.deepcopy(MIDDLE_JSON_V4)
+    payload["pages"][0]["blocks"][2]["content"] = [
+        {"type": "text", "content": "$a$ and "},
+        {"type": "equation_inline", "content": "x"},
+    ]
+
+    document = _v4_facade(payload, include_inline_math=True)
+    paragraph = next(item for item in document.texts if item.text.startswith("$a$"))
+
+    assert paragraph.text == r"$a$ and \(x\)"
+    assert inline_math_sources(paragraph.text) == ["a", "x"]
+
+
+def test_v4_inline_math_does_not_pair_with_dollar_text_in_code() -> None:
+    payload = copy.deepcopy(MIDDLE_JSON_V4)
+    payload["pages"][0]["blocks"][2]["content"] = [
+        {"type": "code_inline", "content": "Path $PATH +"},
+        {"type": "text", "content": " fórmula "},
+        {"type": "equation_inline", "content": "x^2"},
+    ]
+
+    document = _v4_facade(payload, include_inline_math=True)
+    paragraph = next(item for item in document.texts if item.text.startswith("Path "))
+
+    assert paragraph.text == r"Path $PATH + fórmula \(x^2\)"
+    assert inline_math_sources(paragraph.text) == ["x^2"]
+
+
+def test_v4_inline_math_preserves_text_when_no_delimiter_is_safe() -> None:
+    payload = copy.deepcopy(MIDDLE_JSON_V4)
+    payload["pages"][0]["blocks"][2]["content"] = [
+        {"type": "code_inline", "content": r"\("},
+        {"type": "code_inline", "content": "Path $PATH +"},
+        {"type": "equation_inline", "content": "x^2"},
+        {"type": "text", "content": "5"},
+    ]
+
+    document = _v4_facade(payload, include_inline_math=True)
+    paragraph = next(item for item in document.texts if item.text.startswith(r"\("))
+
+    assert paragraph.text == r"\(Path $PATH +x^25"
+    assert inline_math_sources(paragraph.text) == []
+
+
+def test_v4_inline_equation_keeps_currency_code_and_link_as_prose() -> None:
+    payload = copy.deepcopy(MIDDLE_JSON_V4)
+    payload["pages"][0]["blocks"][2]["content"] = [
+        {"type": "text", "content": "O preço é R$ 5; use código "},
+        {"type": "code_inline", "content": r"\("},
+        {"type": "text", "content": " então fórmula "},
+        {"type": "equation_inline", "content": " x^2 "},
+        {"type": "text", "content": "; no código aparece "},
+        {"type": "code_inline", "content": "price = '$5'"},
+        {"type": "text", "content": " e veja "},
+        {
+            "type": "hyperlink",
+            "url": "https://example.com/",
+            "content": [{"type": "text", "content": "este link"}],
+        },
+        {"type": "equation_inline", "content": "  "},
+    ]
+
+    document = _v4_facade(payload, include_inline_math=True)
+    paragraph = next(item for item in document.texts if item.text.startswith("O preço é"))
+
+    assert paragraph.text == (
+        "O preço é R$ 5; use código "
+        r"\("
+        " então fórmula  $x^2$ ; no código aparece price = '$5' e veja este link  "
     )
-    assert paragraph.text == "Use x^2 and print(x) linked text"
+    assert inline_math_sources(paragraph.text) == ["x^2"]
+    assert "$$" not in paragraph.text
+
+
+def test_v4_inline_equations_are_marked_only_in_canonical_prose() -> None:
+    payload = copy.deepcopy(MIDDLE_JSON_V4)
+    payload["pages"][0]["blocks"][0]["content"] = [
+        {"type": "text", "content": "Título "},
+        {"type": "equation_inline", "content": "x^2"},
+    ]
+    payload["pages"][0]["blocks"][4]["content"][1]["content"] = [
+        {"type": "text", "content": "Tabela "},
+        {"type": "equation_inline", "content": "x^2"},
+    ]
+    payload["pages"][0]["blocks"][7]["content"] = [
+        {"type": "code_body", "content": "print(x^2)"},
+        {
+            "type": "algorithm_body",
+            "content": [
+                {"type": "text", "content": "compute "},
+                {"type": "equation_inline", "content": "x^2"},
+            ],
+        },
+    ]
+
+    document = _v4_facade(payload, include_inline_math=True)
+    title = next(item for item in document.texts if item.label == "title")
+    paragraph = next(item for item in document.texts if item.text.startswith("Use "))
+    caption = next(item for item in document.texts if item.text.startswith("Tabela "))
+    code = next(item for item in document.texts if item.label == "code")
+
+    assert title.text == "Título x^2"
+    assert paragraph.text == r"Use \(x^2\) and print(x) linked text"
+    assert caption.text == r"Tabela \(x^2\)"
+    assert code.text == "print(x^2)\ncompute x^2"
+    assert inline_math_sources(title.text) == []
+    assert inline_math_sources(paragraph.text) == ["x^2"]
+    assert inline_math_sources(caption.text) == ["x^2"]
+    assert inline_math_sources(code.text) == []
 
 
 def test_v4_table_equation_and_visual_annotations_are_read() -> None:
@@ -544,8 +781,13 @@ def test_v4_manifest_uses_converted_geometry_and_full_content(tmp_path: Path) ->
     now = datetime.now(UTC)
     source = tmp_path / "doc.pdf"
     source.write_bytes(b"%PDF-test")
+    payload = copy.deepcopy(MIDDLE_JSON_V4)
+    payload["pages"][0]["blocks"][4]["content"][1]["content"] = [
+        {"type": "text", "content": "Tabela 1 e "},
+        {"type": "equation_inline", "content": "x^2"},
+    ]
     extraction = ExtractionResult(
-        document=MineruDocument(MIDDLE_JSON_V4),
+        document=MineruDocument(payload, include_inline_math=True),
         backend="mineru",
         started_at=now,
         completed_at=now,
@@ -561,12 +803,14 @@ def test_v4_manifest_uses_converted_geometry_and_full_content(tmp_path: Path) ->
     assert by_text["Relatório Anual"].type == "title"
     assert by_text["Resultados"].type == "heading"
     assert by_text["Resultados"].hierarchy_level == 2
-    paragraph = by_text["Use x^2 and print(x) linked text"]
+    paragraph = by_text[r"Use \(x^2\) and print(x) linked text"]
     assert paragraph.type == "paragraph"
     assert paragraph.provenance[0].bbox is not None
     assert paragraph.provenance[0].bbox.left == pytest.approx(59.5)
     assert paragraph.provenance[0].bbox.top == pytest.approx(126.3)
     assert paragraph.provenance[0].bbox.coord_origin == "TOPLEFT"
+    caption = by_text[r"Tabela 1 e \(x^2\)"]
+    assert caption.type == "caption"
     table = next(element for element in manifest.elements if element.type == "table")
     assert rows_from_table_ast(table.metadata["table_ast"]) == [["2025"]]
     formula = next(element for element in manifest.elements if element.type == "formula")
@@ -605,14 +849,14 @@ def test_mineru_structure_extract_omits_formula_latex_by_default_and_reports_opt
     assert formula.provenance[0].bbox is not None
     assert manifest.extractor.configuration["formula_enable"] is False
     assert manifest.extractor.configuration["ocr_mode"] == "txt"
-    # Documented exception: inline equation spans inside prose paragraphs stay
-    # intact because DocVortex does not provide standalone crop geometry for them.
+    # Inline prose has no standalone crop geometry; structural extraction marks
+    # it for canonical preparation while preserving the source text.
     paragraph = next(
         element
         for element in manifest.elements
         if element.type == "paragraph" and (element.text or "").startswith("Use ")
     )
-    assert paragraph.text == "Use x^2 and print(x) linked text"
+    assert paragraph.text == r"Use \(x^2\) and print(x) linked text"
 
 
 def test_mineru_sibling_layout_and_ocr_retain_formula_content_by_default() -> None:
@@ -625,10 +869,19 @@ def test_mineru_sibling_layout_and_ocr_retain_formula_content_by_default() -> No
         if region["type"] == "formula"
     )
     assert formula_region["text_preview"] == "E = mc^2"
+    layout_text = next(
+        region
+        for region in layout_extraction.configuration["layout_regions"]
+        if region["source_label"] == "text"
+    )
+    assert layout_text["text_preview"] == "Use x^2 and print(x) linked text"
+    assert inline_math_sources(layout_text["text_preview"]) == []
 
     ocr_extraction = extract(provider_with(parse_handler, "mineru-ocr"), lang="pt")
     assert ocr_extraction.configuration["formula_enable"] is True
     assert "E = mc^2" in ocr_extraction.configuration["full_text"]
+    assert "Use x^2 and print(x) linked text" in ocr_extraction.configuration["full_text"]
+    assert inline_math_sources(ocr_extraction.configuration["full_text"]) == []
 
 
 def test_mineru_formula_enable_override_retains_latex_and_validates_types() -> None:
@@ -637,6 +890,9 @@ def test_mineru_formula_enable_override_retains_latex_and_validates_types() -> N
     extraction = extract(provider_with(parse_handler), formula_enable=True, ocr_mode="ocr")
     assert extraction.configuration["formula_enable"] is True
     assert extraction.configuration["ocr_mode"] == "ocr"
+    assert (
+        extraction.configuration["inline_math_normalization"] == INLINE_MATH_NORMALIZATION_VERSION
+    )
     assert extraction.document.formulas[0].latex == "E = mc^2"
 
     with pytest.raises(InvalidInputError, match="formula_enable"):

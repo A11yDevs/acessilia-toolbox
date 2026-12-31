@@ -92,7 +92,7 @@ WORKDIR /app
 # pdf_ua.tex maps for unicode-math): one unrenderable formula makes the core
 # degrade every formula of a document to literal text. The PDF command mirrors
 # the one /render runs in server.py, so a change to either shows up here.
-# smoke_check.py checks that each expected alt is on a Formula element,
+# smoke_check.py checks that each expected alt is on a reachable Formula,
 # including formulas in a table header and data cell, that the math font
 # is embedded with \neq as U+2260 and math letters as base letters in the
 # text layer, and (for the default smoke) that its lists are tagged with

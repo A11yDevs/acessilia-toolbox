@@ -73,16 +73,27 @@ Everything but the rendering is computed again before the result is returned.
 ## Recovery of refused formulas
 
 Without authorization, a formula that LaTeX refuses fails the export after one render.
-With it, the Toolbox searches for the formulas to show as text:
+With it, the Toolbox searches for the formulas to show as text.
 
-1. It gets a first accepted file, trying half of the formulas as text, then the other
-   half, then all of them. If formulas without MathML are at most half of the document,
-   they are the first half tried.
-2. It restores formulas by halves, the largest unresolved group first.
+1. When at least two recovery renders are authorized, the first request can ask the
+   PDF/UA sidecar for the indices of formulas with undefined commands. The sidecar
+   makes one bounded draft compilation only after a refusal and only when time is
+   available outside the reserved render slots. It omits the indices if the result is
+   ambiguous, the document has more than 512 formulas, or the draft times out.
+2. With indices, the Toolbox first tries its usual group together with the diagnosed
+   formulas. If that group is refused, it tries the opposite half with the diagnosed
+   formulas, avoiding a repeated probe. Once it has an accepted file, it tries leaving
+   only the diagnosed formulas as text. If that fails, it keeps the accepted file and
+   uses any remaining attempts to restore formulas.
+3. Without indices, it tries half of the formulas as text, then the other half, then
+   all of them. If formulas without MathML are at most half of the document, they are
+   the first group tried. It restores formulas by halves, the largest unresolved group first.
 
 The file delivered is always the last one the renderer accepted, and `degraded_formulas`
 describes that file. When a budget ends the search, some of those formulas may be valid.
-This is the search the Core ran until now, with the same order and attempts.
+An incomplete search after an undefined-command diagnosis is not cached, since a later
+request may obtain a better diagnosis. Other rejection types keep the existing cache
+policy. Older sidecars continue to use the search by halves.
 
 Only a refusal of the content (`422` from the sidecar) starts or continues the search. An
 unreachable renderer, a timeout, a malformed or oversized AST, or raw TeX ends the export

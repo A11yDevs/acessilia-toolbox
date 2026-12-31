@@ -2,8 +2,9 @@
 
 smoke.json marks its first formula with an ``accessilia-formula`` span; the
 image only builds if filters/formula_alt.lua and \\AccessiliaFormulaAlt in
-pdf_ua.tex turned it into that Formula's /Alt. A latex-lab update that renames
-the alt template would otherwise silently bring back "LaTeX formula starts ...".
+pdf_ua.tex turned it into /Alt on a Formula reachable in the structure tree. A
+latex-lab update that renames the alt template would otherwise silently bring
+back "LaTeX formula starts ...".
 Extra arguments are the alts another smoke file expects instead, each on a
 Formula element: table-smoke.json has formulas in a header and a data cell,
 where table alignment can switch math collection off and drop the Formula.
@@ -133,30 +134,62 @@ def alternate_texts(pdf: bytes, key: bytes = b"Alt") -> list[str]:
     return texts
 
 
-def _element_texts(pdf: bytes, element: bytes, key: bytes) -> list[str]:
-    """The text key of each structure element of a type, "" for one without it.
+def _element_texts(
+    pdf: bytes,
+    element: bytes,
+    key: bytes,
+    reachable_ids: list[str] | None = None,
+) -> list[str]:
+    """Text values on structure elements, optionally ordered by reachable IDs.
 
     tagpdf's ``uncompress`` writes each StructElem as a plain object; the key
-    on any other element (a figure, a paragraph) does not count.
+    on any other element (a figure, a paragraph) does not count. Passing IDs
+    from ``pdfinfo -struct-text`` excludes orphan elements left by latex-lab.
     """
-    texts = []
+    by_id: dict[str, str] = {}
+    all_texts: list[str] = []
     for obj in re.finditer(rb"\d+\s+\d+\s+obj(.*?)endobj", pdf, re.S):
         body = obj.group(1)
         if re.search(rb"/Type\s*/StructElem\b", body) and re.search(
             rb"/S\s*/" + element + rb"\b", body
         ):
-            texts.extend(alternate_texts(body, key) or [""])
-    return texts
+            texts = alternate_texts(body, key) or [""]
+            all_texts.extend(texts)
+            identifier = re.search(rb"/ID\s*\(([^)]*)\)", body)
+            if identifier is not None:
+                by_id[identifier.group(1).decode("ascii", errors="replace")] = texts[0]
+    if reachable_ids is None:
+        return all_texts
+    return [by_id.get(identifier, "") for identifier in reachable_ids]
 
 
-def formula_alternate_texts(pdf: bytes) -> list[str]:
-    """The /Alt of each Formula structure element, "" for one without /Alt."""
-    return _element_texts(pdf, b"Formula", b"Alt")
+def formula_alternate_texts(
+    pdf: bytes, reachable_ids: list[str] | None = None
+) -> list[str]:
+    """The /Alt of each Formula, optionally restricted to reachable IDs."""
+    return _element_texts(pdf, b"Formula", b"Alt", reachable_ids)
 
 
 def span_actual_texts(pdf: bytes) -> list[str]:
     """The /ActualText of each Span structure element, "" for one without it."""
     return _element_texts(pdf, b"Span", b"ActualText")
+
+
+def structure_element_ids(outline: str, kind: str) -> list[str]:
+    """Unique IDs of reachable ``kind`` elements in Poppler's structure outline."""
+    kind_pattern = re.compile(rf"^\s*{re.escape(kind)}(?:[\s:]|$)")
+    id_pattern = re.compile(rf"^\s*{re.escape(kind)}\s+<([^>]+)>")
+    identifiers = []
+    for line in outline.splitlines():
+        if not kind_pattern.match(line):
+            continue
+        match = id_pattern.match(line)
+        if match is None:
+            raise ValueError(f"reachable {kind} element has no structure ID: {line.strip()}")
+        identifiers.append(match.group(1))
+    if len(identifiers) != len(set(identifiers)):
+        raise ValueError(f"duplicate IDs for reachable {kind} elements: {identifiers}")
+    return identifiers
 
 
 def _hex_text(digits: bytes) -> str | None:
@@ -483,7 +516,8 @@ REQUIRE_QUOTES = "--require-quotes"
 
 
 if __name__ == "__main__":
-    pdf = Path(sys.argv[1]).read_bytes()
+    pdf_path = Path(sys.argv[1])
+    pdf = pdf_path.read_bytes()
     options = sys.argv[2:]
     require_double_struck = REQUIRE_DOUBLE_STRUCK in options
     require_lists = REQUIRE_LISTS in options
@@ -496,7 +530,9 @@ if __name__ == "__main__":
         if arg not in (REQUIRE_DOUBLE_STRUCK, REQUIRE_LISTS, REQUIRE_QUOTES)
         and not arg.startswith((CAPTION, CODE, LINE))
     ]
-    texts = formula_alternate_texts(pdf)
+    outline = structure_outline(pdf_path)
+    formula_ids = structure_element_ids(outline, "Formula")
+    texts = formula_alternate_texts(pdf, formula_ids)
     for expected in expected_alts or [EXPECTED]:
         if expected not in texts:
             sys.exit(f"formula alternate text missing; Formula /Alt found: {texts}")
@@ -524,7 +560,7 @@ if __name__ == "__main__":
             code_errors(page_words(Path(sys.argv[1])), blocks, span_actual_texts(pdf))
         )
     if captions:
-        errors.extend(caption_structure_errors(structure_outline(Path(sys.argv[1])), captions))
+        errors.extend(caption_structure_errors(outline, captions))
     if errors:
         sys.exit("\n".join(errors))
     print("smoke: formula alternate text present, math text layer has U+2260 and base letters")

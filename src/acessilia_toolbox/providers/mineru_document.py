@@ -14,6 +14,8 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
+from docstruct.text.math_spans import inline_math_sources
+
 from acessilia_toolbox.providers.table_formats import html_table
 
 # Legacy MinerU pipeline block types (inlined to avoid importing the mineru
@@ -96,6 +98,28 @@ _V4_INLINE_TYPES = frozenset(
     }
 )
 
+# Canonical preparation parses inline math only in these prose element types.
+_V4_INLINE_MATH_TYPES = frozenset(
+    {
+        "text",
+        "ref_text",
+        "aside_text",
+        "page_footnote",
+        "image_caption",
+        "image_footnote",
+        "table_caption",
+        "table_footnote",
+        "chart_caption",
+        "chart_footnote",
+        "code_caption",
+        "code_footnote",
+    }
+)
+
+# Included in MinerU's effective options so structural cache keys and
+# extraction provenance change when this local rendering policy changes.
+INLINE_MATH_NORMALIZATION_VERSION = "mineru-inline-math-v2"
+
 #: V4 container types whose children are emitted instead of the parent.
 _V4_CONTAINER_TYPES = frozenset({"list", "index"})
 
@@ -119,30 +143,216 @@ _V4_ANNOTATION_TYPES = frozenset(
 _DISCARDABLE_KEYS = frozenset({"preproc_blocks", "discarded_blocks", "page_idx", "page_size"})
 
 
-def _inline_text(parts: Any) -> str:
-    """Flatten V4 inline spans into their visible text.
-
-    Handles ``text``, ``equation_inline``, ``code_inline`` and ``hyperlink``
-    recursively, preserving inline formulas, code and linked text instead of
-    dropping everything the old flat reader did not recognise.
-    """
+def _inline_segments(parts: Any) -> list[tuple[str, bool]]:
+    """Flatten V4 spans, retaining which text came from an inline equation."""
     if isinstance(parts, str):
-        return parts
+        return [(parts, False)]
     if not isinstance(parts, list):
-        return ""
-    pieces: list[str] = []
+        return []
+    segments: list[tuple[str, bool]] = []
     for part in parts:
         if isinstance(part, str):
-            pieces.append(part)
+            segments.append((part, False))
             continue
         if not isinstance(part, Mapping):
             continue
         content = part.get("content")
         if isinstance(content, str):
-            pieces.append(content)
+            segments.append((content, part.get("type") == "equation_inline"))
         elif isinstance(content, list):
-            pieces.append(_inline_text(content))
+            segments.extend(_inline_segments(content))
+    return segments
+
+
+def _render_inline_segments(
+    segments: list[tuple[str, bool]], styles: Sequence[str | None]
+) -> str:
+    """Render equation segments with the selected inline delimiters."""
+    pieces: list[str] = []
+    style_index = 0
+    for content, is_equation in segments:
+        latex = content.strip()
+        if not is_equation or not latex:
+            pieces.append(content)
+            continue
+
+        style = styles[style_index]
+        style_index += 1
+        if style is None:
+            pieces.append(content)
+            continue
+        leading = content[: len(content) - len(content.lstrip())]
+        trailing = content[len(content.rstrip()) :]
+        if style == "dollar":
+            pieces.extend((leading, "$", latex, "$", trailing))
+        else:
+            pieces.extend((leading, r"\(", latex, r"\)", trailing))
     return "".join(pieces)
+
+
+def _safe_inline_math_rendering(
+    segments: list[tuple[str, bool]], styles: Sequence[str | None], expected: list[str]
+) -> str | None:
+    rendered = _render_inline_segments(segments, styles)
+    return rendered if inline_math_sources(rendered) == expected else None
+
+
+def _has_unescaped_dollar(value: str) -> bool:
+    backslashes = 0
+    for char in value:
+        if char == "$" and backslashes % 2 == 0:
+            return True
+        backslashes = backslashes + 1 if char == "\\" else 0
+    return False
+
+
+def _expected_inline_math_sources(
+    segments: list[tuple[str, bool]], *, omitted: frozenset[int] = frozenset()
+) -> list[str]:
+    """Keep existing plain-text math sources in order with MinerU equations."""
+    expected: list[str] = []
+    plain: list[str] = []
+    formula_index = 0
+    for content, is_equation in segments:
+        latex = content.strip()
+        if not is_equation or not latex:
+            plain.append(content)
+            continue
+        expected.extend(inline_math_sources("".join(plain)))
+        plain.clear()
+        if formula_index in omitted:
+            plain.append(content)
+        else:
+            expected.append(latex)
+        formula_index += 1
+    expected.extend(inline_math_sources("".join(plain)))
+    return expected
+
+
+def _inline_text(parts: Any, *, mark_equations: bool = False) -> str:
+    """Render V4 inline spans, optionally marking math for supported prose.
+
+    Handles ``text``, ``equation_inline``, ``code_inline`` and ``hyperlink``
+    recursively. Other spans remain plain text.
+    """
+    segments = _inline_segments(parts)
+    if not mark_equations:
+        return "".join(content for content, _is_equation in segments)
+
+    expected = _expected_inline_math_sources(segments)
+    if not expected:
+        return "".join(content for content, _is_equation in segments)
+
+    default_styles: list[str | None] = ["paren"] * len(expected)
+    rendered = _safe_inline_math_rendering(segments, default_styles, expected)
+    if rendered is not None:
+        return rendered
+
+    # A literal opening delimiter in earlier text, or a closing delimiter
+    # inside a formula, can pair with a generated ``\)``. Try dollars for
+    # affected formulas in one bounded pass, then a few local alternatives.
+    vulnerable: list[int] = []
+    plain_has_open = False
+    last_plain_char = ""
+    formula_index = 0
+    for content, is_equation in segments:
+        if is_equation and content.strip():
+            if plain_has_open or r"\)" in content:
+                vulnerable.append(formula_index)
+            formula_index += 1
+        elif not is_equation:
+            plain_has_open |= r"\(" in content or (
+                last_plain_char == "\\" and content.startswith("(")
+            )
+            if content:
+                last_plain_char = content[-1]
+
+    if vulnerable:
+        dollars = list(default_styles)
+        for index in vulnerable:
+            dollars[index] = "dollar"
+        rendered = _safe_inline_math_rendering(segments, dollars, expected)
+        if rendered is not None:
+            return rendered
+
+        # Keep dollar delimiters for formulas whose neighbours cannot make
+        # them ambiguous. A digit after `$x$` can hide that close, while an
+        # unrelated literal `\(` may only conflict with the paren candidate.
+        next_chars = [""] * len(segments)
+        following = ""
+        for index in range(len(segments) - 1, -1, -1):
+            next_chars[index] = following
+            if segments[index][0]:
+                following = segments[index][0][0]
+        dollar_conflicts: set[int] = set()
+        previous = ""
+        formula_index = 0
+        vulnerable_set = set(vulnerable)
+        for index, (content, is_equation) in enumerate(segments):
+            if is_equation and content.strip():
+                if formula_index in vulnerable_set and (
+                    (
+                        previous
+                        and content == content.lstrip()
+                        and (previous.isalnum() or previous in "_\\$")
+                    )
+                    or (
+                        next_chars[index]
+                        and content == content.rstrip()
+                        and (next_chars[index].isdigit() or next_chars[index] == "$")
+                    )
+                    or _has_unescaped_dollar(content)
+                ):
+                    dollar_conflicts.add(formula_index)
+                formula_index += 1
+            if content:
+                previous = content[-1]
+        if dollar_conflicts:
+            styles = list(dollars)
+            for index in dollar_conflicts:
+                styles[index] = None
+            rendered = _safe_inline_math_rendering(
+                segments,
+                styles,
+                _expected_inline_math_sources(segments, omitted=frozenset(dollar_conflicts)),
+            )
+            if rendered is not None:
+                return rendered
+
+        # Formula-local conflicts are uncommon. Bound whole-text reparses to
+        # keep long OCR paragraphs linear in their size.
+        for index in vulnerable[:8]:
+            styles = list(default_styles)
+            styles[index] = "dollar"
+            rendered = _safe_inline_math_rendering(segments, styles, expected)
+            if rendered is not None:
+                return rendered
+
+        for index in vulnerable[:8]:
+            styles = list(dollars)
+            styles[index] = None
+            rendered = _safe_inline_math_rendering(
+                segments,
+                styles,
+                _expected_inline_math_sources(segments, omitted=frozenset({index})),
+            )
+            if rendered is not None:
+                return rendered
+
+        styles = list(default_styles)
+        for index in vulnerable:
+            styles[index] = None
+        rendered = _safe_inline_math_rendering(
+            segments,
+            styles,
+            _expected_inline_math_sources(segments, omitted=frozenset(vulnerable)),
+        )
+        if rendered is not None:
+            return rendered
+
+    # No supported delimiter separates these formulas safely from literal
+    # source text. Preserve the source without synthesizing a false Math span.
+    return "".join(content for content, _is_equation in segments)
 
 
 def _dimension(value: Any) -> float | None:
@@ -233,6 +443,7 @@ class _ItemProxy:
     __slots__ = (
         "_block",
         "_include_formula_latex",
+        "_include_inline_math",
         "_label",
         "_level",
         "_normalized",
@@ -250,6 +461,7 @@ class _ItemProxy:
         label: str | None = None,
         level: int | None = None,
         include_formula_latex: bool = True,
+        include_inline_math: bool = False,
     ) -> None:
         self._block = block
         self._page_idx = page_idx
@@ -258,6 +470,7 @@ class _ItemProxy:
         self._label = label
         self._level = level
         self._include_formula_latex = include_formula_latex
+        self._include_inline_math = include_inline_math
 
     @property
     def raw_label(self) -> str:
@@ -380,7 +593,10 @@ class _ItemProxy:
         raw = self.raw_label
         content = self._block.get("content")
         if raw in _V4_INLINE_TYPES:
-            text = _inline_text(content)
+            text = _inline_text(
+                content,
+                mark_equations=(self._include_inline_math and raw in _V4_INLINE_MATH_TYPES),
+            )
             return text or None
         if raw == "equation":
             return content if isinstance(content, str) and content else None
@@ -475,10 +691,12 @@ class MineruDocument:
         payload: Mapping[str, Any],
         *,
         include_formula_latex: bool = True,
+        include_inline_math: bool = False,
     ) -> None:
         self._payload = payload
         self._normalized = payload.get("schema") == "docvortex.middle"
         self._include_formula_latex = include_formula_latex
+        self._include_inline_math = include_inline_math
         sizes = self._layout_page_sizes(payload)
         self._pages: list[Mapping[str, Any]] = [
             {
@@ -546,6 +764,7 @@ class MineruDocument:
                     page_idx,
                     page_size,
                     include_formula_latex=self._include_formula_latex,
+                    include_inline_math=self._include_inline_math,
                 )
                 if block.get("type") in ("title", "heading", "chapter"):
                     yield proxy, 1
@@ -578,25 +797,33 @@ class MineruDocument:
                     )
             return
         if raw in _V4_VISUAL_TYPES:
-            yield _ItemProxy(
-                block,
-                page_idx,
-                page_size,
-                normalized=True,
-                label=label,
-                level=depth,
-                include_formula_latex=self._include_formula_latex,
-            ), depth
+            yield (
+                _ItemProxy(
+                    block,
+                    page_idx,
+                    page_size,
+                    normalized=True,
+                    label=label,
+                    level=depth,
+                    include_formula_latex=self._include_formula_latex,
+                    include_inline_math=self._include_inline_math,
+                ),
+                depth,
+            )
             for child in block.get("content") or []:
                 if isinstance(child, Mapping) and child.get("type") in _V4_ANNOTATION_TYPES:
-                    yield _ItemProxy(
-                        child,
-                        page_idx,
-                        page_size,
-                        normalized=True,
-                        level=depth,
-                        include_formula_latex=self._include_formula_latex,
-                    ), depth
+                    yield (
+                        _ItemProxy(
+                            child,
+                            page_idx,
+                            page_size,
+                            normalized=True,
+                            level=depth,
+                            include_formula_latex=self._include_formula_latex,
+                            include_inline_math=self._include_inline_math,
+                        ),
+                        depth,
+                    )
             return
         item_level = depth
         if raw == "doc_title":
@@ -608,15 +835,19 @@ class MineruDocument:
                 if isinstance(raw_level, int) and not isinstance(raw_level, bool)
                 else 2
             )
-        yield _ItemProxy(
-            block,
-            page_idx,
-            page_size,
-            normalized=True,
-            label=label,
-            level=item_level,
-            include_formula_latex=self._include_formula_latex,
-        ), item_level
+        yield (
+            _ItemProxy(
+                block,
+                page_idx,
+                page_size,
+                normalized=True,
+                label=label,
+                level=item_level,
+                include_formula_latex=self._include_formula_latex,
+                include_inline_math=self._include_inline_math,
+            ),
+            item_level,
+        )
 
     def _blocks_of(
         self,

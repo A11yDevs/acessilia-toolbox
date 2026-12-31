@@ -34,6 +34,7 @@ from acessilia_toolbox.operations.canonical_render import (
     CONTRACT,
     MAX_BYTES,
     REVISION,
+    DegradeMath,
     Rejection,
     RenderBackend,
     RenderedFormat,
@@ -130,6 +131,23 @@ class CanonicalPandocProvider(PandocSidecarProvider):
         started = perf_counter() - request.validation_seconds
         deadline = started + self.TOTAL_SECONDS
         toolchain: dict[str, str] = {}
+        first_render = True
+        recovery_policy = export.authorization.recovery
+        request_diagnostics = (
+            export.format == "pdf_ua"
+            and isinstance(recovery_policy, DegradeMath)
+            and recovery_policy.max_attempts >= 2
+        )
+
+        def render_document(ast: bytes) -> bytes:
+            nonlocal first_render
+            diagnose = first_render and request_diagnostics
+            first_render = False
+            return self._render_canonical(
+                client, ast, export,
+                math_diagnostics=diagnose,
+                recovery_seconds_left=max(0.0, deadline - perf_counter()) if diagnose else None,
+            )
 
         def read_toolchain() -> dict[str, str]:
             toolchain.update(self._server_versions(client))
@@ -139,7 +157,7 @@ class CanonicalPandocProvider(PandocSidecarProvider):
             with self._client() as client:
                 backend = RenderBackend(
                     provider=self.descriptor.id,
-                    render=lambda ast: self._render_canonical(client, ast, export),
+                    render=render_document,
                     toolchain=read_toolchain,
                     renders_left_in_time=lambda: max(
                         0, int((deadline - perf_counter()) // self.descriptor.timeout_seconds)
@@ -187,24 +205,54 @@ class CanonicalPandocProvider(PandocSidecarProvider):
                 BinaryOutput(composed.artifact, self.MEDIA_TYPE, f"{stem}.{self.SUFFIX}"),
                 BinaryOutput(composed.receipt, "application/json", f"{stem}.receipt.json"),
             ),
-            # How far a search went before the clock stopped it is not a property of the
-            # request, so another request may do better.
-            cache_write_allowed=recovery.stopped_by != "time",
+            # A later request can obtain diagnostics that timed out or were unavailable.
+            cache_write_allowed=(
+                recovery.stopped_by != "time"
+                and (
+                    recovery.stopped_by == "complete"
+                    or not request_diagnostics
+                    or recovery.rejection != "undefined_command"
+                )
+            ),
         )
 
     def _render_canonical(
-        self, client: httpx.Client, ast: bytes, request: RenderRequest
+        self,
+        client: httpx.Client,
+        ast: bytes,
+        request: RenderRequest,
+        *,
+        math_diagnostics: bool = False,
+        recovery_seconds_left: float | None = None,
     ) -> bytes:
         """Render, without repeating the renderer's message, which quotes the document."""
         try:
-            return self._render(client, ast, "document.ast.json", request.authorization.lang)
+            return self._render(
+                client, ast, "document.ast.json", request.authorization.lang,
+                math_diagnostics=math_diagnostics,
+                recovery_seconds_left=recovery_seconds_left,
+                render_timeout_seconds=self.descriptor.timeout_seconds,
+            )
         except RenderRejectedError as exc:
             if _RAW_CONTENT not in exc.message:
+                rejection = (
+                    "undefined_command"
+                    if exc.details.get("rejection") == "undefined_command"
+                    else _rejection(exc.message)
+                )
+                diagnostics = {}
+                if (
+                    math_diagnostics
+                    and rejection == "undefined_command"
+                    and (indices := exc.details.get("refused_math_indices"))
+                ):
+                    diagnostics["refused_math_indices"] = indices
                 raise RenderRejectedError(
                     f"{self.LABEL} renderer refused the document's content",
                     reason="renderer_refused_content",
-                    rejection=_rejection(exc.message),
+                    rejection=rejection,
                     provider=self.descriptor.id,
+                    **diagnostics,
                 ) from None
         except ProviderTimeoutError:
             raise ProviderTimeoutError(

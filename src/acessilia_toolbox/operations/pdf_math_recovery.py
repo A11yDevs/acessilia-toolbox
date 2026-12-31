@@ -41,19 +41,80 @@ class MathRecovery:
         suspects: frozenset[int],
         max_attempts: int,
         renders_left_in_time: Callable[[], int],
+        diagnosed: frozenset[int] = frozenset(),
     ) -> None:
         self._render = render
         self._total = total
+        self._everything = frozenset(range(total))
         self._suspects = suspects
+        self._diagnosed = diagnosed if diagnosed <= self._everything else frozenset()
         self._max_attempts = max_attempts
         self._renders_left_in_time = renders_left_in_time
-        self._everything = frozenset(range(total))
         self._attempts = 0
         self._accepted: tuple[bytes, frozenset[int]] | None = None
+        self._last_rejection: str | None = None
         self._refused: set[int] = set()
         self._pending: list[list[int]] = []
 
     def run(self) -> RecoveredPdf:
+        # Start with the usual first group plus the diagnosed formulas. If
+        # the diagnosis missed a refusal, this keeps the accepted file from
+        # the first probe available while trying the narrower result.
+        if self._diagnosed and self._diagnosed < self._everything and self._room() >= 2:
+            left, right = self._halves()
+            group = frozenset(right) | self._diagnosed
+            if self._try(group):
+                if group == self._diagnosed or (
+                    self._room() >= 1 and self._try(self._diagnosed)
+                ):
+                    assert self._accepted is not None
+                    content, degraded = self._accepted
+                    return RecoveredPdf(content, degraded, self._attempts, "complete")
+                self._refused.update(self._diagnosed)
+                self._pending.append(sorted(group - self._diagnosed))
+                self._refine()
+                assert self._accepted is not None
+                content, degraded = self._accepted
+                return RecoveredPdf(content, degraded, self._attempts, self._stop_reason())
+            if self._last_rejection == "undefined_command":
+                # The union probe failed. Try the opposite half with the known
+                # refusals before spending the final slot on an all-text fallback.
+                # Retrying `right` cannot help while a diagnosed formula is still math.
+                self._refused.update(self._diagnosed)
+                self._settle(sorted(frozenset(left) - self._diagnosed))
+                left_group = frozenset(left) | self._diagnosed
+                left_probed = self._room() >= 2
+                if left_probed:
+                    if self._try(left_group):
+                        self._refine()
+                        assert self._accepted is not None
+                        content, degraded = self._accepted
+                        return RecoveredPdf(
+                            content, degraded, self._attempts, self._stop_reason()
+                        )
+                    if self._last_rejection != "undefined_command":
+                        self._refused.clear()
+                        self._pending.clear()
+                        self._establish()
+                        self._refine()
+                        assert self._accepted is not None
+                        content, degraded = self._accepted
+                        return RecoveredPdf(
+                            content, degraded, self._attempts, self._stop_reason()
+                        )
+                if left_probed:
+                    self._settle(sorted(frozenset(right) - self._diagnosed))
+                else:
+                    right_group = sorted(frozenset(right) - self._diagnosed)
+                    if right_group:
+                        self._pending.append(right_group)
+                if self._room() >= 1:
+                    self._attempts += 1
+                    self._accepted = (self._render(self._everything), self._everything)
+                    self._refine()
+                    assert self._accepted is not None
+                    content, degraded = self._accepted
+                    return RecoveredPdf(content, degraded, self._attempts, self._stop_reason())
         self._establish()
         self._refine()
         assert self._accepted is not None
@@ -73,9 +134,11 @@ class MathRecovery:
         self._attempts += 1
         try:
             content = self._render(degraded)
-        except RenderRejectedError:
+        except RenderRejectedError as exc:
+            self._last_rejection = exc.details.get("rejection")
             return False
         self._accepted = (content, degraded)
+        self._last_rejection = None
         return True
 
     def _settle(self, group: list[int]) -> None:
@@ -129,6 +192,11 @@ class MathRecovery:
                 key=lambda i: (len(self._pending[i]), -self._pending[i][0]),
             )
             group = self._pending.pop(position)
+            if len(group) == 1:
+                others = frozenset(self._refused.union(*self._pending))
+                if not self._try(others):
+                    self._refused.add(group[0])
+                continue
             middle = len(group) // 2
             left, right = group[:middle], group[middle:]
             others = frozenset(self._refused.union(*self._pending))
