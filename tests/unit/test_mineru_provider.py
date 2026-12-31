@@ -358,6 +358,29 @@ def test_v4_inline_math_keeps_a_separable_formula_after_conflicting_boundaries()
     assert inline_math_sources(paragraph.text) == ["z"]
 
 
+def test_v4_inline_math_tries_full_preservation_before_omitting_a_formula() -> None:
+    payload = copy.deepcopy(MIDDLE_JSON_V4)
+    payload["pages"][0]["blocks"][2]["content"] = [
+        {"type": "text", "content": r"Valor \(a\) e x"},
+        {"type": "equation_inline", "content": "y"},
+        {"type": "text", "content": " e "},
+        {"type": "equation_inline", "content": r"\text{para \(z\)}"},
+        {"type": "text", "content": ", depois "},
+        {"type": "equation_inline", "content": r"\text{com \(w\)}"},
+        {"type": "text", "content": "."},
+    ]
+
+    document = _v4_facade(payload, include_inline_math=True)
+    paragraph = next(item for item in document.texts if item.text.startswith("Valor "))
+
+    assert paragraph.text == (
+        r"Valor \(a\) e x\(y\) e $\text{para \(z\)}$, depois $\text{com \(w\)}$."
+    )
+    assert inline_math_sources(paragraph.text) == [
+        "a", "y", r"\text{para \(z\)}", r"\text{com \(w\)}"
+    ]
+
+
 def test_v4_inline_math_uses_formula_whitespace_when_checking_dollar_boundaries() -> None:
     payload = copy.deepcopy(MIDDLE_JSON_V4)
     payload["pages"][0]["blocks"][2]["content"] = [

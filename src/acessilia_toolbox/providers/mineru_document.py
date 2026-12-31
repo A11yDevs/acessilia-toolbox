@@ -307,7 +307,28 @@ def _inline_text(parts: Any, *, mark_equations: bool = False) -> str:
                 formula_index += 1
             if content:
                 previous = content[-1]
+        # Before omitting any formula, try each local alternative on its own.
+        # A different formula in the same paragraph can make the all-dollar
+        # candidate ambiguous even though this one-formula adjustment is safe.
+        # Keep the number of reparses bounded for long OCR paragraphs.
+        for index in vulnerable[:8]:
+            styles = list(default_styles)
+            styles[index] = "dollar"
+            rendered = _safe_inline_math_rendering(segments, styles, expected)
+            if rendered is not None:
+                return rendered
+
         if dollar_conflicts:
+            # Keep the full set of equations before trying a partial result:
+            # formulas adjacent to text may need ``\(...\)`` while formulas
+            # containing their own closing delimiter need dollars together.
+            mixed_styles = list(dollars)
+            for index in dollar_conflicts:
+                mixed_styles[index] = "paren"
+            rendered = _safe_inline_math_rendering(segments, mixed_styles, expected)
+            if rendered is not None:
+                return rendered
+
             styles = list(dollars)
             for index in dollar_conflicts:
                 styles[index] = None
@@ -316,15 +337,6 @@ def _inline_text(parts: Any, *, mark_equations: bool = False) -> str:
                 styles,
                 _expected_inline_math_sources(segments, omitted=frozenset(dollar_conflicts)),
             )
-            if rendered is not None:
-                return rendered
-
-        # Formula-local conflicts are uncommon. Bound whole-text reparses to
-        # keep long OCR paragraphs linear in their size.
-        for index in vulnerable[:8]:
-            styles = list(default_styles)
-            styles[index] = "dollar"
-            rendered = _safe_inline_math_rendering(segments, styles, expected)
             if rendered is not None:
                 return rendered
 

@@ -133,10 +133,13 @@ class CanonicalPandocProvider(PandocSidecarProvider):
         toolchain: dict[str, str] = {}
         first_render = True
         recovery_policy = export.authorization.recovery
+        recovery_attempts = (
+            recovery_policy.max_attempts if isinstance(recovery_policy, DegradeMath) else None
+        )
         request_diagnostics = (
             export.format == "pdf_ua"
-            and isinstance(recovery_policy, DegradeMath)
-            and recovery_policy.max_attempts >= 2
+            and recovery_attempts is not None
+            and recovery_attempts >= 2
         )
 
         def render_document(ast: bytes) -> bytes:
@@ -147,6 +150,7 @@ class CanonicalPandocProvider(PandocSidecarProvider):
                 client, ast, export,
                 math_diagnostics=diagnose,
                 recovery_seconds_left=max(0.0, deadline - perf_counter()) if diagnose else None,
+                recovery_attempts=recovery_attempts if diagnose else None,
             )
 
         def read_toolchain() -> dict[str, str]:
@@ -224,6 +228,7 @@ class CanonicalPandocProvider(PandocSidecarProvider):
         *,
         math_diagnostics: bool = False,
         recovery_seconds_left: float | None = None,
+        recovery_attempts: int | None = None,
     ) -> bytes:
         """Render, without repeating the renderer's message, which quotes the document."""
         try:
@@ -232,6 +237,7 @@ class CanonicalPandocProvider(PandocSidecarProvider):
                 math_diagnostics=math_diagnostics,
                 recovery_seconds_left=recovery_seconds_left,
                 render_timeout_seconds=self.descriptor.timeout_seconds,
+                recovery_attempts=recovery_attempts,
             )
         except RenderRejectedError as exc:
             if _RAW_CONTENT not in exc.message:

@@ -127,7 +127,7 @@ def test_diagnostics_are_optional_and_timeout_keeps_original_error(
     assert failure.value.status_code == 422 and len(calls) == 1
     calls.clear()
     with pytest.raises(server.HTTPException) as failure:
-        server.render(upload(), "pt-BR", True, 600, 180)
+        server.render(upload(), "pt-BR", True, 600, 180, 2)
     assert failure.value.status_code == 422 and len(calls) == 2
 
 
@@ -144,7 +144,7 @@ def test_render_returns_indices_only_when_requested_and_available(
     )
     monkeypatch.setattr(server, "_diagnose_math", lambda *args: [0, 2])
     upload = SimpleNamespace(file=io.BytesIO(json.dumps(AST).encode()))
-    response = server.render(upload, "pt-BR", True, 600, 180)
+    response = server.render(upload, "pt-BR", True, 600, 180, 2)
     assert response.status_code == 422
     body = json.loads(response.body)
     assert body["refused_math_indices"] == [0, 2]
@@ -156,13 +156,31 @@ def test_diagnostics_spend_only_time_outside_recovery_slots(
 ) -> None:
     monkeypatch.setattr(server, "monotonic", lambda: 112.0)
     # 570 - 12 = 558 seconds, leaving 3 renders of 180 and 18 seconds of slack.
-    assert server._diagnostic_deadline(100, 200, 570, 180) == 128
-    assert server._diagnostic_deadline(100, 120, 570, 180) == 120
-    assert server._diagnostic_deadline(100, 200, 552, 180) is None
-    assert server._diagnostic_deadline(100, 200, 100, 180) is None
-    assert server._diagnostic_deadline(100, 110, 570, 180) is None
-    for seconds, timeout in ((None, 180), (570, None), (0, 180), (570, 0), (float("inf"), 180)):
-        assert server._diagnostic_deadline(100, 200, seconds, timeout) is None
+    assert server._diagnostic_deadline(100, 200, 570, 180, 3) == 128
+    assert server._diagnostic_deadline(100, 200, 570, 180, 2) == 200
+    assert server._diagnostic_deadline(100, 120, 570, 180, 3) == 120
+    assert server._diagnostic_deadline(100, 200, 552, 180, 3) is None
+    assert server._diagnostic_deadline(100, 200, 552, 180, 2) == 200
+    assert server._diagnostic_deadline(100, 200, 100, 180, 2) is None
+    # A single remaining render cannot consume the diagnosis in MathRecovery.
+    assert server._diagnostic_deadline(100, 200, 300, 180, 2) is None
+    assert server._diagnostic_deadline(100, 110, 570, 180, 3) is None
+
+    # At 59 seconds elapsed, two authorized 180-second renders still fit in
+    # the 541 seconds left, even though a third time slot does not.
+    monkeypatch.setattr(server, "monotonic", lambda: 159.0)
+    assert server._diagnostic_deadline(100, 500, 600, 180, 2) == 338
+    assert server._diagnostic_deadline(100, 500, 600, 180, 3) is None
+    for seconds, timeout, attempts in (
+        (None, 180, 2),
+        (570, None, 2),
+        (0, 180, 2),
+        (570, 0, 2),
+        (float("inf"), 180, 2),
+        (570, 180, None),
+        (570, 180, 1),
+    ):
+        assert server._diagnostic_deadline(100, 200, seconds, timeout, attempts) is None
 
 
 def test_missing_budget_never_starts_a_draft(server: Any, monkeypatch: pytest.MonkeyPatch) -> None:

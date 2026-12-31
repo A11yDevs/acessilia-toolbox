@@ -377,23 +377,30 @@ def _diagnose_math(ast: dict[str, Any], lang: str, workdir: Path, deadline: floa
 
 
 def _diagnostic_deadline(
-    started: float, deadline: float, seconds_left: float | None, render_timeout: float | None
+    started: float,
+    deadline: float,
+    seconds_left: float | None,
+    render_timeout: float | None,
+    recovery_attempts: int | None,
 ) -> float | None:
-    """Use only time that cannot fund another full recovery render."""
+    """Use only time beyond the renders the caller is authorized to attempt."""
     if (
         seconds_left is None
         or render_timeout is None
+        or recovery_attempts is None
         or not math.isfinite(seconds_left)
         or not math.isfinite(render_timeout)
         or seconds_left <= 0
         or render_timeout <= 0
+        or recovery_attempts < 2
     ):
         return None
     now = monotonic()
     remaining = seconds_left - (now - started)
     if remaining <= 0 or not math.isfinite(remaining / render_timeout):
         return None
-    if (slots := int(remaining // render_timeout)) < 1:
+    time_slots = int(remaining // render_timeout)
+    if (slots := min(time_slots, recovery_attempts)) < 2:
         return None
     slack = remaining - slots * render_timeout - DIAGNOSTIC_TIME_MARGIN_SECONDS
     limit = min(deadline, now + slack)
@@ -407,6 +414,7 @@ def render(
     math_diagnostics: Annotated[bool, Form(description="Request formula failure indices")] = False,
     recovery_seconds_left: Annotated[float | None, Form(gt=0, allow_inf_nan=False)] = None,
     render_timeout_seconds: Annotated[float | None, Form(gt=0, allow_inf_nan=False)] = None,
+    recovery_attempts: Annotated[int | None, Form(ge=2, le=8)] = None,
 ) -> Response:
     content = file.file.read()
     _parse_ast(content)
@@ -442,7 +450,11 @@ def render(
                 math_diagnostics
                 and "undefined control sequence" in stderr.lower()
                 and (limit := _diagnostic_deadline(
-                    started, deadline, recovery_seconds_left, render_timeout_seconds
+                    started,
+                    deadline,
+                    recovery_seconds_left,
+                    render_timeout_seconds,
+                    recovery_attempts,
                 )) is not None
                 and (indices := _diagnose_math(_parse_ast(content), lang, workdir, limit))
             ):

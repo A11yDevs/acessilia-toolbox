@@ -185,7 +185,8 @@ jobs:
           PY
           STATUS="$(curl -sS -o "${OUT}/diagnostics.json" -w '%{http_code}' \
             -F "file=@${OUT}/math.json;type=application/json" -F math_diagnostics=true \
-            -F recovery_seconds_left=600 -F render_timeout_seconds=400 \
+            -F recovery_seconds_left=1000 -F render_timeout_seconds=400 \
+            -F recovery_attempts=2 \
             http://127.0.0.1:5007/render)"
           test "${STATUS}" = 422
           python3 - "${OUT}/diagnostics.json" <<'PY'

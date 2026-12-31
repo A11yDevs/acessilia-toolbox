@@ -75,6 +75,7 @@ class Sidecar:
     def __init__(self, refused: set[str] | None = None) -> None:
         self.refused = refused or set()
         self.renders: list[bytes] = []
+        self.bodies: list[bytes] = []
         self.diagnostic_requests: list[bool] = []
         self.diagnostics: Any = None
         self.before: Callable[[int], httpx.Response | None] = lambda _: None
@@ -83,6 +84,7 @@ class Sidecar:
         if request.url.path == "/version":
             return httpx.Response(200, json=VERSIONS)
         body = request.read()
+        self.bodies.append(body)
         diagnose = b'name="math_diagnostics"' in body
         self.diagnostic_requests.append(diagnose)
         ast = body[body.index(b"{") : body.rindex(b"}") + 1]
@@ -383,6 +385,7 @@ def test_diagnosed_refusals_preserve_the_other_formulas_with_two_attempts(store,
     assert recovery["degraded_formulas"] == [1, 8, 10]
     assert recovery["stopped_by"] == "complete"
     assert sidecar.diagnostic_requests == [True, False, False]
+    assert b'name="recovery_attempts"\r\n\r\n2' in sidecar.bodies[0]
     artifact = store.get(document["artifact"]["artifact_id"])
     shown = math_of(json.loads(artifact.removeprefix(MAGIC["pdf_ua"])))
     assert shown == [f"x_{{{i}}}" for i in range(12) if i not in {1, 8, 10}]

@@ -116,13 +116,20 @@ class PandocSidecarProvider:
         math_diagnostics: bool = False,
         recovery_seconds_left: float | None = None,
         render_timeout_seconds: float | None = None,
+        recovery_attempts: int | None = None,
     ) -> bytes:
         label = self.LABEL
         data = {"lang": lang}
-        if math_diagnostics and recovery_seconds_left is not None and render_timeout_seconds:
+        if (
+            math_diagnostics
+            and recovery_seconds_left is not None
+            and render_timeout_seconds
+            and recovery_attempts is not None
+        ):
             data["math_diagnostics"] = "true"
             data["recovery_seconds_left"] = str(recovery_seconds_left)
             data["render_timeout_seconds"] = str(render_timeout_seconds)
+            data["recovery_attempts"] = str(recovery_attempts)
         try:
             response = client.post(
                 self.RENDER_PATH,
