@@ -526,7 +526,8 @@ def test_partial_diagnosis_continues_after_a_generic_single_formula_rejection():
     assert calls == [frozenset({2, 3, 4}), frozenset({3, 4}), frozenset({2, 3})]
     assert recovery.degraded == frozenset({2, 3, 4})
     assert recovery.attempts == 3
-    assert recovery.stopped_by == "complete"
+    assert recovery.stopped_by == "attempts"
+    assert recovery.inconclusive
 
 
 def test_complete_diagnosis_mismatch_falls_back_to_all_text():
@@ -595,14 +596,15 @@ def test_generic_refusal_still_tries_the_other_half_with_budget_left():
         render,
         total=4,
         suspects=frozenset(),
-        max_attempts=3,
-        renders_left_in_time=lambda: 3,
+        max_attempts=4,
+        renders_left_in_time=lambda: 4,
     ).run()
 
-    assert calls == [frozenset({2, 3}), frozenset({3}), frozenset({2})]
+    assert calls == [frozenset({2, 3}), frozenset({3}), frozenset({2}), frozenset()]
     assert recovery.degraded == frozenset({2})
-    assert recovery.attempts == 3
+    assert recovery.attempts == 4
     assert recovery.stopped_by == "complete"
+    assert not recovery.inconclusive
 
 
 def test_single_remaining_attempt_does_not_confirm_the_unprobed_half():
@@ -677,6 +679,66 @@ def test_generic_render_failures_keep_the_existing_recovery_cache_policy(store, 
     assert recovery["rejection"] == "render_failed"
     assert recovery["stopped_by"] == "attempts"
     assert cache.entries
+
+
+def test_generic_rejection_during_restoration_is_inconclusive_and_not_cached(store, sidecar):
+    sidecar.refused = {"x_{0}"}
+    sidecar.diagnostics = [0]
+    sidecar.diagnostics_complete = False
+    sidecar.before = lambda count: refusal("! Missing $ inserted.") if count == 3 else None
+    cache = MemoryCache()
+    runner = executor(store, cache=cache)
+    value = request_for(formulas=4, recovery={"policy": "degrade_math", "max_attempts": 8})
+
+    first = run(runner, value).document["recovery"]
+    assert first["stopped_by"] == "attempts"
+    assert cache.entries == {}
+
+    sidecar.before = lambda _: None
+    second = run(runner, value).document["recovery"]
+    assert second["stopped_by"] == "complete"
+    assert second["degraded_formulas"] == [0]
+    assert cache.entries
+
+
+def test_generic_restoration_does_not_cache_even_after_a_generic_initial_failure(store, sidecar):
+    sidecar.refused = {"x_{0}"}
+    sidecar.before = lambda count: (
+        refusal("! Missing $ inserted.") if count in (1, 3) else None
+    )
+    cache = MemoryCache()
+    recovery = run(
+        executor(store, cache=cache),
+        request_for(formulas=4, recovery={"policy": "degrade_math", "max_attempts": 3}),
+    ).document["recovery"]
+
+    assert recovery["stopped_by"] == "attempts"
+    assert cache.entries == {}
+
+
+def test_legacy_diagnosis_with_generic_refusal_rechecks_all_candidates():
+    calls = []
+
+    def render(degraded):
+        calls.append(degraded)
+        if len(calls) == 2:
+            raise RenderRejectedError("renderer failed", rejection="render_failed")
+        if 0 not in degraded:
+            raise RenderRejectedError("formula refused", rejection="undefined_command")
+        return b"accepted PDF"
+
+    recovery = MathRecovery(
+        render,
+        total=6,
+        suspects=frozenset(),
+        diagnosed=frozenset({0}),
+        max_attempts=8,
+        renders_left_in_time=lambda: 8,
+    ).run()
+
+    assert recovery.degraded == frozenset({0})
+    assert recovery.stopped_by == "complete"
+    assert not recovery.inconclusive
 
 
 @pytest.mark.parametrize("attempts", [1, 2])
@@ -1165,12 +1227,13 @@ def test_the_search_never_starts_without_room():
         ).run()
 
 
-def test_a_refused_single_formula_does_not_repeat_the_probe():
+@pytest.mark.parametrize("rejection", ["undefined_command", "render_failed"])
+def test_a_refused_single_formula_does_not_repeat_the_probe(rejection):
     calls = []
 
     def reject(degraded):
         calls.append(degraded)
-        raise RenderRejectedError("refused")
+        raise RenderRejectedError("refused", rejection=rejection)
 
     search = MathRecovery(
         reject, total=2, suspects=frozenset(), max_attempts=5, renders_left_in_time=lambda: 5
@@ -1180,5 +1243,6 @@ def test_a_refused_single_formula_does_not_repeat_the_probe():
     search._pending = [[0]]
     search._refine()
     assert calls == [frozenset({1})]
-    assert search._refused == {0, 1}
+    assert search._refused == ({0, 1} if rejection == "undefined_command" else {1})
+    assert search._inconclusive() is (rejection == "render_failed")
     assert search._accepted == (b"accepted", frozenset({0, 1}))

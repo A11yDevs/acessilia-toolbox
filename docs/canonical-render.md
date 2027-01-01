@@ -64,7 +64,7 @@ the format, the profile, a reference to the file, a reference to the
 | `attempts` | Renders after the first one |
 | `total_formulas` | Formulas in the document |
 | `degraded_formulas` | Positions, from 0 in document order, of the formulas the file shows as text |
-| `stopped_by` | `complete`, or the budget that ended the search: `attempts` or `time` |
+| `stopped_by` | `complete`, `attempts`, or `time`. `attempts` also covers a restoration that could not be confirmed after a generic rejection. |
 | `rejection` | Why the first render was refused: `undefined_command`, `render_failed` or `null` |
 
 The receipt also records the digests of the AST before and after formulas became text.

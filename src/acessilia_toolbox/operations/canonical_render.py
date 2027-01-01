@@ -21,7 +21,7 @@ from docstruct.export.pandoc_ast import (
     degrade_math_to_text,
     unconverted_math_indices,
 )
-from pydantic import Field, ValidationError, model_validator
+from pydantic import Field, PrivateAttr, ValidationError, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from acessilia_toolbox.core.errors import (
@@ -119,9 +119,15 @@ class RecoveryReport(OperationalDTO):
     total_formulas: int = Field(ge=0)
     degraded_formulas: tuple[Annotated[int, Field(ge=0)], ...]
     #: ``complete``: refusals were identified by diagnosis or isolated by the search.
-    #: Otherwise the budget that ended the search, and some of them may be valid.
+    #: Otherwise the budget or an inconclusive renderer rejection ended the search.
     stopped_by: StopReason
     rejection: Rejection | None
+    _inconclusive: bool = PrivateAttr(default=False)
+
+    @property
+    def inconclusive(self) -> bool:
+        """Whether a restoration failed without identifying an invalid formula."""
+        return self._inconclusive
 
 
 def parse_render_request(payload: bytes, *, served: RenderedFormat) -> RenderRequest:
@@ -256,9 +262,11 @@ def _render(
         diagnosed=diagnosed,
         diagnosis_complete=diagnosis_complete,
     ).run()
-    return recovered.content, report(
+    result = report(
         recovered.attempts, recovered.degraded, recovered.stopped_by, rejection
     )
+    result._inconclusive = recovered.inconclusive
+    return recovered.content, result
 
 
 def _artifact(request: RenderRequest, content: bytes) -> dict[str, Any]:

@@ -211,7 +211,8 @@ class CanonicalPandocProvider(PandocSidecarProvider):
             ),
             # A later request can obtain diagnostics that timed out or were unavailable.
             cache_write_allowed=(
-                recovery.stopped_by != "time"
+                not recovery.inconclusive
+                and recovery.stopped_by != "time"
                 and (
                     recovery.stopped_by == "complete"
                     or not request_diagnostics
