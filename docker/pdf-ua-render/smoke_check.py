@@ -145,9 +145,11 @@ def _element_texts(
     tagpdf's ``uncompress`` writes each StructElem as a plain object; the key
     on any other element (a figure, a paragraph) does not count. Passing IDs
     from ``pdfinfo -struct-text`` excludes orphan elements left by latex-lab.
+    An ID shared by two physical elements cannot identify the reachable one.
     """
     by_id: dict[str, str] = {}
     all_texts: list[str] = []
+    reachable = set(reachable_ids) if reachable_ids is not None else set()
     for obj in re.finditer(rb"\d+\s+\d+\s+obj(.*?)endobj", pdf, re.S):
         body = obj.group(1)
         if re.search(rb"/Type\s*/StructElem\b", body) and re.search(
@@ -155,9 +157,13 @@ def _element_texts(
         ):
             texts = alternate_texts(body, key) or [""]
             all_texts.extend(texts)
-            identifier = re.search(rb"/ID\s*\(([^)]*)\)", body)
-            if identifier is not None:
-                by_id[identifier.group(1).decode("ascii", errors="replace")] = texts[0]
+            identifiers = alternate_texts(body, b"ID") if reachable_ids is not None else []
+            if identifiers:
+                element_id = identifiers[0]
+                if element_id in reachable:
+                    if element_id in by_id:
+                        raise ValueError(f"ambiguous physical {element.decode()} ID: {element_id}")
+                    by_id[element_id] = texts[0]
     if reachable_ids is None:
         return all_texts
     return [by_id.get(identifier, "") for identifier in reachable_ids]

@@ -606,6 +606,31 @@ def test_smoke_check_ignores_unreachable_formula_elements() -> None:
     assert module.formula_alternate_texts(pdf, reachable) == ["primeira", "last"]
 
 
+@pytest.mark.parametrize("orphan_first", [False, True])
+@pytest.mark.parametrize("reachable_alt", [b" /Alt (incorreto)", b""])
+@pytest.mark.parametrize("orphan_id", [b"(ID.01)", b"<49442e3031>"])
+def test_smoke_check_rejects_ambiguous_physical_formula_ids(
+    orphan_first: bool, reachable_alt: bytes, orphan_id: bytes
+) -> None:
+    """An orphan must never supply the /Alt of a reachable formula sharing its ID."""
+    module = _smoke_check()
+    reachable = (
+        b"7 0 obj\n<< /Type /StructElem /S /Formula /ID (ID.01)" + reachable_alt + b" >>\nendobj\n"
+    )
+    orphan = (
+        b"8 0 obj\n<< /Type /StructElem /S /Formula /ID " + orphan_id
+        + b" /Alt (esperado) >>\nendobj\n"
+    )
+    pdf = orphan + reachable if orphan_first else reachable + orphan
+
+    with pytest.raises(ValueError, match=r"ambiguous physical Formula ID: ID\.01"):
+        module.formula_alternate_texts(pdf, ["ID.01"])
+
+    # Unfiltered callers still receive the physical objects in file order.
+    expected = ["esperado", "incorreto" if reachable_alt else ""]
+    assert module.formula_alternate_texts(pdf) == (expected if orphan_first else expected[::-1])
+
+
 @pytest.mark.parametrize(
     "outline",
     [
