@@ -11,8 +11,10 @@ defaults ``formula_enable`` to ``False`` as a normalization retention policy:
 MinerU 4's basic tier still executes formula recognition on the server, and the
 adapter omits recognized LaTeX from block-level ``formula`` elements while
 preserving their detected region geometry and reading order. Inline
-``equation_inline`` spans embedded inside prose paragraphs remain in text
-because they lack standalone crop geometry for ``math.recognize``. Pass
+``equation_inline`` spans embedded inside prose paragraphs remain in text and
+are marked for canonical inline-math parsing only for structural extraction,
+because they lack standalone crop geometry for ``math.recognize``. OCR and
+layout outputs keep those spans plain. Pass
 ``formula_enable=True`` in descriptor config or request parameters to retain
 block-level LaTeX. Sibling layout and OCR adapters (``MineruLayoutProvider``,
 ``MineruOcrProvider``) keep ``default_formula_enable = True`` to preserve their
@@ -46,7 +48,10 @@ from acessilia_toolbox.providers.http_support import (
     note_answer,
     note_if_never_connected,
 )
-from acessilia_toolbox.providers.mineru_document import MineruDocument
+from acessilia_toolbox.providers.mineru_document import (
+    INLINE_MATH_NORMALIZATION_VERSION,
+    MineruDocument,
+)
 
 #: mineru-api parses in a background task that outlives the request, and gives these only
 #: when the task is over (``409`` when it failed). Any other answer to a poll, and a server
@@ -116,6 +121,10 @@ class MineruProvider:
                 options.get("end_page_id"), name="end_page_id", default=99999
             ) + 1
             effective["page_range"] = f"{start}-{end}" if end < 99999 else f"{start}-r1"
+        if not self.default_formula_enable:
+            # Local structure shaping participates in both the extraction cache
+            # key and the recorded effective configuration.
+            effective["inline_math_normalization"] = INLINE_MATH_NORMALIZATION_VERSION
         return effective
 
     def execute(
@@ -144,7 +153,9 @@ class MineruProvider:
 
         return ExtractionResult(
             document=MineruDocument(
-                document, include_formula_latex=bool(effective["formula_enable"])
+                document,
+                include_formula_latex=bool(effective["formula_enable"]),
+                include_inline_math=capability_id == "document.structure.extract",
             ),
             backend="mineru",
             started_at=started_at,

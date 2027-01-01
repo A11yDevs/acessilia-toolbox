@@ -27,19 +27,23 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Iterator
 from functools import lru_cache
 from pathlib import Path
+from time import monotonic
 from typing import Annotated, Any
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 
-SERVER_VERSION = "1.2.0"
+SERVER_VERSION = "1.3.0"
 TEMPLATE_PATH = Path(
     os.environ.get("PDF_UA_TEMPLATE", Path(__file__).parent / "templates" / "pdf_ua.tex")
 )
@@ -62,6 +66,16 @@ MAX_AST_BYTES = int(os.environ.get("PDF_UA_MAX_AST_BYTES", str(20 * 1024 * 1024)
 # Keep the tail of a LaTeX log: the first error is what callers need, and a
 # full log would bloat the error response.
 STDERR_TAIL_CHARS = 2000
+MAX_MATH_DIAGNOSTIC_SECONDS = 30.0
+DIAGNOSTIC_TIME_MARGIN_SECONDS = 2.0
+MAX_DIAGNOSTIC_FORMULAS = 512
+MAX_DIAGNOSTIC_LOG_BYTES = 16 * 1024 * 1024
+MATH_DEFINITION = re.compile(
+    r"\\(?:newcommand|renewcommand|providecommand|DeclareRobustCommand|"
+    r"newenvironment|renewenvironment|global|globaldefs|def|gdef|edef|xdef|let|"
+    r"futurelet|chardef|mathchardef|countdef|dimendef|skipdef|muskipdef|toksdef)\b|"
+    r"\\DeclareMathOperator\*?(?![A-Za-z])"
+)
 RAW_TEX_FORMATS = {"latex", "tex", "context"}
 # The docx writer pastes raw OpenXML into the document unchecked and drops every
 # other raw format, so OpenXML is the only one worth rejecting.
@@ -241,13 +255,205 @@ def _sandboxed_env(workdir: Path) -> dict[str, str]:
     return env
 
 
+def _pdf_command(output: Path, lang: str) -> list[str]:
+    return [
+        "pandoc",
+        "--from",
+        "json",
+        "--to",
+        "latex-smart",
+        "--standalone",
+        "--syntax-highlighting=none",
+        f"--pdf-engine={ENGINE}",
+        f"--template={TEMPLATE_PATH}",
+        f"--lua-filter={FORMULA_ALT_FILTER_PATH}",
+        f"--lua-filter={REPEATED_TITLE_FILTER_PATH}",
+        "-V",
+        f"lang={lang}",
+        "-o",
+        str(output),
+    ]
+
+
+def _marked_math(ast: dict[str, Any], nonce: str) -> tuple[dict[str, Any], int]:
+    """Add trusted diagnostic markers in the same order as Docstruct's Math walk."""
+    count = 0
+
+    def marker(kind: str, index: int) -> dict[str, Any]:
+        return {
+            "t": "RawInline",
+            "c": ["latex", f"\\typeout{{ACESSILIA-MATH-{nonce}-{kind}-{index}}}"],
+        }
+
+    def walk(node: Any) -> Any:
+        nonlocal count
+        if isinstance(node, list):
+            result: list[Any] = []
+            for item in node:
+                if isinstance(item, dict) and item.get("t") == "Math":
+                    if count >= MAX_DIAGNOSTIC_FORMULAS:
+                        raise ValueError("too many formulas for diagnostics")
+                    result.extend((marker("S", count), item, marker("E", count)))
+                    count += 1
+                else:
+                    result.append(walk(item))
+            return result
+        if isinstance(node, dict) and "c" in node:
+            return {**node, "c": walk(node["c"])}
+        return node
+
+    return {**ast, "blocks": walk(ast["blocks"])}, count
+
+
+def _math_texts(node: Any) -> Iterator[str]:
+    """Yield formula source in the same order as Pandoc's Math nodes."""
+    if isinstance(node, list):
+        for item in node:
+            yield from _math_texts(item)
+    if isinstance(node, dict):
+        if node.get("t") == "Math":
+            content = node.get("c")
+            if isinstance(content, list) and len(content) == 2 and isinstance(content[1], str):
+                yield content[1]
+            return
+        if "c" in node:
+            yield from _math_texts(node["c"])
+
+
+def _has_math_definitions(ast: dict[str, Any], indices: list[int]) -> bool:
+    """Check diagnosed formulas for common TeX definitions that can affect peers."""
+    diagnosed = set(indices)
+    return any(
+        index in diagnosed and MATH_DEFINITION.search(source) is not None
+        for index, source in enumerate(_math_texts(ast["blocks"]))
+    )
+
+
+def _refused_math(log: str, nonce: str, count: int) -> list[int]:
+    """Accept only complete marker pairs and undefined commands inside a formula."""
+    marker = re.compile(rf"ACESSILIA-MATH-{re.escape(nonce)}-([SE])-(\d+)")
+    active: int | None = None
+    completed: set[int] = set()
+    refused: set[int] = set()
+    for line in log.splitlines():
+        line = line.strip()
+        if match := marker.fullmatch(line):
+            kind, value = match.groups()
+            index = int(value)
+            if index >= count:
+                return []
+            if kind == "S":
+                if active is not None:
+                    return []
+                active = index
+            else:
+                if active != index:
+                    return []
+                completed.add(index)
+                active = None
+        elif line.startswith("!"):
+            if line != "! Undefined control sequence." or active is None:
+                return []
+            refused.add(active)
+    if active is not None or completed != set(range(count)):
+        return []
+    return sorted(refused)
+
+
+def _diagnose_math(ast: dict[str, Any], lang: str, workdir: Path, deadline: float) -> list[int]:
+    """Use one bounded draft compilation after a failed render. Failure gives no hint."""
+    deadline = min(deadline, monotonic() + MAX_MATH_DIAGNOSTIC_SECONDS)
+    nonce = secrets.token_hex(6)
+    try:
+        marked, count = _marked_math(ast, nonce)
+        # With one formula the diagnosis can only return no suspect or that
+        # sole formula, which the recovery path handles directly.
+        if count < 2:
+            return []
+        tex = workdir / "math-diagnostics.tex"
+        env = _sandboxed_env(workdir)
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            return []
+        converted = subprocess.run(
+            _pdf_command(tex, lang),
+            input=json.dumps(marked, ensure_ascii=False).encode("utf-8"),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            cwd=workdir,
+            env=env,
+            timeout=remaining,
+            check=False,
+        )
+        remaining = deadline - monotonic()
+        if converted.returncode or not tex.is_file() or remaining <= 0:
+            return []
+        compiled = subprocess.run(
+            [ENGINE, "-interaction=nonstopmode", "-draftmode", "-no-shell-escape", tex.name],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            cwd=workdir,
+            env=env,
+            timeout=remaining,
+            check=False,
+        )
+        log = workdir / "math-diagnostics.log"
+        if (
+            compiled.returncode == 0
+            or not log.is_file()
+            or log.stat().st_size > MAX_DIAGNOSTIC_LOG_BYTES
+        ):
+            return []
+        return _refused_math(log.read_text(encoding="utf-8", errors="replace"), nonce, count)
+    except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+        return []
+
+
+def _diagnostic_deadline(
+    started: float,
+    deadline: float,
+    seconds_left: float | None,
+    render_timeout: float | None,
+    recovery_attempts: int | None,
+) -> float | None:
+    """Use only time beyond the renders the caller is authorized to attempt."""
+    if (
+        seconds_left is None
+        or render_timeout is None
+        or recovery_attempts is None
+        or not math.isfinite(seconds_left)
+        or not math.isfinite(render_timeout)
+        or seconds_left <= 0
+        or render_timeout <= 0
+        or recovery_attempts < 2
+    ):
+        return None
+    now = monotonic()
+    remaining = seconds_left - (now - started)
+    if remaining <= 0 or not math.isfinite(remaining / render_timeout):
+        return None
+    time_slots = int(remaining // render_timeout)
+    if (slots := min(time_slots, recovery_attempts)) < 2:
+        return None
+    slack = remaining - slots * render_timeout - DIAGNOSTIC_TIME_MARGIN_SECONDS
+    # The sidecar response must also fit inside the caller's timeout for this
+    # render request. The initial compile already consumed part of that window.
+    request_deadline = started + render_timeout - DIAGNOSTIC_TIME_MARGIN_SECONDS
+    limit = min(deadline, now + slack, request_deadline)
+    return limit if limit > now else None
+
+
 @app.post("/render")
 def render(
     file: Annotated[UploadFile, File(description="Pandoc JSON AST")],
     lang: Annotated[str, Form(description="BCP 47 document language")] = "pt-BR",
+    math_diagnostics: Annotated[bool, Form(description="Request formula failure indices")] = False,
+    recovery_seconds_left: Annotated[float | None, Form(gt=0, allow_inf_nan=False)] = None,
+    render_timeout_seconds: Annotated[float | None, Form(gt=0, allow_inf_nan=False)] = None,
+    recovery_attempts: Annotated[int | None, Form(ge=2, le=8)] = None,
 ) -> Response:
     content = file.file.read()
-    _parse_ast(content)
+    ast = _parse_ast(content)
     _check_lang(lang)
     missing = _missing_components()
     if missing:
@@ -256,23 +462,9 @@ def render(
     with tempfile.TemporaryDirectory(prefix="pdf-ua-") as tmp:
         workdir = Path(tmp)
         output = workdir / "document.pdf"
-        command = [
-            "pandoc",
-            "--from",
-            "json",
-            "--to",
-            "latex-smart",
-            "--standalone",
-            "--syntax-highlighting=none",
-            f"--pdf-engine={ENGINE}",
-            f"--template={TEMPLATE_PATH}",
-            f"--lua-filter={FORMULA_ALT_FILTER_PATH}",
-            f"--lua-filter={REPEATED_TITLE_FILTER_PATH}",
-            "-V",
-            f"lang={lang}",
-            "-o",
-            str(output),
-        ]
+        command = _pdf_command(output, lang)
+        started = monotonic()
+        deadline = started + RENDER_TIMEOUT_SECONDS
         try:
             result = subprocess.run(
                 command,
@@ -290,6 +482,27 @@ def render(
         if result.returncode != 0 or not output.is_file():
             stderr = result.stderr.decode("utf-8", errors="replace").strip()
             LOG.warning("pandoc failed (%s): %s", result.returncode, stderr[-STDERR_TAIL_CHARS:])
+            if (
+                math_diagnostics
+                and "undefined control sequence" in stderr.lower()
+                and (limit := _diagnostic_deadline(
+                    started,
+                    deadline,
+                    recovery_seconds_left,
+                    render_timeout_seconds,
+                    recovery_attempts,
+                )) is not None
+                and (indices := _diagnose_math(ast, lang, workdir, limit))
+            ):
+                return JSONResponse(
+                    status_code=422,
+                    content={
+                        "detail": f"pandoc failed: {stderr[-STDERR_TAIL_CHARS:]}",
+                        "refused_math_indices": indices,
+                        "refused_math_indices_complete": not _has_math_definitions(ast, indices),
+                        "rejection": "undefined_command",
+                    },
+                )
             raise HTTPException(
                 status_code=422, detail=f"pandoc failed: {stderr[-STDERR_TAIL_CHARS:]}"
             )

@@ -21,7 +21,7 @@ from docstruct.export.pandoc_ast import (
     degrade_math_to_text,
     unconverted_math_indices,
 )
-from pydantic import Field, ValidationError, model_validator
+from pydantic import Field, PrivateAttr, ValidationError, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from acessilia_toolbox.core.errors import (
@@ -49,7 +49,7 @@ from acessilia_toolbox.operations.pdf_math_recovery import MathRecovery, StopRea
 from acessilia_toolbox.operations.text_batch import OperationalDTO
 
 CONTRACT = "canonical-export@2"
-REVISION = "canonical-export/2.0.0"
+REVISION = "canonical-export/2.0.1"
 #: Neither format shows a picture, only its description, so a caller sends the document
 #: without them. The limit keeps the memory of concurrent requests small.
 MAX_BYTES = 16 * 1024 * 1024
@@ -118,10 +118,16 @@ class RecoveryReport(OperationalDTO):
     attempts: int = Field(ge=0, le=MAX_RECOVERY_ATTEMPTS)
     total_formulas: int = Field(ge=0)
     degraded_formulas: tuple[Annotated[int, Field(ge=0)], ...]
-    #: ``complete``: every formula left as text was refused on its own, or none was.
-    #: Otherwise the budget that ended the search, and some of them may be valid.
+    #: ``complete``: refusals were identified by diagnosis or isolated by the search.
+    #: Otherwise the budget or an inconclusive renderer rejection ended the search.
     stopped_by: StopReason
     rejection: Rejection | None
+    _inconclusive: bool = PrivateAttr(default=False)
+
+    @property
+    def inconclusive(self) -> bool:
+        """Whether a restoration failed without identifying an invalid formula."""
+        return self._inconclusive
 
 
 def parse_render_request(payload: bytes, *, served: RenderedFormat) -> RenderRequest:
@@ -235,6 +241,17 @@ def _render(
         if total == 0 or not isinstance(recovery, DegradeMath):
             raise
         rejection = refusal.details["rejection"]
+        indices = refusal.details.get("refused_math_indices", ())
+        diagnosed = (
+            frozenset(indices)
+            if rejection == "undefined_command"
+            and isinstance(indices, (tuple, list))
+            and all(type(index) is int and 0 <= index < total for index in indices)
+            else frozenset()
+        )
+        diagnosis_complete = refusal.details.get("refused_math_indices_complete")
+        if type(diagnosis_complete) is not bool:
+            diagnosis_complete = None
 
     recovered = MathRecovery(
         lambda degraded: send(_degraded(ast, degraded)),
@@ -242,10 +259,14 @@ def _render(
         suspects=unconverted_math_indices(ast, target_format=request.format),
         max_attempts=recovery.max_attempts,
         renders_left_in_time=backend.renders_left_in_time,
+        diagnosed=diagnosed,
+        diagnosis_complete=diagnosis_complete,
     ).run()
-    return recovered.content, report(
+    result = report(
         recovered.attempts, recovered.degraded, recovered.stopped_by, rejection
     )
+    result._inconclusive = recovered.inconclusive
+    return recovered.content, result
 
 
 def _artifact(request: RenderRequest, content: bytes) -> dict[str, Any]:

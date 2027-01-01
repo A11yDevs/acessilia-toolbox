@@ -38,6 +38,9 @@ from acessilia_toolbox.providers.docling import (
 from acessilia_toolbox.providers.docling_code_lines import CODE_LINES_VERSION
 from acessilia_toolbox.providers.docling_symbol_fonts import SYMBOL_FONTS_VERSION
 from acessilia_toolbox.providers.mineru import MineruProvider
+from acessilia_toolbox.providers.mineru_document import (
+    INLINE_MATH_NORMALIZATION_VERSION,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 EXTRACT = "document.structure.extract"
@@ -71,6 +74,7 @@ ACCEPTED: dict[type, dict[str, tuple[Any, ...] | None]] = {
         "page_range": ANY,
         "start_page_id": ANY,
         "end_page_id": ANY,
+        "inline_math_normalization": (INLINE_MATH_NORMALIZATION_VERSION,),
     },
 }
 
@@ -210,14 +214,16 @@ def test_docling_is_asked_not_to_recognize() -> None:
             assert value == (str(recorded).lower() if isinstance(recorded, bool) else recorded)
 
 
-def test_mineru_returns_no_block_formula_and_keeps_the_inline_one() -> None:
-    """The sidecar answers with both recognized: ``equation_inline`` is the exception."""
-    document = _extract(_published_adapter("mineru", test_mineru_provider.parse_handler)).document
+def test_mineru_returns_no_block_formula_and_marks_the_inline_one() -> None:
+    """The sidecar's inline math is marked for the structural prose contract."""
+    result = _extract(_published_adapter("mineru", test_mineru_provider.parse_handler))
+    document = result.document
 
     (formula,) = document.formulas
     assert (formula.latex, formula.text) == (None, "")
     texts = [item.text for item, _level in document.iterate_items()]
-    assert "Use x^2 and print(x) linked text" in texts
+    assert r"Use \(x^2\) and print(x) linked text" in texts
+    assert result.configuration["inline_math_normalization"] == INLINE_MATH_NORMALIZATION_VERSION
     assert not any("E = mc^2" in (text or "") for text in texts)
 
 

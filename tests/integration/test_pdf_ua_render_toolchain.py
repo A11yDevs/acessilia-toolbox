@@ -21,8 +21,10 @@ from fastapi.testclient import TestClient
 pytestmark = [
     pytest.mark.integration,
     pytest.mark.skipif(
-        shutil.which("pandoc") is None or shutil.which("lualatex") is None,
-        reason="needs pandoc and lualatex",
+        shutil.which("pandoc") is None
+        or shutil.which("lualatex") is None
+        or shutil.which("pdfinfo") is None,
+        reason="needs pandoc, lualatex and pdfinfo",
     ),
 ]
 
@@ -54,7 +56,7 @@ def test_server_renders_a_tagged_pdf(server: Any) -> None:
     assert b"/StructTreeRoot" in response.content or b"/MarkInfo" in response.content
 
 
-def test_server_tags_every_formula_in_a_table(server: Any) -> None:
+def test_server_tags_every_formula_in_a_table(server: Any, tmp_path: Path) -> None:
     fixture = SERVER_PATH.parent / "table-smoke.json"
     response = TestClient(server.app).post(
         "/render",
@@ -70,7 +72,12 @@ def test_server_tags_every_formula_in_a_table(server: Any) -> None:
     # One Formula per formula: header cell, data cell, and the empty alt, which
     # keeps latex-lab's default text instead of losing the element. The last one is
     # in a caption.
-    alts = checker.formula_alternate_texts(response.content)
+    pdf_path = tmp_path / "table.pdf"
+    pdf_path.write_bytes(response.content)
+    reachable_ids = checker.structure_element_ids(
+        checker.structure_outline(pdf_path), "Formula"
+    )
+    alts = checker.formula_alternate_texts(response.content, reachable_ids)
     assert len(alts) == 4, alts
     assert alts[:2] == ["t igual a 2 mais h no cabeçalho", "x diferente de um na célula"]
     assert alts[2].startswith("LaTeX formula starts"), alts[2]
@@ -96,6 +103,40 @@ def _render_layer(server: Any, inlines: list[dict[str, Any]]) -> tuple[Any, set[
 
 def _math(latex: str) -> dict[str, Any]:
     return {"t": "Math", "c": [{"t": "InlineMath"}, latex]}
+
+
+def test_draft_diagnosis_identifies_refused_formulas(server: Any, tmp_path: Path) -> None:
+    from time import monotonic
+
+    ast = {
+        "pandoc-api-version": [1, 23, 1],
+        "meta": {},
+        "blocks": [{"t": "Para", "c": [
+            _math("x^2"), _math(r"\undefinedcommandone"), _math(r"\undefinedcommandtwo")
+        ]}],
+    }
+    assert server._diagnose_math(ast, "pt-BR", tmp_path, monotonic() + 60) == [1, 2]
+
+
+def test_draft_diagnosis_handles_table_formulas(server: Any, tmp_path: Path) -> None:
+    from time import monotonic
+
+    ast = json.loads((SERVER_PATH.parent / "table-smoke.json").read_text())
+    pending = [ast["blocks"]]
+    formulas = []
+    while pending:
+        node = pending.pop()
+        if isinstance(node, list):
+            pending.extend(reversed(node))
+        elif isinstance(node, dict):
+            if node.get("t") == "Math":
+                formulas.append(node)
+            elif "c" in node:
+                pending.append(node["c"])
+    assert len(formulas) == 4
+    for index in (0, 2):
+        formulas[index]["c"][1] = r"\undefinedcommandtest"
+    assert server._diagnose_math(ast, "pt-BR", tmp_path, monotonic() + 60) == [0, 2]
 
 
 def test_math_letters_reach_the_text_layer_as_base_letters(server: Any) -> None:

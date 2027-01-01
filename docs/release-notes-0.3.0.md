@@ -92,8 +92,12 @@ Version 1 of both stays published throughout 0.3.0 and may be withdrawn only in 
 release, after the Core uses version 2.
 
 Version 2 validates the document as the TXT and HTML export does, builds the AST and, for
-PDF/UA, can show as text only the formulas LaTeX refuses, in one request of up to 600 s.
-The providers and their configuration do not change ([canonical-render.md](canonical-render.md)).
+PDF/UA, tries a bounded recovery for formulas LaTeX refuses, in one request of up to 600 s.
+The PDF/UA sidecar can identify refused formula indices in a bounded draft compilation, so
+the Toolbox can preserve the other formulas within the requested render budget. If the draft
+cannot identify them or the budget ends, the accepted file may show valid formulas as text
+too. The receipt records the exact formulas shown as text. Update the sidecar with the
+Toolbox to use the diagnosis ([canonical-render.md](canonical-render.md)).
 
 **Quotes in PDF/UA, versions 1 and 2.** Straight quotes, backticks and `<<` are printed as
 received. They became typographic characters, so code copied from the PDF did not run.

@@ -591,6 +591,62 @@ def test_smoke_check_reads_only_formula_alternate_texts() -> None:
     assert module.formula_alternate_texts(pdf) == ["x igual a 1", ""]
 
 
+def test_smoke_check_ignores_unreachable_formula_elements() -> None:
+    """An orphaned StructElem must not count as a formula in the structure tree."""
+    module = _smoke_check()
+    pdf = (
+        b"7 0 obj\n<< /Type /StructElem /S /Formula /ID (ID.01) /Alt (primeira) >>\nendobj\n"
+        b"8 0 obj\n<< /Type /StructElem /S /Formula /ID (ID.02) /Alt (orphan) >>\nendobj\n"
+        b"9 0 obj\n<< /Type /StructElem /S /Formula /ID (ID.03) /Alt (last) >>\nendobj\n"
+    )
+    reachable = module.structure_element_ids(
+        "Document <ID.00>\n  Formula <ID.01>\n  Formula <ID.03>", "Formula"
+    )
+
+    assert module.formula_alternate_texts(pdf, reachable) == ["primeira", "last"]
+
+
+@pytest.mark.parametrize("orphan_first", [False, True])
+@pytest.mark.parametrize("reachable_alt", [b" /Alt (incorreto)", b""])
+@pytest.mark.parametrize("orphan_id", [b"(ID.01)", b"<49442e3031>"])
+def test_smoke_check_rejects_ambiguous_physical_formula_ids(
+    orphan_first: bool, reachable_alt: bytes, orphan_id: bytes
+) -> None:
+    """An orphan must never supply the /Alt of a reachable formula sharing its ID."""
+    module = _smoke_check()
+    reachable = (
+        b"7 0 obj\n<< /Type /StructElem /S /Formula /ID (ID.01)" + reachable_alt + b" >>\nendobj\n"
+    )
+    orphan = (
+        b"8 0 obj\n<< /Type /StructElem /S /Formula /ID " + orphan_id
+        + b" /Alt (esperado) >>\nendobj\n"
+    )
+    pdf = orphan + reachable if orphan_first else reachable + orphan
+
+    with pytest.raises(ValueError, match=r"ambiguous physical Formula ID: ID\.01"):
+        module.formula_alternate_texts(pdf, ["ID.01"])
+
+    # Unfiltered callers still receive the physical objects in file order.
+    expected = ["esperado", "incorreto" if reachable_alt else ""]
+    assert module.formula_alternate_texts(pdf) == (expected if orphan_first else expected[::-1])
+
+
+@pytest.mark.parametrize(
+    "outline",
+    [
+        "Formula",
+        "Formula:",
+        "Formula <ID.01>\nFormula <ID.01>",
+    ],
+)
+def test_smoke_check_rejects_formula_elements_without_unique_ids(outline: str) -> None:
+    """A missing or duplicate structure ID must not shrink the counted tree."""
+    module = _smoke_check()
+
+    with pytest.raises(ValueError):
+        module.structure_element_ids(outline, "Formula")
+
+
 def test_smoke_check_reads_the_tounicode_text_layer() -> None:
     """The build-time \\neq check reads bfchar and both bfrange forms of a CMap."""
     module = _smoke_check()

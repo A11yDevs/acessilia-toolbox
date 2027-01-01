@@ -75,19 +75,36 @@ class Sidecar:
     def __init__(self, refused: set[str] | None = None) -> None:
         self.refused = refused or set()
         self.renders: list[bytes] = []
+        self.bodies: list[bytes] = []
+        self.diagnostic_requests: list[bool] = []
+        self.diagnostics: Any = None
+        self.diagnostics_complete: bool | None = None
         self.before: Callable[[int], httpx.Response | None] = lambda _: None
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == "/version":
             return httpx.Response(200, json=VERSIONS)
         body = request.read()
+        self.bodies.append(body)
+        diagnose = b'name="math_diagnostics"' in body
+        self.diagnostic_requests.append(diagnose)
         ast = body[body.index(b"{") : body.rindex(b"}") + 1]
         self.renders.append(ast)
         answer = self.before(len(self.renders))
         if answer is not None:
             return answer
         if self.refused & set(math_of(json.loads(ast))):
-            return refusal(f"! Undefined control sequence. {SECRET} \\chemfig{{SEGREDO}}")
+            response = refusal(f"! Undefined control sequence. {SECRET} \\chemfig{{SEGREDO}}")
+            if diagnose and self.diagnostics is not None:
+                return httpx.Response(
+                    422, json={
+                        **response.json(),
+                        "rejection": "undefined_command",
+                        "refused_math_indices": self.diagnostics,
+                        "refused_math_indices_complete": self.diagnostics_complete,
+                    }
+                )
+            return response
         kind = "docx" if request.url.path.endswith("docx") else "pdf_ua"
         return httpx.Response(200, content=MAGIC[kind] + ast)
 
@@ -356,6 +373,434 @@ def test_a_formula_without_mathml_is_tried_first(store, sidecar):
     recovery = run(executor(store), value).document["recovery"]
 
     assert (recovery["attempts"], recovery["degraded_formulas"]) == (1, [6])
+
+
+def test_diagnosed_refusals_preserve_the_other_formulas_with_two_attempts(store, sidecar):
+    sidecar.refused = {"x_{1}", "x_{8}", "x_{10}"}
+    sidecar.diagnostics = [1, 8, 10]
+    value = request_for(formulas=12, recovery={"policy": "degrade_math", "max_attempts": 2})
+
+    document = run(executor(store), value).document
+
+    recovery = document["recovery"]
+    assert recovery["attempts"] == 2
+    assert recovery["degraded_formulas"] == [1, 8, 10]
+    assert recovery["stopped_by"] == "complete"
+    assert sidecar.diagnostic_requests == [True, False, False]
+    assert b'name="recovery_attempts"\r\n\r\n2' in sidecar.bodies[0]
+    artifact = store.get(document["artifact"]["artifact_id"])
+    shown = math_of(json.loads(artifact.removeprefix(MAGIC["pdf_ua"])))
+    assert shown == [f"x_{{{i}}}" for i in range(12) if i not in {1, 8, 10}]
+    receipt = json.loads(store.get(document["receipt"]["artifact_id"]))
+    assert receipt["recovery"] == recovery
+
+
+def test_complete_diagnosis_recovers_all_text_and_is_cacheable(store, sidecar):
+    sidecar.refused = {"x_{0}", "x_{1}", "x_{2}"}
+    sidecar.diagnostics = [0, 1, 2]
+    sidecar.diagnostics_complete = True
+    cache = MemoryCache()
+    value = request_for(formulas=3, recovery={"policy": "degrade_math", "max_attempts": 2})
+
+    recovery = run(executor(store, cache=cache), value).document["recovery"]
+
+    assert recovery["attempts"] == 1
+    assert recovery["degraded_formulas"] == [0, 1, 2]
+    assert recovery["stopped_by"] == "complete"
+    assert len(sidecar.renders) == 2  # initial refusal plus accepted recovery render
+    assert cache.entries
+
+
+@pytest.mark.parametrize("diagnostics", [[-1], [True], [99], ["1"], "1"])
+def test_invalid_diagnostics_use_the_existing_search(store, sidecar, diagnostics):
+    sidecar.refused = {"x_{1}", "x_{8}", "x_{10}"}
+    sidecar.diagnostics = diagnostics
+    value = request_for(formulas=12, recovery={"policy": "degrade_math", "max_attempts": 2})
+
+    recovery = run(executor(store), value).document["recovery"]
+
+    assert recovery["attempts"] == 2
+    assert recovery["degraded_formulas"] == list(range(12))
+    assert sidecar.diagnostic_requests == [True, False, False]
+
+
+def test_an_incomplete_diagnosis_keeps_an_attempt_for_a_safe_fallback(store, sidecar):
+    sidecar.refused = {"x_{1}", "x_{8}", "x_{10}"}
+    sidecar.diagnostics = [1]
+    sidecar.diagnostics_complete = False
+    value = request_for(formulas=12, recovery={"policy": "degrade_math", "max_attempts": 2})
+
+    recovery = run(executor(store), value).document["recovery"]
+
+    assert recovery["attempts"] == 2
+    assert recovery["degraded_formulas"] == [1, *range(7, 12)]
+    assert recovery["stopped_by"] == "attempts"
+    assert sidecar.diagnostic_requests == [True, False, False]
+
+
+def test_incomplete_diagnosis_preserves_the_first_accepted_group(store, sidecar):
+    sidecar.refused = {"x_{8}", "x_{9}", "x_{10}"}
+    sidecar.diagnostics = [8]
+    sidecar.diagnostics_complete = False
+    value = request_for(formulas=12, recovery={"policy": "degrade_math", "max_attempts": 2})
+
+    recovery = run(executor(store), value).document["recovery"]
+
+    assert recovery["attempts"] == 2
+    assert recovery["degraded_formulas"] == [7, 8, 9, 10, 11]
+    assert recovery["stopped_by"] == "attempts"
+
+
+def test_partial_diagnosis_keeps_valid_formulas_with_two_attempts():
+    calls = []
+    refused = {3, 4}
+
+    def render(degraded):
+        calls.append(degraded)
+        if not refused <= degraded:
+            raise RenderRejectedError("formula refused", rejection="undefined_command")
+        return b"accepted PDF"
+
+    recovery = MathRecovery(
+        render,
+        total=5,
+        suspects=frozenset(),
+        diagnosed=frozenset({3}),
+        max_attempts=2,
+        renders_left_in_time=lambda: 2,
+        diagnosis_complete=False,
+    ).run()
+
+    assert calls == [frozenset({2, 3, 4}), frozenset({3, 4})]
+    assert recovery.attempts == 2
+    assert recovery.degraded == frozenset({3, 4})
+    assert recovery.stopped_by == "attempts"
+
+
+def test_partial_diagnosis_does_not_repeat_a_proven_refusal():
+    calls = []
+
+    def render(degraded):
+        calls.append(degraded)
+        if 1 not in degraded:
+            raise RenderRejectedError("formula refused", rejection="undefined_command")
+        return b"accepted PDF"
+
+    recovery = MathRecovery(
+        render,
+        total=2,
+        suspects=frozenset(),
+        diagnosed=frozenset({0}),
+        max_attempts=3,
+        renders_left_in_time=lambda: 3,
+        diagnosis_complete=False,
+    ).run()
+
+    assert calls == [frozenset({0, 1}), frozenset({0})]
+    assert recovery.degraded == frozenset({0, 1})
+    assert recovery.attempts == 2
+    assert recovery.stopped_by == "complete"
+
+
+def test_partial_diagnosis_continues_after_a_generic_single_formula_rejection():
+    calls = []
+
+    def render(degraded):
+        calls.append(degraded)
+        if degraded == frozenset({3, 4}):
+            raise RenderRejectedError("formula rejected", rejection="render_failed")
+        if 4 not in degraded:
+            raise RenderRejectedError("formula refused", rejection="undefined_command")
+        return b"accepted PDF"
+
+    recovery = MathRecovery(
+        render,
+        total=5,
+        suspects=frozenset(),
+        diagnosed=frozenset({3}),
+        diagnosis_complete=False,
+        max_attempts=4,
+        renders_left_in_time=lambda: 4,
+    ).run()
+
+    assert calls == [frozenset({2, 3, 4}), frozenset({3, 4}), frozenset({2, 3})]
+    assert recovery.degraded == frozenset({2, 3, 4})
+    assert recovery.attempts == 3
+    assert recovery.stopped_by == "attempts"
+    assert recovery.inconclusive
+
+
+def test_complete_diagnosis_mismatch_falls_back_to_all_text():
+    calls = []
+    refused = {3, 4}
+
+    def render(degraded):
+        calls.append(degraded)
+        if not refused <= degraded:
+            raise RenderRejectedError("formula refused", rejection="undefined_command")
+        return b"accepted PDF"
+
+    recovery = MathRecovery(
+        render,
+        total=5,
+        suspects=frozenset(),
+        diagnosed=frozenset({3}),
+        diagnosis_complete=True,
+        max_attempts=2,
+        renders_left_in_time=lambda: 2,
+    ).run()
+
+    assert calls == [frozenset({3}), frozenset(range(5))]
+    assert recovery.degraded == frozenset(range(5))
+    assert recovery.attempts == 2
+
+
+def test_partial_diagnosis_tries_the_opposite_half_before_refining(store):
+    calls = []
+    refused = {0, 1}
+
+    def render(degraded):
+        calls.append(degraded)
+        if not refused <= degraded:
+            raise RenderRejectedError("formula refused", rejection="undefined_command")
+        return b"accepted PDF"
+
+    recovery = MathRecovery(
+        render,
+        total=12,
+        suspects=frozenset(),
+        diagnosed=frozenset({0}),
+        max_attempts=3,
+        renders_left_in_time=lambda: 3,
+    ).run()
+
+    assert calls == [frozenset({0, *range(6, 12)}), frozenset(range(6)),
+                     frozenset({0, *range(3, 6)})]
+    assert recovery.attempts == 3
+    assert recovery.degraded == frozenset(range(6))
+    assert recovery.stopped_by == "attempts"
+
+
+def test_generic_refusal_still_tries_the_other_half_with_budget_left():
+    calls = []
+
+    def render(degraded):
+        calls.append(degraded)
+        if degraded == frozenset({3}):
+            raise RenderRejectedError("other renderer failure", rejection="render_failed")
+        if 2 not in degraded:
+            raise RenderRejectedError("formula refused", rejection="undefined_command")
+        return b"accepted PDF"
+
+    recovery = MathRecovery(
+        render,
+        total=4,
+        suspects=frozenset(),
+        max_attempts=4,
+        renders_left_in_time=lambda: 4,
+    ).run()
+
+    assert calls == [frozenset({2, 3}), frozenset({3}), frozenset({2}), frozenset()]
+    assert recovery.degraded == frozenset({2})
+    assert recovery.attempts == 4
+    assert recovery.stopped_by == "complete"
+    assert not recovery.inconclusive
+
+
+def test_single_remaining_attempt_does_not_confirm_the_unprobed_half():
+    calls = []
+    refused = {0, 1}
+
+    def render(degraded):
+        calls.append(degraded)
+        if not refused <= degraded:
+            raise RenderRejectedError("formula refused", rejection="undefined_command")
+        return b"accepted PDF"
+
+    recovery = MathRecovery(
+        render,
+        total=3,
+        suspects=frozenset(),
+        diagnosed=frozenset({1}),
+        max_attempts=2,
+        renders_left_in_time=lambda: 2,
+    ).run()
+
+    assert calls == [frozenset({1, 2}), frozenset({0, 1, 2})]
+    assert recovery.degraded == frozenset({0, 1, 2})
+    assert recovery.stopped_by == "attempts"
+
+
+def test_structured_diagnosis_survives_a_truncated_error_message(store, sidecar):
+    sidecar.refused = {"x_{1}", "x_{8}", "x_{10}"}
+    sidecar.before = lambda count: (
+        httpx.Response(422, json={
+            "detail": "long log tail without the original error",
+            "rejection": "undefined_command",
+            "refused_math_indices": [1, 8, 10],
+            "refused_math_indices_complete": True,
+        }) if count == 1 else None
+    )
+    value = request_for(formulas=12, recovery={"policy": "degrade_math", "max_attempts": 2})
+
+    recovery = run(executor(store), value).document["recovery"]
+
+    assert recovery["degraded_formulas"] == [1, 8, 10]
+    assert recovery["rejection"] == "undefined_command"
+
+
+def test_an_inconclusive_diagnosis_does_not_cache_a_degraded_file(store, sidecar):
+    sidecar.refused = {"x_{1}", "x_{8}", "x_{10}"}
+    cache = MemoryCache()
+    runner = executor(store, cache=cache)
+    value = request_for(formulas=12, recovery={"policy": "degrade_math", "max_attempts": 2})
+
+    first = run(runner, value).document["recovery"]
+    assert first["stopped_by"] == "attempts"
+    assert cache.entries == {}
+
+    sidecar.diagnostics = [1, 8, 10]
+    second = run(runner, value).document["recovery"]
+    assert second["degraded_formulas"] == [1, 8, 10]
+    assert second["stopped_by"] == "complete"
+    assert cache.entries
+
+
+def test_generic_render_failures_keep_the_existing_recovery_cache_policy(store, sidecar):
+    sidecar.refused = {"x_{1}", "x_{8}", "x_{10}"}
+    sidecar.before = lambda count: refusal("! Missing $ inserted.") if count == 1 else None
+    cache = MemoryCache()
+
+    recovery = run(
+        executor(store, cache=cache),
+        request_for(formulas=12, recovery={"policy": "degrade_math", "max_attempts": 2}),
+    ).document["recovery"]
+
+    assert recovery["rejection"] == "render_failed"
+    assert recovery["stopped_by"] == "attempts"
+    assert cache.entries
+
+
+def test_generic_rejection_during_restoration_is_inconclusive_and_not_cached(store, sidecar):
+    sidecar.refused = {"x_{0}"}
+    sidecar.diagnostics = [0]
+    sidecar.diagnostics_complete = False
+    sidecar.before = lambda count: refusal("! Missing $ inserted.") if count == 3 else None
+    cache = MemoryCache()
+    runner = executor(store, cache=cache)
+    value = request_for(formulas=4, recovery={"policy": "degrade_math", "max_attempts": 8})
+
+    first = run(runner, value).document["recovery"]
+    assert first["stopped_by"] == "attempts"
+    assert cache.entries == {}
+
+    sidecar.before = lambda _: None
+    second = run(runner, value).document["recovery"]
+    assert second["stopped_by"] == "complete"
+    assert second["degraded_formulas"] == [0]
+    assert cache.entries
+
+
+def test_generic_restoration_does_not_cache_even_after_a_generic_initial_failure(store, sidecar):
+    sidecar.refused = {"x_{0}"}
+    sidecar.before = lambda count: (
+        refusal("! Missing $ inserted.") if count in (1, 3) else None
+    )
+    cache = MemoryCache()
+    recovery = run(
+        executor(store, cache=cache),
+        request_for(formulas=4, recovery={"policy": "degrade_math", "max_attempts": 3}),
+    ).document["recovery"]
+
+    assert recovery["stopped_by"] == "attempts"
+    assert cache.entries == {}
+
+
+def test_legacy_diagnosis_with_generic_refusal_rechecks_all_candidates():
+    calls = []
+
+    def render(degraded):
+        calls.append(degraded)
+        if len(calls) == 2:
+            raise RenderRejectedError("renderer failed", rejection="render_failed")
+        if 0 not in degraded:
+            raise RenderRejectedError("formula refused", rejection="undefined_command")
+        return b"accepted PDF"
+
+    recovery = MathRecovery(
+        render,
+        total=6,
+        suspects=frozenset(),
+        diagnosed=frozenset({0}),
+        max_attempts=8,
+        renders_left_in_time=lambda: 8,
+    ).run()
+
+    assert recovery.degraded == frozenset({0})
+    assert recovery.stopped_by == "complete"
+    assert not recovery.inconclusive
+
+
+@pytest.mark.parametrize("attempts", [1, 2])
+def test_diagnostics_are_only_requested_when_recovery_has_room(store, sidecar, attempts):
+    sidecar.refused = {"x_{1}"}
+    value = request_for(formulas=3, recovery={"policy": "degrade_math", "max_attempts": attempts})
+
+    run(executor(store), value)
+
+    assert sidecar.diagnostic_requests[0] is (attempts >= 2)
+    assert not any(sidecar.diagnostic_requests[1:])
+
+
+def test_a_majority_hint_is_ignored_when_the_refusals_are_in_its_complement(store, sidecar):
+    sidecar.refused = {"x_{8}", "x_{9}", "x_{10}"}
+    value = request_for(
+        formulas=12,
+        recovery={"policy": "degrade_math", "max_attempts": 2},
+    )
+    for index, block in enumerate(value["document"]["sections"][0]["blocks"]):
+        if index >= 7:
+            block["metadata"] = {"mathml": "<math/>"}
+
+    document = run(executor(store), value).document
+
+    recovery = document["recovery"]
+    assert recovery["attempts"] == 2 == len(sidecar.renders) - 1
+    assert recovery["total_formulas"] == 12
+    assert recovery["degraded_formulas"] == list(range(6, 12))
+    assert recovery["stopped_by"] == "attempts"
+    assert recovery["rejection"] == "undefined_command"
+    artifact = store.get(document["artifact"]["artifact_id"])
+    delivered = json.loads(artifact.removeprefix(MAGIC["pdf_ua"]))
+    assert math_of(delivered) == [f"x_{{{index}}}" for index in range(6)]
+    receipt = json.loads(store.get(document["receipt"]["artifact_id"]))
+    assert receipt["recovery"] == recovery
+    assert len(sidecar.renders) <= 1 + value["authorization"]["recovery"]["max_attempts"]
+
+
+@pytest.mark.parametrize("with_mathml", [False, True], ids=["all-suspects", "no-suspects"])
+def test_crossing_refusals_use_safe_fallback_when_the_budget_ends(store, sidecar, with_mathml):
+    sidecar.refused = {"x_{1}", "x_{8}", "x_{10}"}
+    value = request_for(
+        formulas=12,
+        recovery={"policy": "degrade_math", "max_attempts": 2},
+    )
+    if with_mathml:
+        for block in value["document"]["sections"][0]["blocks"]:
+            block["metadata"] = {"mathml": "<math/>"}
+
+    document = run(executor(store), value).document
+
+    recovery = document["recovery"]
+    assert recovery["attempts"] == 2 == len(sidecar.renders) - 1
+    assert recovery["total_formulas"] == 12
+    assert recovery["degraded_formulas"] == list(range(12))
+    assert recovery["stopped_by"] == "attempts"
+    artifact = store.get(document["artifact"]["artifact_id"])
+    delivered = json.loads(artifact.removeprefix(MAGIC["pdf_ua"]))
+    assert math_of(delivered) == []
+    receipt = json.loads(store.get(document["receipt"]["artifact_id"]))
+    assert receipt["recovery"] == recovery
 
 
 @pytest.mark.parametrize("attempts", [1, 2, 3])
@@ -780,3 +1225,24 @@ def test_the_search_never_starts_without_room():
             max_attempts=8,
             renders_left_in_time=lambda: 0,
         ).run()
+
+
+@pytest.mark.parametrize("rejection", ["undefined_command", "render_failed"])
+def test_a_refused_single_formula_does_not_repeat_the_probe(rejection):
+    calls = []
+
+    def reject(degraded):
+        calls.append(degraded)
+        raise RenderRejectedError("refused", rejection=rejection)
+
+    search = MathRecovery(
+        reject, total=2, suspects=frozenset(), max_attempts=5, renders_left_in_time=lambda: 5
+    )
+    search._accepted = (b"accepted", frozenset({0, 1}))
+    search._refused = {1}
+    search._pending = [[0]]
+    search._refine()
+    assert calls == [frozenset({1})]
+    assert search._refused == ({0, 1} if rejection == "undefined_command" else {1})
+    assert search._inconclusive() is (rejection == "render_failed")
+    assert search._accepted == (b"accepted", frozenset({0, 1}))

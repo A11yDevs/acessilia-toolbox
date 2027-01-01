@@ -167,6 +167,37 @@ jobs:
           trap 'docker rm -f pdf-ua-conformance >/dev/null 2>&1 || true' EXIT
           docker run -d --pull=never --name pdf-ua-conformance -p 127.0.0.1:5007:5007 "${IMAGE_ID}"
           curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://127.0.0.1:5007/health
+          # Exercise the real Pandoc and LuaLaTeX diagnostic route in the built image.
+          python3 - "${OUT}/math.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          formulas = [r"x^2", r"\undefinedcommandone", r"y^2", r"\undefinedcommandtwo"]
+          ast = {
+              "pandoc-api-version": [1, 23, 1],
+              "meta": {},
+              "blocks": [{"t": "Para", "c": [
+                  {"t": "Math", "c": [{"t": "InlineMath"}, formula]} for formula in formulas
+              ]}],
+          }
+          Path(sys.argv[1]).write_text(json.dumps(ast), encoding="utf-8")
+          PY
+          STATUS="$(curl -sS -o "${OUT}/diagnostics.json" -w '%{http_code}' \
+            -F "file=@${OUT}/math.json;type=application/json" -F math_diagnostics=true \
+            -F recovery_seconds_left=1000 -F render_timeout_seconds=400 \
+            -F recovery_attempts=2 \
+            http://127.0.0.1:5007/render)"
+          test "${STATUS}" = 422
+          python3 - "${OUT}/diagnostics.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          response = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          assert response.get("rejection") == "undefined_command", response
+          assert response.get("refused_math_indices") == [1, 3], response
+          PY
           for name in smoke table-smoke; do
             curl -fsS -o "${OUT}/${name}.pdf" \
               -F "file=@docker/pdf-ua-render/${name}.json;type=application/json" \

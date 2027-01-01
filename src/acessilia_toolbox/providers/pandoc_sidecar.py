@@ -107,14 +107,34 @@ class PandocSidecarProvider:
         )
 
     def _render(
-        self, client: httpx.Client, payload: bytes | BinaryIO, filename: str, lang: str
+        self,
+        client: httpx.Client,
+        payload: bytes | BinaryIO,
+        filename: str,
+        lang: str,
+        *,
+        math_diagnostics: bool = False,
+        recovery_seconds_left: float | None = None,
+        render_timeout_seconds: float | None = None,
+        recovery_attempts: int | None = None,
     ) -> bytes:
         label = self.LABEL
+        data = {"lang": lang}
+        if (
+            math_diagnostics
+            and recovery_seconds_left is not None
+            and render_timeout_seconds
+            and recovery_attempts is not None
+        ):
+            data["math_diagnostics"] = "true"
+            data["recovery_seconds_left"] = str(recovery_seconds_left)
+            data["render_timeout_seconds"] = str(render_timeout_seconds)
+            data["recovery_attempts"] = str(recovery_attempts)
         try:
             response = client.post(
                 self.RENDER_PATH,
                 files={"file": (filename, payload, "application/json")},
-                data={"lang": lang},
+                data=data,
             )
             note_answer(response, unavailable_is_final=True)
         except httpx.TimeoutException as exc:
@@ -134,9 +154,18 @@ class PandocSidecarProvider:
             # The sidecar rejected the document itself: a caller error, not an outage.
             # Only 422 says that it understood the document and refused its content.
             rejection = RenderRejectedError if response.status_code == 422 else InvalidInputError
+            details: dict[str, Any] = {"provider": self.descriptor.id}
+            if (
+                response.status_code == 422
+                and math_diagnostics
+                and (indices := _refused_math_indices(response))
+            ):
+                details["refused_math_indices"] = indices
+                details["refused_math_indices_complete"] = _refused_math_indices_complete(response)
+                details["rejection"] = "undefined_command"
             raise rejection(
                 f"{label} renderer rejected the AST: {_detail(response)}",
-                provider=self.descriptor.id,
+                **details,
             )
         if response.status_code == 504:
             raise ProviderTimeoutError(
@@ -224,3 +253,29 @@ def _detail(response: httpx.Response) -> str:
     if isinstance(data, dict) and "detail" in data:
         return str(data["detail"])[:2000]
     return response.text[:500]
+
+
+def _refused_math_indices(response: httpx.Response) -> tuple[int, ...]:
+    """Accept only the sidecar's structured, nonnegative formula positions."""
+    try:
+        data = response.json()
+    except ValueError:
+        return ()
+    if not isinstance(data, dict) or data.get("rejection") != "undefined_command":
+        return ()
+    indices = data.get("refused_math_indices")
+    if not isinstance(indices, list) or not all(type(i) is int and i >= 0 for i in indices):
+        return ()
+    return tuple(sorted(set(indices)))
+
+
+def _refused_math_indices_complete(response: httpx.Response) -> bool | None:
+    """Whether the sidecar parsed all formula markers in its draft compile."""
+    try:
+        data = response.json()
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or data.get("rejection") != "undefined_command":
+        return None
+    complete = data.get("refused_math_indices_complete")
+    return complete if type(complete) is bool else None
