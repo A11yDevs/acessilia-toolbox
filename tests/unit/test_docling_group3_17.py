@@ -48,9 +48,7 @@ def test_picture_child_text_is_preserved_when_picture_traversal_is_enabled() -> 
 
 def test_independent_body_text_is_kept_when_picture_traversal_is_disabled() -> None:
     items = list(
-        picture_document(text_is_independent_body_item=True).iterate_items(
-            traverse_pictures=False
-        )
+        picture_document(text_is_independent_body_item=True).iterate_items(traverse_pictures=False)
     )
 
     assert [(item.label.value, item.text) for item, _ in items] == [
