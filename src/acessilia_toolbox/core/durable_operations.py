@@ -334,6 +334,16 @@ class RetentionPruneResult:
 # ---------------------------------------------------------------------------
 
 
+def _serialize_result(result: Mapping[str, Any] | bytes) -> tuple[bytes, int]:
+    """Canonical UTF-8 JSON payload and byte count; bytes are already serialized."""
+    payload = (
+        result
+        if isinstance(result, bytes)
+        else canonical_json(dict(result), allow_nan=False).encode("utf-8")
+    )
+    return payload, len(payload)
+
+
 def check_durable_store_readiness(config: DurableStoreConfig) -> DurableStoreReadiness:
     """Evaluate readiness of a configured durable store BEFORE opening or acquiring.
 
@@ -1750,9 +1760,9 @@ class DurableOperationStore:
             tx_ms=tx_ms,
         )
 
-    def fits_inline(self, result: Mapping[str, Any]) -> bool:
+    def fits_inline(self, result: Mapping[str, Any] | bytes) -> bool:
         """Whether ``complete_attempt`` would keep ``result`` inline, not refuse its size."""
-        size = len(canonical_json(dict(result), allow_nan=False).encode("utf-8"))
+        _, size = _serialize_result(result)
         return size <= self.config.max_inline_result_bytes
 
     def complete_attempt(
@@ -1762,7 +1772,7 @@ class DurableOperationStore:
         ownership_generation: int,
         worker_id: str,
         outcome: TerminalOperationState,
-        result_inline: Mapping[str, Any] | None = None,
+        result_inline: Mapping[str, Any] | bytes | None = None,
         result_artifact_id: str | None = None,
         output_artifact_ids: Sequence[str] = (),
         error: Mapping[str, Any] | None = None,
@@ -1808,14 +1818,14 @@ class DurableOperationStore:
             protected_outputs.add(canonical_out_artifact)
         serialized_inline: str | None = None
         if outcome == "finished" and result_inline is not None:
-            serialized_inline = canonical_json(dict(result_inline), allow_nan=False)
-            encoded_len = len(serialized_inline.encode("utf-8"))
-            if encoded_len > self.config.max_inline_result_bytes:
+            inline_payload, inline_size = _serialize_result(result_inline)
+            if inline_size > self.config.max_inline_result_bytes:
                 raise InvalidInputError(
-                    f"inline result ({encoded_len} B) exceeds max_inline_result_bytes "
+                    f"inline result ({inline_size} B) exceeds max_inline_result_bytes "
                     f"({self.config.max_inline_result_bytes} B); store large outputs as artifacts",
                     field="result_inline",
                 )
+            serialized_inline = inline_payload.decode("utf-8")
 
         serialized_provenance = canonical_json(dict(provenance or {}), allow_nan=False)
         ts = time.time() if now is None else now
