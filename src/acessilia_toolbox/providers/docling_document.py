@@ -42,8 +42,17 @@ class DoclingServeDocument:
                     picture_refs.add(ref)
                 fallback.append((ref, item))
 
+        rich_cell_roots = {
+            ref
+            for item, collection in items.values()
+            if collection == "tables"
+            for ref in _rich_table_cell_refs(item.get("table") or item.get("data") or item)
+        }
+        rich_cell_items = _referenced_item_subtree(rich_cell_roots, items)
+
         picture_descendants: set[str] = set()
         if not traverse_pictures:
+
             def mark_descendants(ref: str, visited: set[str]) -> None:
                 if ref in visited:
                     return
@@ -67,14 +76,14 @@ class DoclingServeDocument:
         ordered: list[tuple[Any, int]] = []
 
         def visit(ref: str, depth: int) -> None:
-            if ref in seen or ref not in items:
+            if ref in seen or ref in rich_cell_items or ref not in items:
                 return
             seen.add(ref)
             item, collection = items[ref]
             level = item.get("level", depth)
             if not isinstance(level, int):
                 level = depth
-            ordered.append((_ItemProxy(item), level))
+            ordered.append((_ItemProxy(item, items), level))
             if collection == "pictures" and not traverse_pictures:
                 return
             for child in item.get("children") or []:
@@ -113,8 +122,9 @@ class DoclingServeDocument:
 class _ItemProxy:
     """Attribute access over a single docling item."""
 
-    def __init__(self, data: dict[str, Any]) -> None:
+    def __init__(self, data: dict[str, Any], items: dict[str, tuple[dict[str, Any], str]]) -> None:
         self._data = data
+        self._items = items
 
     def __getattr__(self, name: str) -> Any:
         if name == "label":
@@ -132,13 +142,131 @@ class _ItemProxy:
         if name in ("text", "orig", "name", "marker", "enumerated", "content_layer"):
             return self._data.get(name)
         if name == "table":
-            return docling_table(self._data.get("table") or self._data.get("data"))
+            data = self._data.get("table") or self._data.get("data")
+            return docling_table(_resolve_rich_table_cells(data, self._items))
         if name in ("rows", "data", "cells"):
             return self._data.get(name)
         return None
 
     def model_dump(self, **_: Any) -> dict[str, Any]:
         return self._data
+
+
+def _reference_value(value: Any) -> str | None:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        ref = value.get("$ref") or value.get("cref")
+        return ref if isinstance(ref, str) else None
+    return None
+
+
+def _rich_table_cell_refs(data: Any) -> set[str]:
+    if not isinstance(data, dict):
+        return set()
+    cells = data.get("table_cells")
+    if not isinstance(cells, list):
+        grid = data.get("grid")
+        cells = (
+            [cell for row in grid if isinstance(row, list) for cell in row]
+            if isinstance(grid, list)
+            else []
+        )
+    return {
+        ref
+        for cell in cells
+        if isinstance(cell, dict)
+        if (ref := _reference_value(cell.get("ref"))) is not None
+    }
+
+
+def _referenced_item_subtree(
+    roots: set[str], items: dict[str, tuple[dict[str, Any], str]]
+) -> set[str]:
+    refs: set[str] = set()
+    pending = list(roots)
+    while pending:
+        ref = pending.pop()
+        if ref in refs:
+            continue
+        record = items.get(ref)
+        if record is None:
+            continue
+        item, collection = record
+        if collection not in {"groups", "texts"}:
+            continue
+        refs.add(ref)
+        pending.extend(
+            child_ref
+            for child in item.get("children") or []
+            if isinstance(child, dict)
+            if (child_ref := _reference_value(child.get("$ref"))) is not None
+        )
+    return refs
+
+
+def _resolve_rich_table_cells(data: Any, items: dict[str, tuple[dict[str, Any], str]]) -> Any:
+    if not isinstance(data, dict):
+        return data
+    cells = data.get("table_cells")
+    if isinstance(cells, list):
+        resolved = [_resolve_rich_table_cell(cell, items) for cell in cells]
+        return {**data, "table_cells": resolved}
+    grid = data.get("grid")
+    if isinstance(grid, list):
+        return {
+            **data,
+            "grid": [
+                [_resolve_rich_table_cell(cell, items) for cell in row]
+                if isinstance(row, list)
+                else row
+                for row in grid
+            ],
+        }
+    return data
+
+
+def _resolve_rich_table_cell(cell: Any, items: dict[str, tuple[dict[str, Any], str]]) -> Any:
+    if not isinstance(cell, dict):
+        return cell
+    text = cell.get("text")
+    if isinstance(text, str) and text.strip():
+        return cell
+    ref = _reference_value(cell.get("ref"))
+    if ref is None:
+        return cell
+    resolved_text = _referenced_item_text(ref, items)
+    return {**cell, "text": resolved_text} if resolved_text else cell
+
+
+def _referenced_item_text(ref: str, items: dict[str, tuple[dict[str, Any], str]]) -> str | None:
+    pending = [ref]
+    seen: set[str] = set()
+    text_parts: list[str] = []
+    while pending:
+        current = pending.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        record = items.get(current)
+        if record is None:
+            continue
+        item, collection = record
+        if collection not in {"groups", "texts"}:
+            continue
+        value = item.get("text")
+        if not isinstance(value, str) or not value.strip():
+            value = item.get("orig")
+        if isinstance(value, str) and value.strip():
+            text_parts.append(value.strip())
+        children = [
+            child_ref
+            for child in item.get("children") or []
+            if isinstance(child, dict)
+            if (child_ref := _reference_value(child.get("$ref"))) is not None
+        ]
+        pending.extend(reversed(children))
+    return " ".join(text_parts) or None
 
 
 class _LabelProxy:
