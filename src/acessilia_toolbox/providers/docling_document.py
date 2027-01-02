@@ -85,6 +85,11 @@ class DoclingServeDocument:
                 level = depth
             ordered.append((_ItemProxy(item, items, collection), level))
             if collection == "pictures" and not traverse_pictures:
+                for child in item.get("children") or []:
+                    child_ref = child.get("$ref", "")
+                    child_record = items.get(child_ref)
+                    if child_record is not None and _is_caption(child_record[0]):
+                        visit(child_ref, depth + 1)
                 return
             for child in item.get("children") or []:
                 visit(child.get("$ref", ""), depth + 1)
@@ -170,6 +175,13 @@ def _reference_value(value: Any) -> str | None:
         ref = _CrefProxy(value).cref
         return ref if isinstance(ref, str) else None
     return None
+
+
+def _is_caption(item: dict[str, Any]) -> bool:
+    label = item.get("label")
+    if isinstance(label, dict):
+        label = label.get("value")
+    return isinstance(label, str) and label.strip().lower() == "caption"
 
 
 def _rich_table_cell_refs(data: Any) -> set[str]:

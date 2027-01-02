@@ -61,3 +61,43 @@ def test_builder_does_not_emit_figure_ocr_as_body_text() -> None:
     elements = _build_elements(picture_document(), enable_callouts=False)
 
     assert [(element.type, element.text) for element in elements] == [("picture", None)]
+
+
+def test_caption_is_preserved_while_figure_ocr_is_omitted() -> None:
+    document = DoclingServeDocument(
+        {
+            "body": {"children": [{"$ref": "#/pictures/0"}]},
+            "pictures": [
+                {
+                    "self_ref": "#/pictures/0",
+                    "label": "picture",
+                    "children": [
+                        {"$ref": "#/texts/0"},
+                        {"$ref": "#/texts/1"},
+                    ],
+                }
+            ],
+            "texts": [
+                {
+                    "self_ref": "#/texts/0",
+                    "label": "text",
+                    "text": "OCR inside the figure",
+                    "parent": {"$ref": "#/pictures/0"},
+                },
+                {
+                    "self_ref": "#/texts/1",
+                    "label": "caption",
+                    "text": "Figure caption",
+                    "parent": {"$ref": "#/pictures/0"},
+                },
+            ],
+        }
+    )
+
+    elements = _build_elements(document, enable_callouts=False)
+
+    assert [(element.type, element.text) for element in elements] == [
+        ("picture", None),
+        ("caption", "Figure caption"),
+    ]
+    assert elements[1].parent_id == elements[0].id
