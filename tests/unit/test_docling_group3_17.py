@@ -106,7 +106,7 @@ def test_caption_is_preserved_while_figure_ocr_is_omitted() -> None:
 def test_picture_caption_reference_sets_parent_when_caption_is_not_a_child() -> None:
     document = DoclingServeDocument(
         {
-            "body": {"children": [{"$ref": "#/pictures/0"}]},
+            "body": {"children": [{"$ref": "#/pictures/0"}, {"$ref": "#/texts/2"}]},
             "pictures": [
                 {
                     "self_ref": "#/pictures/0",
@@ -127,6 +127,11 @@ def test_picture_caption_reference_sets_parent_when_caption_is_not_a_child() -> 
                     "label": "text",
                     "text": "OCR inside the figure",
                 },
+                {
+                    "self_ref": "#/texts/2",
+                    "label": "paragraph",
+                    "text": "Paragraph after figure",
+                },
             ],
         }
     )
@@ -136,8 +141,52 @@ def test_picture_caption_reference_sets_parent_when_caption_is_not_a_child() -> 
     assert [(element.type, element.text) for element in elements] == [
         ("picture", None),
         ("caption", "Referenced figure caption"),
+        ("paragraph", "Paragraph after figure"),
     ]
     assert elements[1].parent_id == elements[0].id
+
+
+def test_caption_in_body_keeps_body_order_and_figure_parent() -> None:
+    document = DoclingServeDocument(
+        {
+            "body": {
+                "children": [
+                    {"$ref": "#/pictures/0"},
+                    {"$ref": "#/texts/1"},
+                    {"$ref": "#/texts/0"},
+                ]
+            },
+            "pictures": [
+                {
+                    "self_ref": "#/pictures/0",
+                    "label": "picture",
+                    "captions": [{"$ref": "#/texts/0"}],
+                }
+            ],
+            "texts": [
+                {
+                    "self_ref": "#/texts/0",
+                    "label": "text",
+                    "text": "Body-ordered figure caption",
+                    "parent": {"$ref": "#/body"},
+                },
+                {
+                    "self_ref": "#/texts/1",
+                    "label": "paragraph",
+                    "text": "Paragraph before caption",
+                },
+            ],
+        }
+    )
+
+    elements = _build_elements(document, enable_callouts=False)
+
+    assert [(element.type, element.text) for element in elements] == [
+        ("picture", None),
+        ("paragraph", "Paragraph before caption"),
+        ("caption", "Body-ordered figure caption"),
+    ]
+    assert elements[2].parent_id == elements[0].id
 
 
 def test_picture_caption_reference_overrides_text_label_when_also_a_child() -> None:

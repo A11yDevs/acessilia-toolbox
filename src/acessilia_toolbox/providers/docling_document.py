@@ -56,6 +56,29 @@ class DoclingServeDocument:
             for caption in item.get("captions") or []
             if (caption_ref := _reference_value(caption)) is not None
         }
+        body_children = (self._payload.get("body") or {}).get("children") or []
+        body_refs: set[str] = set()
+        pending_body_refs = [
+            ref
+            for child in body_children
+            if isinstance(child, dict)
+            if (ref := _reference_value(child.get("$ref"))) is not None
+        ]
+        while pending_body_refs:
+            ref = pending_body_refs.pop()
+            if ref in body_refs:
+                continue
+            body_refs.add(ref)
+            record = items.get(ref)
+            if record is None:
+                continue
+            item, _collection = record
+            pending_body_refs.extend(
+                child_ref
+                for child in item.get("children") or []
+                if isinstance(child, dict)
+                if (child_ref := _reference_value(child.get("$ref"))) is not None
+            )
 
         picture_descendants: set[str] = set()
         if not traverse_pictures:
@@ -99,11 +122,18 @@ class DoclingServeDocument:
                         child_ref in caption_parents or _is_caption(child_record[0])
                     ):
                         visit(child_ref, depth + 1)
+            else:
+                for child in item.get("children") or []:
+                    visit(child.get("$ref", ""), depth + 1)
+            if collection == "pictures":
+                for caption in item.get("captions") or []:
+                    caption_ref = _reference_value(caption)
+                    if caption_ref is not None and caption_ref not in body_refs:
+                        visit(caption_ref, depth + 1)
+            if collection == "pictures" and not traverse_pictures:
                 return
-            for child in item.get("children") or []:
-                visit(child.get("$ref", ""), depth + 1)
 
-        for child in (self._payload.get("body") or {}).get("children") or []:
+        for child in body_children:
             visit(child.get("$ref", ""), 1)
         for ref, _item in fallback:
             if ref in picture_descendants and ref not in seen:
