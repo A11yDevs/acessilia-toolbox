@@ -154,7 +154,7 @@ def _stub_provenance() -> ExecutionProvenance:
     )
 
 
-def _result_of_envelope_size(size: int) -> CapabilityResult:
+def _result_of_envelope_size(size: int, *, marker: str = "") -> CapabilityResult:
     provenance = _stub_provenance()
 
     def response_for(document: dict[str, str]) -> ExecutionResponse:
@@ -173,7 +173,9 @@ def _result_of_envelope_size(size: int) -> CapabilityResult:
         ).encode("utf-8")
     )
     assert size > overhead
-    document = {"text": "x" * (size - overhead)}
+    fill = size - overhead
+    assert len(marker) <= fill
+    document = {"text": marker + "x" * (fill - len(marker))}
     envelope = response_for(document)
     encoded = canonical_json(envelope.model_dump(mode="json"), allow_nan=False).encode("utf-8")
     assert len(encoded) == size
@@ -263,6 +265,124 @@ def test_synchronous_result_serialization_and_size_check_run_off_event_loop(
     asyncio.run(run())
     assert [name for name, _ in calls] == ["serialize", "fits_inline"]
     assert all(thread_id != event_loop_threads[0] for _, thread_id in calls)
+
+
+def test_envelope_is_serialized_once_and_reused_on_both_retention_paths(
+    client, monkeypatch, tmp_path
+) -> None:
+    from acessilia_toolbox.api import durable_results, durable_wiring
+    from acessilia_toolbox.core import durable_operations as durable_operations_module
+
+    store = client.app.state.test_durable_store
+    monkeypatch.setattr(
+        client.app.state.executor,
+        "_store",
+        FilesystemArtifactStore(tmp_path / "artifacts"),
+    )
+    limit = store.config.max_inline_result_bytes
+    inline_marker = "INLINE-REUSE-MARKER"
+    reference_marker = "REFERENCE-REUSE-MARKER"
+    results = {
+        "op-reuse-inline": _result_of_envelope_size(1_024, marker=inline_marker),
+        "op-reuse-reference": _result_of_envelope_size(
+            limit + 1, marker=reference_marker
+        ),
+    }
+
+    def execute(*args, **kwargs):
+        return results[kwargs["operation"].operation_id]
+
+    monkeypatch.setattr(client.app.state.executor, "execute", execute)
+
+    envelope_serializations: list[object] = []
+    original_results_canonical = durable_results.canonical_json
+
+    def recording_results_canonical(value, *, allow_nan=True):
+        envelope_serializations.append(value)
+        return original_results_canonical(value, allow_nan=allow_nan)
+
+    monkeypatch.setattr(durable_results, "canonical_json", recording_results_canonical)
+
+    inline_canonicalizations: list[object] = []
+    original_operations_canonical = durable_operations_module.canonical_json
+
+    def recording_operations_canonical(value, *, allow_nan=True):
+        inline_canonicalizations.append(value)
+        return original_operations_canonical(value, allow_nan=allow_nan)
+
+    monkeypatch.setattr(
+        durable_operations_module, "canonical_json", recording_operations_canonical
+    )
+
+    original_serialize_response = durable_wiring.serialize_response
+    serialized_payloads: list[bytes] = []
+
+    def recording_serialize_response(response):
+        payload = original_serialize_response(response)
+        serialized_payloads.append(payload)
+        return payload
+
+    monkeypatch.setattr(
+        durable_wiring, "serialize_response", recording_serialize_response
+    )
+
+    original_fits_inline = store.fits_inline
+    fits_inline_payloads: list[bytes] = []
+
+    def recording_fits_inline(payload):
+        fits_inline_payloads.append(payload)
+        return original_fits_inline(payload)
+
+    monkeypatch.setattr(store, "fits_inline", recording_fits_inline)
+
+    original_complete_attempt = store.complete_attempt
+    completed_inline: list[object] = []
+
+    def recording_complete_attempt(*args, **kwargs):
+        completed_inline.append(kwargs.get("result_inline"))
+        return original_complete_attempt(*args, **kwargs)
+
+    monkeypatch.setattr(store, "complete_attempt", recording_complete_attempt)
+
+    original_retain_response = durable_wiring.retain_response
+    retained_payloads: list[bytes | None] = []
+
+    def recording_retain_response(runner, response, operation=None, *, payload=None):
+        retained_payloads.append(payload)
+        return original_retain_response(runner, response, operation, payload=payload)
+
+    monkeypatch.setattr(durable_wiring, "retain_response", recording_retain_response)
+    task_id = HEADERS["X-Acessilia-Task-Id"]
+
+    inline_response = invoke(client, headers={"X-Acessilia-Operation-Id": "op-reuse-inline"})
+    assert inline_response.status_code == 200, inline_response.text
+    assert len(serialized_payloads) == 1
+    assert len(envelope_serializations) == 1
+    assert fits_inline_payloads == serialized_payloads
+    assert completed_inline == serialized_payloads
+    assert retained_payloads == []
+    assert all(
+        inline_marker not in repr(value) for value in inline_canonicalizations
+    )
+    inline_result = store.get_result("op-reuse-inline", task_id=task_id)
+    assert inline_result.result_inline is not None
+    assert inline_result.result_artifact_id is None
+
+    reference_response = invoke(
+        client, headers={"X-Acessilia-Operation-Id": "op-reuse-reference"}
+    )
+    assert reference_response.status_code == 200, reference_response.text
+    assert len(serialized_payloads) == 2
+    assert len(envelope_serializations) == 2
+    assert fits_inline_payloads == serialized_payloads
+    assert completed_inline == [serialized_payloads[0], None]
+    assert retained_payloads == [serialized_payloads[1]]
+    assert all(
+        reference_marker not in repr(value) for value in inline_canonicalizations
+    )
+    reference_result = store.get_result("op-reuse-reference", task_id=task_id)
+    assert reference_result.result_inline is None
+    assert reference_result.result_artifact_id is not None
 
 
 def test_synchronous_result_over_64_mib_is_refused_and_frees_its_slot(
