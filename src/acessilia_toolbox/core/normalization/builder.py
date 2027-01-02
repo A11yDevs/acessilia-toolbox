@@ -395,7 +395,7 @@ def _item_label(item: Any) -> str:
 
 def _fallback_type(item: Any, raw_label: str) -> str:
     class_name = item.__class__.__name__.lower()
-    if "group" in class_name or raw_label in {
+    group_labels = {
         "list",
         "ordered_list",
         "chapter",
@@ -403,13 +403,25 @@ def _fallback_type(item: Any, raw_label: str) -> str:
         "sheet",
         "body",
         "unspecified",
-    }:
+    }
+    name = getattr(item, "name", None)
+    name_label = (
+        re.sub(r"[^a-z0-9]+", "_", name.strip().lower()).strip("_")
+        if isinstance(name, str)
+        else ""
+    )
+    if "group" in class_name or raw_label in group_labels or name_label in group_labels:
         return "group"
     return "unknown"
 
 
 def _item_text(item: Any, element_type: str) -> str | None:
-    for attribute in ("text", "orig", "name"):
+    # Docling groups use `name` for structural labels such as "list" and
+    # "section". Those names identify the group kind; they are not document
+    # content. Keep the fallback for renderable item types that expose content
+    # through `name`.
+    attributes = ("text", "orig") if element_type == "group" else ("text", "orig", "name")
+    for attribute in attributes:
         value = getattr(item, attribute, None)
         if isinstance(value, str) and value.strip():
             if element_type == "code":
