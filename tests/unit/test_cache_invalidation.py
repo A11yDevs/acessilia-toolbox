@@ -114,7 +114,7 @@ def test_old_normalizer_cache_is_bypassed_and_new_results_remain_reusable(monkey
 
     old_versions = {
         **normalization_versions(),
-        "toolbox.normalization": "callouts-top-left-v1",
+        "toolbox.normalization": "structural-document-v2",
     }
 
     def run():
@@ -136,7 +136,7 @@ def test_old_normalizer_cache_is_bypassed_and_new_results_remain_reusable(monkey
     assert not fresh.provenance.cache_hit
     assert fresh.provenance.cache_key != old.provenance.cache_key
     assert fresh.document["elements"][0]["metadata"].get("callout_id") is None
-    assert fresh.provenance.model_versions["toolbox.normalization"] == "structural-document-v2"
+    assert fresh.provenance.model_versions["toolbox.normalization"] == "structural-document-v3"
     assert run().provenance.cache_hit
     assert old.provenance.cache_key in cache.data  # no global cache flush
 

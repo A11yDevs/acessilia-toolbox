@@ -56,6 +56,7 @@ class DoclingServeDocument:
             for caption in item.get("captions") or []
             if (caption_ref := _reference_value(caption)) is not None
         }
+        picture_content_parents: dict[str, str] = {}
         body_children = (self._payload.get("body") or {}).get("children") or []
         body_refs: set[str] = set()
         pending_body_refs = [
@@ -114,13 +115,23 @@ class DoclingServeDocument:
             if not isinstance(level, int):
                 level = depth
             ordered.append(
-                (_ItemProxy(item, items, collection, ref, caption_parents.get(ref)), level)
+                (
+                    _ItemProxy(
+                        item,
+                        items,
+                        collection,
+                        ref,
+                        caption_parents.get(ref),
+                        picture_content_parents.get(ref),
+                    ),
+                    level,
+                )
             )
             if collection == "pictures" and not traverse_pictures:
                 visited_groups: set[str] = set()
                 for child in item.get("children") or []:
                     child_ref = child.get("$ref", "")
-                    visit_picture_caption(child_ref, depth + 1, visited_groups, ref)
+                    visit_picture_child(child_ref, depth + 1, visited_groups, ref)
             else:
                 for child in item.get("children") or []:
                     visit(child.get("$ref", ""), depth + 1)
@@ -132,7 +143,7 @@ class DoclingServeDocument:
             if collection == "pictures" and not traverse_pictures:
                 return
 
-        def visit_picture_caption(
+        def visit_picture_child(
             ref: str, depth: int, visited_groups: set[str], picture_ref: str
         ) -> None:
             if ref in seen or ref in rich_cell_items:
@@ -145,11 +156,19 @@ class DoclingServeDocument:
                 caption_parents.setdefault(ref, picture_ref)
                 visit(ref, depth)
                 return
-            if collection != "groups" or ref in visited_groups:
+            if collection == "groups":
+                if ref in visited_groups:
+                    return
+                visited_groups.add(ref)
+                for child in item.get("children") or []:
+                    visit_picture_child(
+                        child.get("$ref", ""), depth + 1, visited_groups, picture_ref
+                    )
                 return
-            visited_groups.add(ref)
-            for child in item.get("children") or []:
-                visit_picture_caption(child.get("$ref", ""), depth + 1, visited_groups, picture_ref)
+            if collection == "texts" and not _is_structured_picture_text(item):
+                return
+            picture_content_parents.setdefault(ref, picture_ref)
+            visit(ref, depth)
 
         for child in body_children:
             visit(child.get("$ref", ""), 1)
@@ -196,12 +215,14 @@ class _ItemProxy:
         source_collection: str,
         item_ref: str,
         caption_parent_ref: str | None = None,
+        parent_override_ref: str | None = None,
     ) -> None:
         self._data = data
         self._items = items
         self._source_collection = source_collection
         self._item_ref = item_ref
         self._caption_parent_ref = caption_parent_ref
+        self._parent_override_ref = parent_override_ref
 
     def __getattr__(self, name: str) -> Any:
         if name == "label":
@@ -213,6 +234,8 @@ class _ItemProxy:
         if name == "parent":
             if self._caption_parent_ref is not None:
                 return _CrefProxy({"$ref": self._caption_parent_ref})
+            if self._parent_override_ref is not None:
+                return _CrefProxy({"$ref": self._parent_override_ref})
             parent = self._data.get("parent")
             return _CrefProxy(parent) if parent else None
         if name == "self_ref":
@@ -249,6 +272,13 @@ def _is_caption(item: dict[str, Any]) -> bool:
     if isinstance(label, dict):
         label = label.get("value")
     return isinstance(label, str) and label.strip().lower() == "caption"
+
+
+def _is_structured_picture_text(item: dict[str, Any]) -> bool:
+    label = item.get("label")
+    if isinstance(label, dict):
+        label = label.get("value")
+    return isinstance(label, str) and label.strip().lower() in {"code", "equation", "formula"}
 
 
 def _rich_table_cell_refs(data: Any) -> set[str]:

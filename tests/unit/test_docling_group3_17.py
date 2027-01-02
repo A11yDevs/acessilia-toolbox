@@ -263,6 +263,82 @@ def test_nested_picture_caption_is_preserved_without_emitting_other_ocr() -> Non
     assert elements[1].parent_id == elements[0].id
 
 
+def test_structured_picture_children_are_preserved_without_emitting_ocr() -> None:
+    document = DoclingServeDocument(
+        {
+            "body": {"children": [{"$ref": "#/pictures/0"}]},
+            "pictures": [
+                {
+                    "self_ref": "#/pictures/0",
+                    "label": "picture",
+                    "children": [
+                        {"$ref": "#/texts/0"},
+                        {"$ref": "#/tables/0"},
+                        {"$ref": "#/groups/0"},
+                    ],
+                }
+            ],
+            "tables": [
+                {
+                    "self_ref": "#/tables/0",
+                    "label": "table",
+                    "parent": {"$ref": "#/pictures/0"},
+                    "data": {
+                        "num_rows": 1,
+                        "num_cols": 1,
+                        "table_cells": [
+                            {
+                                "text": "Chart data",
+                                "start_row_offset_idx": 0,
+                                "end_row_offset_idx": 1,
+                                "start_col_offset_idx": 0,
+                                "end_col_offset_idx": 1,
+                            }
+                        ],
+                    },
+                }
+            ],
+            "groups": [
+                {
+                    "self_ref": "#/groups/0",
+                    "label": "list",
+                    "children": [{"$ref": "#/texts/1"}, {"$ref": "#/texts/2"}],
+                }
+            ],
+            "texts": [
+                {
+                    "self_ref": "#/texts/0",
+                    "label": "text",
+                    "text": "OCR inside the figure",
+                    "parent": {"$ref": "#/pictures/0"},
+                },
+                {
+                    "self_ref": "#/texts/1",
+                    "label": "code",
+                    "text": "chart.render()",
+                    "parent": {"$ref": "#/groups/0"},
+                },
+                {
+                    "self_ref": "#/texts/2",
+                    "label": "text",
+                    "text": "More OCR inside the figure",
+                    "parent": {"$ref": "#/groups/0"},
+                },
+            ],
+        }
+    )
+
+    elements = _build_elements(document, enable_callouts=False)
+
+    assert [(element.type, element.text) for element in elements] == [
+        ("picture", None),
+        ("table", None),
+        ("code", "chart.render()"),
+    ]
+    assert elements[1].parent_id == elements[0].id
+    assert elements[2].parent_id == elements[0].id
+
+
 def test_picture_caption_reference_overrides_text_label_when_also_a_child() -> None:
     document = DoclingServeDocument(
         {
