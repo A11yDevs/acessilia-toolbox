@@ -197,7 +197,6 @@ def test_nested_picture_caption_is_preserved_without_emitting_other_ocr() -> Non
                 {
                     "self_ref": "#/pictures/0",
                     "label": "picture",
-                    "captions": [{"$ref": "#/texts/0"}],
                     "children": [{"$ref": "#/groups/0"}],
                 }
             ],

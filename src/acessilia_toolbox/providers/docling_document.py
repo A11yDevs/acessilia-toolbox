@@ -118,7 +118,7 @@ class DoclingServeDocument:
                 visited_groups: set[str] = set()
                 for child in item.get("children") or []:
                     child_ref = child.get("$ref", "")
-                    visit_picture_caption(child_ref, depth + 1, visited_groups)
+                    visit_picture_caption(child_ref, depth + 1, visited_groups, ref)
             else:
                 for child in item.get("children") or []:
                     visit(child.get("$ref", ""), depth + 1)
@@ -130,7 +130,9 @@ class DoclingServeDocument:
             if collection == "pictures" and not traverse_pictures:
                 return
 
-        def visit_picture_caption(ref: str, depth: int, visited_groups: set[str]) -> None:
+        def visit_picture_caption(
+            ref: str, depth: int, visited_groups: set[str], picture_ref: str
+        ) -> None:
             if ref in seen or ref in rich_cell_items:
                 return
             record = items.get(ref)
@@ -138,13 +140,14 @@ class DoclingServeDocument:
                 return
             item, collection = record
             if ref in caption_parents or _is_caption(item):
+                caption_parents.setdefault(ref, picture_ref)
                 visit(ref, depth)
                 return
             if collection != "groups" or ref in visited_groups:
                 return
             visited_groups.add(ref)
             for child in item.get("children") or []:
-                visit_picture_caption(child.get("$ref", ""), depth + 1, visited_groups)
+                visit_picture_caption(child.get("$ref", ""), depth + 1, visited_groups, picture_ref)
 
         for child in body_children:
             visit(child.get("$ref", ""), 1)
