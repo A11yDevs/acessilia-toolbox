@@ -112,15 +112,20 @@ def test_old_normalizer_cache_is_bypassed_and_new_results_remain_reusable(monkey
     )
     executor._cache = cache = DictCache()
 
+    old_versions = {
+        **normalization_versions(),
+        "toolbox.normalization": "callouts-top-left-v1",
+    }
+
     def run():
         return executor.execute(
             "document.structure.extract", b"%PDF-test",
             filename="sample.pdf", media_type="application/pdf",
         )
 
-    # Seed the exact pre-policy key, including a recognizably obsolete result.
+    # Seed the previous normalizer identity with a recognizably obsolete result.
     with monkeypatch.context() as legacy:
-        legacy.setattr(execution_input, "normalization_versions", lambda: {})
+        legacy.setattr(execution_input, "normalization_versions", lambda: old_versions)
         old = run()
         cache.data[old.provenance.cache_key]["document"]["elements"][0]["metadata"] = {
             "callout_id": "legacy-wrong-group",
@@ -131,7 +136,7 @@ def test_old_normalizer_cache_is_bypassed_and_new_results_remain_reusable(monkey
     assert not fresh.provenance.cache_hit
     assert fresh.provenance.cache_key != old.provenance.cache_key
     assert fresh.document["elements"][0]["metadata"].get("callout_id") is None
-    assert fresh.provenance.model_versions["toolbox.normalization"] == "callouts-top-left-v1"
+    assert fresh.provenance.model_versions["toolbox.normalization"] == "structural-document-v2"
     assert run().provenance.cache_hit
     assert old.provenance.cache_key in cache.data  # no global cache flush
 

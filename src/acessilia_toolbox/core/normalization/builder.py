@@ -101,7 +101,7 @@ CALLOUT_OPTIONS = CalloutGroupingOptions(
     max_title_length=95,
     min_uppercase_ratio=0.55,
 )
-NORMALIZATION_VERSION = "callouts-top-left-v1"
+NORMALIZATION_VERSION = "structural-document-v2"
 
 
 @cache
