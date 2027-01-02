@@ -49,6 +49,13 @@ class DoclingServeDocument:
             for ref in _rich_table_cell_refs(item.get("table") or item.get("data") or item)
         }
         rich_cell_items = _referenced_item_subtree(rich_cell_roots, items)
+        caption_parents = {
+            caption_ref: picture_ref
+            for picture_ref, (item, collection) in items.items()
+            if collection == "pictures"
+            for caption in item.get("captions") or []
+            if (caption_ref := _reference_value(caption)) is not None
+        }
 
         picture_descendants: set[str] = set()
         if not traverse_pictures:
@@ -83,7 +90,7 @@ class DoclingServeDocument:
             level = item.get("level", depth)
             if not isinstance(level, int):
                 level = depth
-            ordered.append((_ItemProxy(item, items, collection), level))
+            ordered.append((_ItemProxy(item, items, collection, caption_parents.get(ref)), level))
             if collection == "pictures" and not traverse_pictures:
                 for child in item.get("children") or []:
                     child_ref = child.get("$ref", "")
@@ -135,10 +142,12 @@ class _ItemProxy:
         data: dict[str, Any],
         items: dict[str, tuple[dict[str, Any], str]],
         source_collection: str,
+        caption_parent_ref: str | None = None,
     ) -> None:
         self._data = data
         self._items = items
         self._source_collection = source_collection
+        self._caption_parent_ref = caption_parent_ref
 
     def __getattr__(self, name: str) -> Any:
         if name == "label":
@@ -146,6 +155,8 @@ class _ItemProxy:
         if name == "prov":
             return [_ProvProxy(entry) for entry in (self._data.get("prov") or [])]
         if name == "parent":
+            if self._caption_parent_ref is not None:
+                return _CrefProxy({"$ref": self._caption_parent_ref})
             parent = self._data.get("parent")
             return _CrefProxy(parent) if parent else None
         if name == "self_ref":
