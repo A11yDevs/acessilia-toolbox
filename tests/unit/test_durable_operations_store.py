@@ -1064,6 +1064,63 @@ def test_retained_result_bytes_counts_utf8_bytes(tmp_path: Path) -> None:
         store.close()
 
 
+def test_inline_size_boundary_is_shared_by_fits_inline_and_complete_attempt(
+    tmp_path: Path,
+) -> None:
+    """AR-02: exactly the inline cap stays inline; one more byte is refused inline."""
+    limit = 64 * 1024
+    store = _make_store(tmp_path, max_inline_result_bytes=limit)
+    try:
+        overhead = len(canonical_json({"text": ""}, allow_nan=False).encode("utf-8"))
+        at_limit = {"text": "x" * (limit - overhead)}
+        over_limit = {"text": "x" * (limit + 1 - overhead)}
+        assert len(canonical_json(at_limit, allow_nan=False).encode("utf-8")) == limit
+        assert len(canonical_json(over_limit, allow_nan=False).encode("utf-8")) == limit + 1
+        assert store.fits_inline(at_limit) is True
+        assert store.fits_inline(over_limit) is False
+
+        t0 = 1_700_930_000.0
+        store.admit(operation_id="op-inline-at", task_id="t1", now=t0, **_cmd(20))
+        at = store.acquire_next(worker_id="w-at", now=t0 + 1.0)
+        assert at is not None
+        inline = store.complete_attempt(
+            operation_id=at.operation_id,
+            ownership_generation=at.ownership_generation,
+            worker_id="w-at",
+            outcome="finished",
+            result_inline=at_limit,
+            now=t0 + 2.0,
+        )
+        assert inline.result_inline == at_limit
+
+        store.admit(operation_id="op-inline-over", task_id="t1", now=t0, **_cmd(21))
+        over = store.acquire_next(worker_id="w-over", now=t0 + 1.0)
+        assert over is not None
+        with pytest.raises(InvalidInputError) as exc_info:
+            store.complete_attempt(
+                operation_id=over.operation_id,
+                ownership_generation=over.ownership_generation,
+                worker_id="w-over",
+                outcome="finished",
+                result_inline=over_limit,
+                now=t0 + 2.0,
+            )
+        assert exc_info.value.details["field"] == "result_inline"
+        assert store.get_operation("op-inline-over", task_id="t1").state == "running"
+        by_reference = store.complete_attempt(
+            operation_id=over.operation_id,
+            ownership_generation=over.ownership_generation,
+            worker_id="w-over",
+            outcome="finished",
+            result_artifact_id=f"sha256:{77:064x}",
+            now=t0 + 3.0,
+        )
+        assert by_reference.result_inline is None
+        assert by_reference.result_artifact_id == f"sha256:{77:064x}"
+    finally:
+        store.close()
+
+
 def test_retention_storage_counts_distinct_artifacts_and_references(tmp_path: Path) -> None:
     """RV-03: input/output roles of one artifact are one artifact; artifact bytes are not inline."""
     store = _make_store(tmp_path, result_ttl_s=60.0, marker_ttl_s=300.0)

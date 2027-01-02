@@ -36,16 +36,25 @@ def verified_artifact(
         yield stream, ref
 
 
+def serialize_response(response: ExecutionResponse) -> bytes:
+    """Serialize the response envelope once, as canonical UTF-8 JSON."""
+    return canonical_json(response.model_dump(mode="json"), allow_nan=False).encode("utf-8")
+
+
 def retain_response(
     runner: CapabilityExecutor, response: ExecutionResponse,
     operation: CancellableOperation | None = None,
+    *,
+    payload: bytes | None = None,
 ) -> tuple[str, list[str]]:
     """Persist and read back the whole envelope before its terminal decision.
 
     Artifact collection must consult the operational store's protected IDs. No
     inline fallback is permitted here, even for inline-capable provider output.
+    ``payload`` may carry the envelope already serialized once by the caller.
     """
-    payload = canonical_json(response.model_dump(mode="json"), allow_nan=False).encode("utf-8")
+    if payload is None:
+        payload = serialize_response(response)
     if len(payload) > MAX_RESULT_BYTES:
         raise ProviderExecutionError("durable result exceeds the retained envelope limit")
     outputs: list[str] = []

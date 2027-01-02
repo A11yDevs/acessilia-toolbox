@@ -16,6 +16,7 @@ import asyncio
 import threading
 import time
 from dataclasses import replace
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -29,11 +30,15 @@ from tests.fixtures.durable_rest import (
     build_app,
 )
 from tests.fixtures.durable_rest import client as client
-from tests.fixtures.execution import StubProvider
+from tests.fixtures.execution import CAPABILITY, StubProvider
 
 from acessilia_toolbox.api.durable_wiring import AUTHORITY_ID_EXPECTED_HEADER, AUTHORITY_ID_HEADER
+from acessilia_toolbox.api.schemas import ExecutionResponse
 from acessilia_toolbox.core.artifact import ArtifactRef
 from acessilia_toolbox.core.errors import OperationNotFoundError, ProviderUnavailableError
+from acessilia_toolbox.core.fingerprint import canonical_json
+from acessilia_toolbox.core.provenance import ExecutionProvenance
+from acessilia_toolbox.core.result_builder import CapabilityResult
 from acessilia_toolbox.providers.storage import FilesystemArtifactStore
 
 
@@ -133,6 +138,281 @@ def test_a_large_result_that_cannot_be_kept_fails_and_frees_its_slot(
     )
     assert record.state == "failed"
     assert record.physical_execution == "drained"
+
+
+def _stub_provenance() -> ExecutionProvenance:
+    stamp = datetime(2026, 9, 6, tzinfo=UTC)
+    return ExecutionProvenance(
+        capability=CAPABILITY,
+        capability_version=1,
+        provider="stub",
+        provider_version="1.0.0",
+        parameters_hash="sha256:" + "0" * 64,
+        started_at=stamp,
+        completed_at=stamp,
+        duration_ms=7,
+    )
+
+
+def _result_of_envelope_size(size: int, *, marker: str = "") -> CapabilityResult:
+    provenance = _stub_provenance()
+
+    def response_for(document: dict[str, str]) -> ExecutionResponse:
+        return ExecutionResponse(
+            status="succeeded",
+            capability=CAPABILITY,
+            provider="stub",
+            artifacts=[],
+            document=document,
+            provenance=provenance,
+        )
+
+    overhead = len(
+        canonical_json(
+            response_for({"text": ""}).model_dump(mode="json"), allow_nan=False
+        ).encode("utf-8")
+    )
+    assert size > overhead
+    fill = size - overhead
+    assert len(marker) <= fill
+    document = {"text": marker + "x" * (fill - len(marker))}
+    envelope = response_for(document)
+    encoded = canonical_json(envelope.model_dump(mode="json"), allow_nan=False).encode("utf-8")
+    assert len(encoded) == size
+    return CapabilityResult(
+        status="succeeded",
+        capability=CAPABILITY,
+        provider="stub",
+        artifacts=[],
+        document=document,
+        provenance=provenance,
+    )
+
+
+def test_exact_inline_boundary_stays_inline_and_one_byte_more_is_by_reference(
+    client, monkeypatch, tmp_path
+) -> None:
+    store = client.app.state.test_durable_store
+    monkeypatch.setattr(
+        client.app.state.executor,
+        "_store",
+        FilesystemArtifactStore(tmp_path / "artifacts"),
+    )
+    limit = store.config.max_inline_result_bytes
+    results = {
+        "op-inline-exact": _result_of_envelope_size(limit),
+        "op-inline-over": _result_of_envelope_size(limit + 1),
+    }
+
+    def execute(*args, **kwargs):
+        return results[kwargs["operation"].operation_id]
+
+    monkeypatch.setattr(client.app.state.executor, "execute", execute)
+    task_id = HEADERS["X-Acessilia-Task-Id"]
+
+    exact = invoke(client, headers={"X-Acessilia-Operation-Id": "op-inline-exact"})
+    assert exact.status_code == 200, exact.text
+    exact_result = store.get_result("op-inline-exact", task_id=task_id)
+    assert exact_result.result_inline is not None
+    assert exact_result.result_artifact_id is None
+    assert len(
+        canonical_json(exact_result.result_inline, allow_nan=False).encode("utf-8")
+    ) == limit
+
+    over = invoke(client, headers={"X-Acessilia-Operation-Id": "op-inline-over"})
+    assert over.status_code == 200, over.text
+    over_result = store.get_result("op-inline-over", task_id=task_id)
+    assert over_result.result_inline is None
+    assert over_result.result_artifact_id is not None
+    assert store.is_artifact_protected(over_result.result_artifact_id)
+
+
+def test_synchronous_result_serialization_and_size_check_run_off_event_loop(
+    client, monkeypatch
+) -> None:
+    from acessilia_toolbox.api import durable_wiring
+
+    store = client.app.state.test_durable_store
+    original_serialize = durable_wiring.serialize_response
+    original_fits_inline = store.fits_inline
+    calls: list[tuple[str, int]] = []
+
+    def recording_serialize(response):
+        calls.append(("serialize", threading.get_ident()))
+        return original_serialize(response)
+
+    def recording_fits_inline(payload):
+        calls.append(("fits_inline", threading.get_ident()))
+        return original_fits_inline(payload)
+
+    monkeypatch.setattr(durable_wiring, "serialize_response", recording_serialize)
+    monkeypatch.setattr(store, "fits_inline", recording_fits_inline)
+    event_loop_threads: list[int] = []
+
+    async def run() -> None:
+        event_loop_threads.append(threading.get_ident())
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(client.app), base_url="http://test"
+        ) as api:
+            response = await api.post(
+                ENDPOINT,
+                files={"file": ("doc.pdf", PAYLOAD, PDF)},
+                data={"provider": "stub", "version": "1"},
+                headers=HEADERS,
+            )
+            assert response.status_code == 200, response.text
+
+    asyncio.run(run())
+    assert [name for name, _ in calls] == ["serialize", "fits_inline"]
+    assert all(thread_id != event_loop_threads[0] for _, thread_id in calls)
+
+
+def test_envelope_is_serialized_once_and_reused_on_both_retention_paths(
+    client, monkeypatch, tmp_path
+) -> None:
+    from acessilia_toolbox.api import durable_results, durable_wiring
+    from acessilia_toolbox.core import durable_operations as durable_operations_module
+
+    store = client.app.state.test_durable_store
+    monkeypatch.setattr(
+        client.app.state.executor,
+        "_store",
+        FilesystemArtifactStore(tmp_path / "artifacts"),
+    )
+    limit = store.config.max_inline_result_bytes
+    inline_marker = "INLINE-REUSE-MARKER"
+    reference_marker = "REFERENCE-REUSE-MARKER"
+    results = {
+        "op-reuse-inline": _result_of_envelope_size(1_024, marker=inline_marker),
+        "op-reuse-reference": _result_of_envelope_size(
+            limit + 1, marker=reference_marker
+        ),
+    }
+
+    def execute(*args, **kwargs):
+        return results[kwargs["operation"].operation_id]
+
+    monkeypatch.setattr(client.app.state.executor, "execute", execute)
+
+    envelope_serializations: list[object] = []
+    original_results_canonical = durable_results.canonical_json
+
+    def recording_results_canonical(value, *, allow_nan=True):
+        envelope_serializations.append(value)
+        return original_results_canonical(value, allow_nan=allow_nan)
+
+    monkeypatch.setattr(durable_results, "canonical_json", recording_results_canonical)
+
+    inline_canonicalizations: list[object] = []
+    original_operations_canonical = durable_operations_module.canonical_json
+
+    def recording_operations_canonical(value, *, allow_nan=True):
+        inline_canonicalizations.append(value)
+        return original_operations_canonical(value, allow_nan=allow_nan)
+
+    monkeypatch.setattr(
+        durable_operations_module, "canonical_json", recording_operations_canonical
+    )
+
+    original_serialize_response = durable_wiring.serialize_response
+    serialized_payloads: list[bytes] = []
+
+    def recording_serialize_response(response):
+        payload = original_serialize_response(response)
+        serialized_payloads.append(payload)
+        return payload
+
+    monkeypatch.setattr(
+        durable_wiring, "serialize_response", recording_serialize_response
+    )
+
+    original_fits_inline = store.fits_inline
+    fits_inline_payloads: list[bytes] = []
+
+    def recording_fits_inline(payload):
+        fits_inline_payloads.append(payload)
+        return original_fits_inline(payload)
+
+    monkeypatch.setattr(store, "fits_inline", recording_fits_inline)
+
+    original_complete_attempt = store.complete_attempt
+    completed_inline: list[object] = []
+
+    def recording_complete_attempt(*args, **kwargs):
+        completed_inline.append(kwargs.get("result_inline"))
+        return original_complete_attempt(*args, **kwargs)
+
+    monkeypatch.setattr(store, "complete_attempt", recording_complete_attempt)
+
+    original_retain_response = durable_wiring.retain_response
+    retained_payloads: list[bytes | None] = []
+
+    def recording_retain_response(runner, response, operation=None, *, payload=None):
+        retained_payloads.append(payload)
+        return original_retain_response(runner, response, operation, payload=payload)
+
+    monkeypatch.setattr(durable_wiring, "retain_response", recording_retain_response)
+    task_id = HEADERS["X-Acessilia-Task-Id"]
+
+    inline_response = invoke(client, headers={"X-Acessilia-Operation-Id": "op-reuse-inline"})
+    assert inline_response.status_code == 200, inline_response.text
+    assert len(serialized_payloads) == 1
+    assert len(envelope_serializations) == 1
+    assert fits_inline_payloads == serialized_payloads
+    assert completed_inline == serialized_payloads
+    assert retained_payloads == []
+    assert all(
+        inline_marker not in repr(value) for value in inline_canonicalizations
+    )
+    inline_result = store.get_result("op-reuse-inline", task_id=task_id)
+    assert inline_result.result_inline is not None
+    assert inline_result.result_artifact_id is None
+
+    reference_response = invoke(
+        client, headers={"X-Acessilia-Operation-Id": "op-reuse-reference"}
+    )
+    assert reference_response.status_code == 200, reference_response.text
+    assert len(serialized_payloads) == 2
+    assert len(envelope_serializations) == 2
+    assert fits_inline_payloads == serialized_payloads
+    assert completed_inline == [serialized_payloads[0], None]
+    assert retained_payloads == [serialized_payloads[1]]
+    assert all(
+        reference_marker not in repr(value) for value in inline_canonicalizations
+    )
+    reference_result = store.get_result("op-reuse-reference", task_id=task_id)
+    assert reference_result.result_inline is None
+    assert reference_result.result_artifact_id is not None
+
+
+def test_synchronous_result_over_64_mib_is_refused_and_frees_its_slot(
+    client, monkeypatch
+) -> None:
+    from acessilia_toolbox.api.durable_results import MAX_RESULT_BYTES
+
+    store = client.app.state.test_durable_store
+    result = CapabilityResult(
+        status="succeeded",
+        capability=CAPABILITY,
+        provider="stub",
+        artifacts=[],
+        document={"text": "x" * (MAX_RESULT_BYTES + 1)},
+        provenance=_stub_provenance(),
+    )
+
+    def execute(*args, **kwargs):
+        return result
+
+    monkeypatch.setattr(client.app.state.executor, "execute", execute)
+    response = invoke(client)
+    assert response.status_code == 502, response.text
+    assert response.json()["code"] == "provider_execution_failed"
+    record = store.get_operation(
+        HEADERS["X-Acessilia-Operation-Id"], task_id=HEADERS["X-Acessilia-Task-Id"]
+    )
+    assert record.state == "failed"
+    assert record.physical_execution == "drained"
+    assert store.count_physical_slots_in_use().total_occupied == 0
 
 
 def test_conflicting_retry_preserves_legacy_error_and_versions_durable_conflict(client) -> None:

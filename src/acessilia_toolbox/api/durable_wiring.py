@@ -44,7 +44,11 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, BinaryIO
 
 from acessilia_toolbox.api.blocking import drain_task, run_blocking
-from acessilia_toolbox.api.durable_results import restore_response, retain_response
+from acessilia_toolbox.api.durable_results import (
+    restore_response,
+    retain_response,
+    serialize_response,
+)
 from acessilia_toolbox.api.schemas import ExecutionResponse, OperationCancelResponse
 from acessilia_toolbox.core.durable_operations_policy import (
     OperationInterruptedBeforeExecutionError,
@@ -367,13 +371,16 @@ async def run_and_complete(
         )
         artifact_id = None
         outputs: list[str] = []
-        inline = None if retain_by_reference else response.model_dump(mode="json")
-        if inline is not None and not durable.fits_inline(inline):
-            inline = None
+        payload = await run_blocking(serialize_response, response)
+        inline: bytes | None = None
+        if not retain_by_reference and await run_blocking(durable.fits_inline, payload):
+            inline = payload
         if inline is None:
             # Renewal covers artifact publication/readback and terminal commit,
             # not just inference. Started writes can survive cancellation.
-            artifact_id, outputs = await run_blocking(retain_response, runner, response, proxy)
+            artifact_id, outputs = await run_blocking(
+                retain_response, runner, response, proxy, payload=payload
+            )
         await run_blocking(durable.reconcile)
         record = await run_blocking(
             durable.complete_attempt,
