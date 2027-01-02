@@ -28,7 +28,7 @@ class DoclingServeDocument:
 
     def __init__(self, payload: dict[str, Any]) -> None:
         self._payload = payload
-        self._items = self._build_items()
+        self._items: dict[bool, list[tuple[Any, int]]] = {}
 
     def _build_items(self, *, traverse_pictures: bool = True) -> list[tuple[Any, int]]:
         items: dict[str, tuple[dict[str, Any], str]] = {}
@@ -98,7 +98,10 @@ class DoclingServeDocument:
         return ordered
 
     def iterate_items(self, *, traverse_pictures: bool = True, **_: Any) -> Any:
-        items = self._items if traverse_pictures else self._build_items(traverse_pictures=False)
+        items = self._items.get(traverse_pictures)
+        if items is None:
+            items = self._build_items(traverse_pictures=traverse_pictures)
+            self._items[traverse_pictures] = items
         return iter(items)
 
     def num_pages(self) -> int:
@@ -164,7 +167,7 @@ def _reference_value(value: Any) -> str | None:
     if isinstance(value, str):
         return value
     if isinstance(value, dict):
-        ref = value.get("$ref") or value.get("cref")
+        ref = _CrefProxy(value).cref
         return ref if isinstance(ref, str) else None
     return None
 
