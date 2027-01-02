@@ -113,7 +113,9 @@ class DoclingServeDocument:
             level = item.get("level", depth)
             if not isinstance(level, int):
                 level = depth
-            ordered.append((_ItemProxy(item, items, collection, caption_parents.get(ref)), level))
+            ordered.append(
+                (_ItemProxy(item, items, collection, ref, caption_parents.get(ref)), level)
+            )
             if collection == "pictures" and not traverse_pictures:
                 visited_groups: set[str] = set()
                 for child in item.get("children") or []:
@@ -154,6 +156,8 @@ class DoclingServeDocument:
         for ref, _item in fallback:
             if ref in picture_descendants and ref not in seen:
                 continue
+            if ref in caption_parents and ref not in body_refs and ref not in seen:
+                continue
             visit(ref, 1)
         return ordered
 
@@ -190,11 +194,13 @@ class _ItemProxy:
         data: dict[str, Any],
         items: dict[str, tuple[dict[str, Any], str]],
         source_collection: str,
+        item_ref: str,
         caption_parent_ref: str | None = None,
     ) -> None:
         self._data = data
         self._items = items
         self._source_collection = source_collection
+        self._item_ref = item_ref
         self._caption_parent_ref = caption_parent_ref
 
     def __getattr__(self, name: str) -> Any:
@@ -210,7 +216,7 @@ class _ItemProxy:
             parent = self._data.get("parent")
             return _CrefProxy(parent) if parent else None
         if name == "self_ref":
-            return self._data.get("self_ref")
+            return self._item_ref
         if name == "source_collection":
             return self._source_collection
         if name in ("level", "confidence", "score"):

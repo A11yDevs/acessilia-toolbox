@@ -146,6 +146,35 @@ def test_picture_caption_reference_sets_parent_when_caption_is_not_a_child() -> 
     assert elements[1].parent_id == elements[0].id
 
 
+def test_fallback_keeps_caption_after_picture_and_resolves_generated_refs() -> None:
+    document = DoclingServeDocument(
+        {
+            "pictures": [
+                {
+                    "label": "picture",
+                    "captions": [{"$ref": "#/texts/0"}],
+                }
+            ],
+            "texts": [
+                {
+                    "label": "caption",
+                    "text": "Caption with generated refs",
+                }
+            ],
+        }
+    )
+
+    elements = _build_elements(document, enable_callouts=False)
+
+    assert [(element.type, element.text) for element in elements] == [
+        ("picture", None),
+        ("caption", "Caption with generated refs"),
+    ]
+    assert elements[1].parent_id == elements[0].id
+    assert elements[0].source_ref == "#/pictures/0"
+    assert elements[1].source_ref == "#/texts/0"
+
+
 def test_caption_in_body_keeps_body_order_and_figure_parent() -> None:
     document = DoclingServeDocument(
         {
