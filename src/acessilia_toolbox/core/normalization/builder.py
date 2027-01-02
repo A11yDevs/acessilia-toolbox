@@ -186,7 +186,7 @@ def _build_elements(
     """Build the ManifestElement list from the provider document."""
     elements: list[ManifestElement] = []
     try:
-        iterator = document.iterate_items(with_groups=True, traverse_pictures=True)
+        iterator = document.iterate_items(with_groups=True, traverse_pictures=False)
     except TypeError:
         iterator = document.iterate_items(with_groups=True)
 

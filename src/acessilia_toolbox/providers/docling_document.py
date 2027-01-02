@@ -28,38 +28,69 @@ class DoclingServeDocument:
 
     def __init__(self, payload: dict[str, Any]) -> None:
         self._payload = payload
-        self._items: list[tuple[Any, int]] = []
-        self._build_items()
+        self._items = self._build_items()
 
-    def _build_items(self) -> None:
-        items: dict[str, dict[str, Any]] = {}
+    def _build_items(self, *, traverse_pictures: bool = True) -> list[tuple[Any, int]]:
+        items: dict[str, tuple[dict[str, Any], str]] = {}
         fallback: list[tuple[str, dict[str, Any]]] = []
+        picture_refs: set[str] = set()
         for collection in ITEM_COLLECTIONS:
             for index, item in enumerate(self._payload.get(collection) or []):
                 ref = item.get("self_ref") or f"#/{collection}/{index}"
-                items[ref] = item
+                items[ref] = (item, collection)
+                if collection == "pictures":
+                    picture_refs.add(ref)
                 fallback.append((ref, item))
+
+        picture_descendants: set[str] = set()
+        if not traverse_pictures:
+            def mark_descendants(ref: str, visited: set[str]) -> None:
+                if ref in visited:
+                    return
+                visited.add(ref)
+                record = items.get(ref)
+                if record is None:
+                    return
+                item, _collection = record
+                for child in item.get("children") or []:
+                    child_ref = child.get("$ref", "")
+                    if not child_ref:
+                        continue
+                    picture_descendants.add(child_ref)
+                    mark_descendants(child_ref, visited)
+
+            visited: set[str] = set()
+            for ref in picture_refs:
+                mark_descendants(ref, visited)
+
         seen: set[str] = set()
+        ordered: list[tuple[Any, int]] = []
 
         def visit(ref: str, depth: int) -> None:
             if ref in seen or ref not in items:
                 return
             seen.add(ref)
-            item = items[ref]
+            item, collection = items[ref]
             level = item.get("level", depth)
             if not isinstance(level, int):
                 level = depth
-            self._items.append((_ItemProxy(item), level))
+            ordered.append((_ItemProxy(item), level))
+            if collection == "pictures" and not traverse_pictures:
+                return
             for child in item.get("children") or []:
                 visit(child.get("$ref", ""), depth + 1)
 
         for child in (self._payload.get("body") or {}).get("children") or []:
             visit(child.get("$ref", ""), 1)
         for ref, _item in fallback:
+            if ref in picture_descendants and ref not in seen:
+                continue
             visit(ref, 1)
+        return ordered
 
-    def iterate_items(self, **_: Any) -> Any:
-        return iter(self._items)
+    def iterate_items(self, *, traverse_pictures: bool = True, **_: Any) -> Any:
+        items = self._items if traverse_pictures else self._build_items(traverse_pictures=False)
+        return iter(items)
 
     def num_pages(self) -> int:
         pages = self._payload.get("pages", {})
