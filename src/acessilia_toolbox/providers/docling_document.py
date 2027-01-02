@@ -95,7 +95,9 @@ class DoclingServeDocument:
                 for child in item.get("children") or []:
                     child_ref = child.get("$ref", "")
                     child_record = items.get(child_ref)
-                    if child_record is not None and _is_caption(child_record[0]):
+                    if child_record is not None and (
+                        child_ref in caption_parents or _is_caption(child_record[0])
+                    ):
                         visit(child_ref, depth + 1)
                 return
             for child in item.get("children") or []:
@@ -151,6 +153,8 @@ class _ItemProxy:
 
     def __getattr__(self, name: str) -> Any:
         if name == "label":
+            if self._caption_parent_ref is not None:
+                return _LabelProxy("caption")
             return _LabelProxy(self._data.get("label", "unknown"))
         if name == "prov":
             return [_ProvProxy(entry) for entry in (self._data.get("prov") or [])]

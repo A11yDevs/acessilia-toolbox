@@ -138,3 +138,35 @@ def test_picture_caption_reference_sets_parent_when_caption_is_not_a_child() -> 
         ("caption", "Referenced figure caption"),
     ]
     assert elements[1].parent_id == elements[0].id
+
+
+def test_picture_caption_reference_overrides_text_label_when_also_a_child() -> None:
+    document = DoclingServeDocument(
+        {
+            "body": {"children": [{"$ref": "#/pictures/0"}]},
+            "pictures": [
+                {
+                    "self_ref": "#/pictures/0",
+                    "label": "picture",
+                    "captions": [{"$ref": "#/texts/0"}],
+                    "children": [{"$ref": "#/texts/0"}],
+                }
+            ],
+            "texts": [
+                {
+                    "self_ref": "#/texts/0",
+                    "label": "text",
+                    "text": "Explicitly linked figure caption",
+                    "parent": {"$ref": "#/body"},
+                }
+            ],
+        }
+    )
+
+    elements = _build_elements(document, enable_callouts=False)
+
+    assert [(element.type, element.text) for element in elements] == [
+        ("picture", None),
+        ("caption", "Explicitly linked figure caption"),
+    ]
+    assert elements[1].parent_id == elements[0].id
