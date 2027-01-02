@@ -189,6 +189,52 @@ def test_caption_in_body_keeps_body_order_and_figure_parent() -> None:
     assert elements[2].parent_id == elements[0].id
 
 
+def test_nested_picture_caption_is_preserved_without_emitting_other_ocr() -> None:
+    document = DoclingServeDocument(
+        {
+            "body": {"children": [{"$ref": "#/pictures/0"}]},
+            "pictures": [
+                {
+                    "self_ref": "#/pictures/0",
+                    "label": "picture",
+                    "captions": [{"$ref": "#/texts/0"}],
+                    "children": [{"$ref": "#/groups/0"}],
+                }
+            ],
+            "groups": [
+                {
+                    "self_ref": "#/groups/0",
+                    "label": "list",
+                    "name": "figure contents",
+                    "children": [{"$ref": "#/texts/0"}, {"$ref": "#/texts/1"}],
+                }
+            ],
+            "texts": [
+                {
+                    "self_ref": "#/texts/0",
+                    "label": "caption",
+                    "text": "Nested figure caption",
+                    "parent": {"$ref": "#/groups/0"},
+                },
+                {
+                    "self_ref": "#/texts/1",
+                    "label": "text",
+                    "text": "OCR inside the figure",
+                    "parent": {"$ref": "#/groups/0"},
+                },
+            ],
+        }
+    )
+
+    elements = _build_elements(document, enable_callouts=False)
+
+    assert [(element.type, element.text) for element in elements] == [
+        ("picture", None),
+        ("caption", "Nested figure caption"),
+    ]
+    assert elements[1].parent_id == elements[0].id
+
+
 def test_picture_caption_reference_overrides_text_label_when_also_a_child() -> None:
     document = DoclingServeDocument(
         {

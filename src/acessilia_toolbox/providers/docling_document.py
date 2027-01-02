@@ -115,13 +115,10 @@ class DoclingServeDocument:
                 level = depth
             ordered.append((_ItemProxy(item, items, collection, caption_parents.get(ref)), level))
             if collection == "pictures" and not traverse_pictures:
+                visited_groups: set[str] = set()
                 for child in item.get("children") or []:
                     child_ref = child.get("$ref", "")
-                    child_record = items.get(child_ref)
-                    if child_record is not None and (
-                        child_ref in caption_parents or _is_caption(child_record[0])
-                    ):
-                        visit(child_ref, depth + 1)
+                    visit_picture_caption(child_ref, depth + 1, visited_groups)
             else:
                 for child in item.get("children") or []:
                     visit(child.get("$ref", ""), depth + 1)
@@ -132,6 +129,22 @@ class DoclingServeDocument:
                         visit(caption_ref, depth + 1)
             if collection == "pictures" and not traverse_pictures:
                 return
+
+        def visit_picture_caption(ref: str, depth: int, visited_groups: set[str]) -> None:
+            if ref in seen or ref in rich_cell_items:
+                return
+            record = items.get(ref)
+            if record is None:
+                return
+            item, collection = record
+            if ref in caption_parents or _is_caption(item):
+                visit(ref, depth)
+                return
+            if collection != "groups" or ref in visited_groups:
+                return
+            visited_groups.add(ref)
+            for child in item.get("children") or []:
+                visit_picture_caption(child.get("$ref", ""), depth + 1, visited_groups)
 
         for child in body_children:
             visit(child.get("$ref", ""), 1)
