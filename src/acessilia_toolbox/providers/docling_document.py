@@ -83,7 +83,7 @@ class DoclingServeDocument:
             level = item.get("level", depth)
             if not isinstance(level, int):
                 level = depth
-            ordered.append((_ItemProxy(item, items), level))
+            ordered.append((_ItemProxy(item, items, collection), level))
             if collection == "pictures" and not traverse_pictures:
                 return
             for child in item.get("children") or []:
@@ -122,9 +122,15 @@ class DoclingServeDocument:
 class _ItemProxy:
     """Attribute access over a single docling item."""
 
-    def __init__(self, data: dict[str, Any], items: dict[str, tuple[dict[str, Any], str]]) -> None:
+    def __init__(
+        self,
+        data: dict[str, Any],
+        items: dict[str, tuple[dict[str, Any], str]],
+        source_collection: str,
+    ) -> None:
         self._data = data
         self._items = items
+        self._source_collection = source_collection
 
     def __getattr__(self, name: str) -> Any:
         if name == "label":
@@ -136,6 +142,8 @@ class _ItemProxy:
             return _CrefProxy(parent) if parent else None
         if name == "self_ref":
             return self._data.get("self_ref")
+        if name == "source_collection":
+            return self._source_collection
         if name in ("level", "confidence", "score"):
             value = self._data.get(name)
             return None if isinstance(value, dict) else value

@@ -19,7 +19,7 @@ def test_structural_group_name_is_not_emitted_as_document_text() -> None:
 
 
 def test_name_only_group_is_classified_as_structural() -> None:
-    document = DoclingServeDocument({"groups": [{"name": "list"}]})
+    document = DoclingServeDocument({"groups": [{"name": "rich_cell_group_0_0_0"}]})
 
     elements = _build_elements(document, enable_callouts=False)
 

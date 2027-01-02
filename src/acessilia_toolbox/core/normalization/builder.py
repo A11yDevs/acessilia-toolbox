@@ -404,13 +404,12 @@ def _fallback_type(item: Any, raw_label: str) -> str:
         "body",
         "unspecified",
     }
-    name = getattr(item, "name", None)
-    name_label = (
-        re.sub(r"[^a-z0-9]+", "_", name.strip().lower()).strip("_")
-        if isinstance(name, str)
-        else ""
-    )
-    if "group" in class_name or raw_label in group_labels or name_label in group_labels:
+    source_collection = getattr(item, "source_collection", None)
+    if (
+        source_collection == "groups"
+        or "group" in class_name
+        or raw_label in group_labels
+    ):
         return "group"
     return "unknown"
 
